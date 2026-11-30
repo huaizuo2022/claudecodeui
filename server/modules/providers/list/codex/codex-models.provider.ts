@@ -18,11 +18,12 @@ import {
 
 /** Curated Codex catalog shipped as immutable CloudCLI defaults. */
 export const CODEX_PREDEFINED_MODELS: ProviderModelsDefinition = {
-  // Chats run the bundled `@openai/codex` CLI, which takes model metadata from
-  // its own bundled catalog (`codex debug models --bundled`), from a slug-prefix
-  // match against that catalog, or (signed in to ChatGPT) from OpenAI's remote
-  // catalog; anything else runs on fallback metadata. So every entry must be
-  // one of the bundled catalog's exact slugs, which codex-models.test.ts checks.
+  // Chats run the bundled `@openai/codex` CLI (or the user's own Codex when it
+  // is newer), which takes model metadata from its own bundled catalog
+  // (`codex debug models --bundled`), from a slug-prefix match against that
+  // catalog, or (signed in to ChatGPT) from OpenAI's remote catalog; anything
+  // else runs on fallback metadata. So every entry must be one of the bundled
+  // catalog's exact slugs, which codex-models.test.ts checks.
   OPTIONS: [
     {
       value: 'gpt-6-astra',
@@ -325,7 +326,7 @@ export class CodexProviderModels implements IProviderModels {
     const config = await readCodexConfig(this.getCodexHome());
     const model = readOptionalString(config.model);
     return model
-      ? { model, source: 'provider' }
-      : { ...buildDefaultProviderCurrentActiveModel(await this.getSupportedModels()), source: 'default' };
+      ? { model }
+      : buildDefaultProviderCurrentActiveModel(await this.getSupportedModels());
   }
 }

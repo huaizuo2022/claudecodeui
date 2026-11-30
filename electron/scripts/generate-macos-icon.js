@@ -1,29 +1,11 @@
 import fs from 'node:fs/promises';
-import sharp from 'sharp';
+import { renderPng } from './logo-svg.js';
 
 const size = 1024;
 const assetsDir = 'electron/assets';
 const sourcePath = 'electron/assets/logo-source.png';
 const iconPath = 'electron/assets/logo-macos.png';
 const icnsPath = 'electron/assets/logo-macos.icns';
-
-function getRoundedCornerMask(width, height, radius) {
-  return Buffer.from(`
-    <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
-      <rect x="0" y="0" width="${width}" height="${height}" rx="${radius}" ry="${radius}" fill="#fff"/>
-    </svg>
-  `);
-}
-
-async function renderPng(sourceBuffer, entrySize) {
-  const radius = Math.round(entrySize * 0.2237);
-  const mask = getRoundedCornerMask(entrySize, entrySize, radius);
-  return sharp(sourceBuffer)
-    .resize(entrySize, entrySize, { fit: 'cover' })
-    .composite([{ input: mask, blend: 'dest-in' }])
-    .png({ quality: 100, compressionLevel: 9 })
-    .toBuffer();
-}
 
 await fs.mkdir(assetsDir, { recursive: true });
 const sourceBuffer = await fs.readFile(sourcePath);

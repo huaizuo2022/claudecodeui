@@ -234,7 +234,7 @@ test('uses CODEX_HOME for both the catalog and active model without rewriting co
   ] }));
   const adapter = new CodexProviderModels();
   assert.equal((await adapter.getSupportedModels()).DEFAULT, 'gateway/current');
-  assert.deepEqual(await adapter.getCurrentActiveModel(), { model: 'gateway/current', source: 'provider' });
+  assert.deepEqual(await adapter.getCurrentActiveModel(), { model: 'gateway/current' });
   assert.equal(await readFile(path.join(codexHome, 'config.toml'), 'utf8'), config);
 });
 

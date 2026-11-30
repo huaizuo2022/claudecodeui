@@ -8,6 +8,12 @@ import Database from 'better-sqlite3';
 import spawn from 'cross-spawn';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import {
+  getOpenCodeDataDir,
+  listConfiguredProviders,
+  readOpenCodeConfigs,
+  type OpenCodeConfigSource,
+} from '@/modules/providers/list/opencode/opencode-config.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
   ProviderCurrentActiveModel,
@@ -297,9 +303,6 @@ export const OPENCODE_PREDEFINED_MODELS: ProviderModelsDefinition = {
   DEFAULT: 'opencode/gpt-5.6-terra',
 };
 
-/** Global OpenCode config files, in the order the CLI loads them. */
-const OPENCODE_CONFIG_FILES = ['config.json', 'opencode.json', 'opencode.jsonc'];
-
 /** Provider API keys OpenCode reads straight from the environment. */
 const OPENCODE_ENV_PROVIDER_IDS: Record<string, string> = {
   OPENCODE_API_KEY: 'opencode',
@@ -401,8 +404,9 @@ const readOpenCodeJsonFile = async (filePath: string): Promise<Record<string, un
   try {
     return readObjectRecord(JSON.parse(await readFile(filePath, 'utf8')));
   } catch {
-    // Missing, unreadable, or comment-bearing (.jsonc) files simply contribute
-    // nothing; the auth store is the authoritative source below.
+    // The auth store is plain JSON written by OpenCode itself; a missing or
+    // unreadable one simply contributes nothing. Config files are JSONC and
+    // go through the shared config reader instead.
     return null;
   }
 };
@@ -428,18 +432,12 @@ type OpenCodeGlobalConfig = {
  * too. Variant names become effort values because the runtime forwards a
  * selected effort as `--variant`.
  */
-const readOpenCodeGlobalConfig = async (): Promise<OpenCodeGlobalConfig> => {
+const readOpenCodeGlobalConfig = (configs: OpenCodeConfigSource[]): OpenCodeGlobalConfig => {
   const providerIds = new Set<string>();
   const providerModels = new Map<string, ProviderModelOption>();
-  const configDir = path.join(os.homedir(), '.config', 'opencode');
   let defaultModel: string | undefined;
 
-  for (const configFile of OPENCODE_CONFIG_FILES) {
-    const config = await readOpenCodeJsonFile(path.join(configDir, configFile));
-    if (!config) {
-      continue;
-    }
-
+  for (const { config } of configs) {
     defaultModel = readOptionalString(config.model) ?? defaultModel;
 
     const providers = readObjectRecord(config.provider);
@@ -490,46 +488,31 @@ const readOpenCodeGlobalConfig = async (): Promise<OpenCodeGlobalConfig> => {
  * to this machine's providers before it reaches the model picker.
  *
  * Custom config passed through `OPENCODE_CONFIG` (a file path) or
- * `OPENCODE_CONFIG_CONTENT` (inline JSON) is read too, so providers declared
- * there are not filtered out of the CLI listing.
+ * `OPENCODE_CONFIG_CONTENT` (inline JSONC) is read too, so providers declared
+ * there are not filtered out of the CLI listing. Providers count whether they
+ * are declared under v1's `provider` or v2's `providers`, with or without a key,
+ * except that a v2 entry never starts a filter on its own (see below).
  *
  * Returns null when nothing can be read. Providers declared only in a
  * project-level `opencode.json` are not visible here, so callers retain the
  * unfiltered catalog in that case.
  */
 const readConnectedOpenCodeProviderIds = async (
-  globalConfig: OpenCodeGlobalConfig,
+  configs: OpenCodeConfigSource[],
 ): Promise<Set<string> | null> => {
-  const providerIds = new Set<string>(globalConfig.providerIds);
+  const providerIds = new Set<string>();
 
-  const auth = await readOpenCodeJsonFile(
-    path.join(os.homedir(), '.local', 'share', 'opencode', 'auth.json'),
-  );
+  const auth = await readOpenCodeJsonFile(path.join(getOpenCodeDataDir(), 'auth.json'));
   for (const [providerId, credential] of Object.entries(auth ?? {})) {
     if (readObjectRecord(credential)) {
       providerIds.add(providerId);
     }
   }
 
-  const configs: Array<Record<string, unknown> | null> = [];
-
-  const customConfigPath = readOptionalString(process.env.OPENCODE_CONFIG);
-  if (customConfigPath) {
-    configs.push(await readOpenCodeJsonFile(customConfigPath));
-  }
-
-  const inlineConfig = readOptionalString(process.env.OPENCODE_CONFIG_CONTENT);
-  if (inlineConfig) {
-    try {
-      configs.push(readObjectRecord(JSON.parse(inlineConfig)));
-    } catch {
-      // Malformed inline config contributes nothing, like an unreadable file.
-    }
-  }
-
-  for (const config of configs) {
-    for (const providerId of Object.keys(readObjectRecord(config?.provider) ?? {})) {
-      providerIds.add(providerId);
+  const configuredProviders = listConfiguredProviders(configs);
+  for (const { id, section } of configuredProviders) {
+    if (section === 'provider') {
+      providerIds.add(id);
     }
   }
 
@@ -539,7 +522,21 @@ const readConnectedOpenCodeProviderIds = async (
     }
   }
 
-  return providerIds.size > 0 ? providerIds : null;
+  if (providerIds.size === 0) {
+    return null;
+  }
+
+  // v2 keeps its logins in its own database, which is not read here, so a v2
+  // `providers` entry cannot show what else is connected. It joins a filter
+  // something else started, but never starts one: alone it would hide the
+  // models of every provider logged in through v2.
+  for (const { id, section } of configuredProviders) {
+    if (section === 'providers') {
+      providerIds.add(id);
+    }
+  }
+
+  return providerIds;
 };
 
 /**
@@ -723,11 +720,12 @@ export class OpenCodeProviderModels implements IProviderModels {
   }
 
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    const [globalConfig, modelReferences] = await Promise.all([
-      readOpenCodeGlobalConfig(),
+    const [configs, modelReferences] = await Promise.all([
+      readOpenCodeConfigs(),
       this.readModelReferences(),
     ]);
-    const connectedProviderIds = await readConnectedOpenCodeProviderIds(globalConfig);
+    const globalConfig = readOpenCodeGlobalConfig(configs);
+    const connectedProviderIds = await readConnectedOpenCodeProviderIds(configs);
     // Discovery can fail when the CLI is not installed or is upgraded. Keep
     // known static options only for connected providers; an unknown provider
     // gets an empty picker instead of a misleading foreign-provider catalog.
