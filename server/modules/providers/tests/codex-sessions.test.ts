@@ -710,3 +710,43 @@ test('Codex history restores user prompts from typed item_completed rows', { con
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('Codex history displays images returned by tools as assistant attachments', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'codex-tool-image-history-'));
+  const restoreHomeDir = patchHomeDir(tempRoot);
+
+  try {
+    const providerSessionId = 'codex-tool-image-1';
+    const workspacePath = path.join(tempRoot, 'workspace');
+    await mkdir(workspacePath, { recursive: true });
+    const transcriptPath = await writeCodexTranscript(tempRoot, providerSessionId, workspacePath, 'Show the screenshot');
+    const data = 'data:image/png;base64,iVBORw0KGgo=';
+    const rows = [
+      { type: 'response_item', payload: { type: 'function_call', name: 'view_image', call_id: 'preview', arguments: '{"path":"/tmp/screenshot.png"}' } },
+      { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'ImageView', id: 'preview', path: 'file:///tmp/screenshot.png' } } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'preview', output: [
+        { type: 'input_image', image_url: data },
+        { type: 'input_image', image_url: 'https://example.com/not-an-inline-preview.png' },
+        { type: 'input_image', image_url: 'data:image/svg+xml;base64,PHN2Zz4=' },
+      ] } },
+    ];
+    await writeFile(transcriptPath, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`, { flag: 'a' });
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createAppSession('app-tool-image-1', 'codex', workspacePath);
+      sessionsDb.assignProviderSessionId('app-tool-image-1', providerSessionId);
+      await new CodexSessionSynchronizer().synchronize();
+
+      const provider = new CodexSessionsProvider();
+      const history = await provider.fetchHistory('app-tool-image-1', { limit: 1 });
+      assert.equal(history.messages[0]?.role, 'assistant');
+      assert.equal(history.messages[0]?.kind, 'text');
+      assert.deepEqual(history.messages[0]?.images, [{ data }]);
+      const reloaded = await provider.fetchHistory('app-tool-image-1', { limit: 1 });
+      assert.equal(reloaded.messages[0]?.id, history.messages[0]?.id);
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});

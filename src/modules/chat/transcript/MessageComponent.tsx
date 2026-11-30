@@ -430,6 +430,9 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
               </Reasoning>
             ) : (
               <div dir="auto" className="text-base text-foreground">
+                {message.images?.length ? (
+                  <ChatMessageImages images={message.images} projectId={selectedProject?.projectId} align="start" />
+                ) : null}
                 {/* Reasoning accordion */}
                 {showThinking && message.reasoning && (
                   <Reasoning className="mb-3" defaultOpen={false}>

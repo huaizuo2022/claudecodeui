@@ -9,6 +9,7 @@ import type { ChatImage } from '@/shared/types';
 type ChatMessageImagesProps = {
   images: ChatImage[];
   projectId?: string | null;
+  align?: 'start' | 'end';
 };
 
 /**
@@ -167,19 +168,16 @@ function ChatMessageImage({ image, projectId }: { image: ChatImage; projectId?: 
 }
 
 /**
- * Image attachments for a user turn, rendered claude.ai-style: standalone
- * rounded square cards shown above the message bubble. Each thumbnail
- * expands to a fullscreen lightbox on click.
- *
- * Rendered by chat's MessageComponent for the images attached to a user turn.
+ * Used by chat's MessageComponent to show user and assistant image
+ * attachments as thumbnails that expand to a fullscreen lightbox.
  */
-export default function ChatMessageImages({ images, projectId }: ChatMessageImagesProps) {
+export default function ChatMessageImages({ images, projectId, align = 'end' }: ChatMessageImagesProps) {
   if (!images || images.length === 0) {
     return null;
   }
 
   return (
-    <div className="flex flex-wrap justify-end gap-2">
+    <div className={`flex flex-wrap gap-2 ${align === 'start' ? 'justify-start' : 'justify-end'}`}>
       {images.map((image, index) => (
         <ChatMessageImage key={image.path || image.name || index} image={image} projectId={projectId} />
       ))}

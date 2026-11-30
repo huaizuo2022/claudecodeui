@@ -159,6 +159,11 @@ reload can make the transcript look completely different from what streamed.
 | `permission_request` / `permission_resolved` / `permission_cancelled` | yes | no | no | yes, from OpenCode's permission and question requests |
 | `complete` | yes, exactly one | yes | yes | yes |
 
+Codex stores inline tool images (such as `view_image` results) in its rollout.
+When the client refreshes history after a turn, the history reader returns those
+images as assistant `text` rows with attachments, separate from the textual
+tool result. Reopening an older transcript recovers the same images.
+
 Two entries deserve the emphasis:
 
 **Claude does not stream deltas today.** `claude-sessions.provider.ts:684` does contain a

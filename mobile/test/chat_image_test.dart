@@ -1,5 +1,6 @@
-import 'package:cloudcli_mobile/features/chat/widgets/chat_image.dart';
 import 'package:cloudcli_mobile/core/models/chat_message.dart';
+import 'package:cloudcli_mobile/features/chat/widgets/chat_image.dart';
+import 'package:cloudcli_mobile/features/chat/widgets/message_tile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -62,6 +63,36 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(Image), findsOneWidget);
+    expect(
+      (tester.widget<Image>(find.byType(Image)).image),
+      isA<MemoryImage>(),
+    );
+  });
+
+  testWidgets('renders an image-only assistant turn', (tester) async {
+    final message = ChatMessage.fromJson({
+      'id': 'codex-view-image-1',
+      'kind': 'text',
+      'timestamp': '2026-11-30T13:30:00Z',
+      'role': 'assistant',
+      'images': [
+        {
+          'data': 'data:image/png;base64,$_onePixelPng',
+          'name': 'view-image.png',
+        },
+      ],
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(body: MessageTile(message: message)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ChatImageThumb), findsOneWidget);
     expect(
       (tester.widget<Image>(find.byType(Image)).image),
       isA<MemoryImage>(),

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import React from 'react';
-import { render } from '@testing-library/react';
+import { fireEvent, render, within } from '@testing-library/react';
 import { describe, expect, it, test } from 'vitest';
 
 import '@/modules/i18n';
@@ -60,12 +60,30 @@ test('the model the backend reported survives the conversion into a rendered mes
   assert.equal(unlabelled?.model, undefined);
 });
 
-const renderMessage = (message: ChatMessage) =>
+const renderMessage = (message: ChatMessage, provider: 'claude' | 'codex' = 'claude') =>
   render(
     <UiPreferencesProvider>
-      <MessageComponent message={message} prevMessage={null} createDiff={() => []} provider="claude" />
+      <MessageComponent message={message} prevMessage={null} createDiff={() => []} provider={provider} />
     </UiPreferencesProvider>,
   );
+
+test('a Codex image-only assistant row displays an expandable image', () => {
+  const data = 'data:image/png;base64,iVBORw0KGgo=';
+  const [reply] = normalizedToChatMessages([normalized({
+    provider: 'codex',
+    content: '',
+    images: [{ data, name: 'Screenshot' }],
+  })]);
+
+  assert.ok(reply);
+  const { getByRole } = renderMessage(reply, 'codex');
+  const image = getByRole('img', { name: 'Screenshot' });
+  assert.equal(image.getAttribute('src'), data);
+  const preview = image.closest('button');
+  assert.ok(preview);
+  fireEvent.click(preview);
+  assert.equal(within(getByRole('dialog')).getByRole('img').getAttribute('src'), data);
+});
 
 describe('the model label in the message footer', () => {
   it('names the model that answered, beside the copy control', () => {

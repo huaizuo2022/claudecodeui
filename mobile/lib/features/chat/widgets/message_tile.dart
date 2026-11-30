@@ -79,10 +79,11 @@ class _AssistantBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final content = message.content ?? '';
+    final hasText = content.trim().isNotEmpty;
     return GestureDetector(
       onLongPress: () {
-        final content = message.content ?? '';
-        if (content.trim().isEmpty) return;
+        if (!hasText) return;
         MessageActionsSheet.show(
           context,
           content: content,
@@ -93,10 +94,24 @@ class _AssistantBubble extends StatelessWidget {
       },
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
-        child: MarkdownView(
-          message.content ?? '',
-          streaming: streaming,
-          projectId: projectId,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (message.images.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.only(bottom: hasText ? 8 : 0),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final image in message.images)
+                      ChatImageThumb(image: image, projectId: projectId),
+                  ],
+                ),
+              ),
+            if (hasText)
+              MarkdownView(content, streaming: streaming, projectId: projectId),
+          ],
         ),
       ),
     );

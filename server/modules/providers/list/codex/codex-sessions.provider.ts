@@ -478,6 +478,20 @@ function extractCodexToolOutput(output: unknown): string {
     .join('');
 }
 
+function extractCodexToolImages(output: unknown) {
+  if (!Array.isArray(output)) {
+    return [];
+  }
+
+  return output.flatMap((part) => {
+    const block = readObjectRecord(part);
+    const data = block?.type === 'input_image' ? block.image_url : undefined;
+    return typeof data === 'string' && /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/i.test(data)
+      ? [{ data }]
+      : [];
+  });
+}
+
 // ─── Codex "code mode" exec scripts ─────────────────────────────────────────
 // Newer Codex builds (and every Sol-family model) stop calling shell/patch
 // tools directly. Instead they emit one `exec` custom tool call whose input is
@@ -1884,6 +1898,17 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         continue;
       }
 
+      const images = extractCodexToolImages(payload.output);
+      if (images.length > 0) {
+        messages.push({
+          uuid: callId ? `codex-image-${callId}` : undefined,
+          type: 'assistant',
+          timestamp,
+          message: { role: 'assistant', content: '' },
+          images,
+        });
+      }
+
       if (shellCallMessages.has(callId)) {
         const cleaned = cleanCodexShellOutput(rawOutput);
         if (cleaned.runningCellId) {
@@ -2146,7 +2171,8 @@ export class CodexSessionsProvider implements IProviderSessions {
             .filter(Boolean)
             .join('\n')
           : '';
-      if (!content.trim()) {
+      const images = Array.isArray(raw.images) && raw.images.length > 0 ? raw.images : undefined;
+      if (!content.trim() && !images) {
         return [];
       }
       return [createNormalizedMessage({
@@ -2157,6 +2183,7 @@ export class CodexSessionsProvider implements IProviderSessions {
         kind: 'text',
         role: 'assistant',
         content,
+        ...(images ? { images } : {}),
         memoryCitations: raw.memoryCitations,
       })];
     }
