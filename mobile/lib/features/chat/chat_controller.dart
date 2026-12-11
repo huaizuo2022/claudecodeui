@@ -8,6 +8,7 @@ import '../../core/api/models_api.dart';
 import '../../core/models/chat_message.dart';
 import '../../core/models/provider_capability.dart';
 import '../../core/models/provider_model.dart';
+import '../../core/models/slash_command.dart';
 import '../../core/providers.dart';
 import '../../core/storage/prefs_store.dart';
 import '../../core/util/logger.dart';
@@ -31,6 +32,8 @@ class ChatController extends Notifier<ChatState> {
   String _pendingStreamText = '';
   int _historyOffset = 0;
   bool _loadingModels = false;
+  String? _workspacePath;
+  int _slashLoadToken = 0;
 
   @override
   ChatState build() {
@@ -533,10 +536,18 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
-  void initSession({String? provider, String? initialModel, String? initialEffort}) {
+  void initSession({
+    String? provider,
+    String? initialModel,
+    String? initialEffort,
+    String? workspacePath,
+  }) {
     var nextProvider = state.provider;
     if (provider != null && provider.trim().isNotEmpty) {
       nextProvider = provider.trim().toLowerCase();
+    }
+    if (workspacePath != null && workspacePath.trim().isNotEmpty) {
+      _workspacePath = workspacePath.trim();
     }
     final nextModel = (initialModel != null && initialModel.trim().isNotEmpty)
         ? initialModel.trim()
@@ -564,6 +575,53 @@ class ChatController extends Notifier<ChatState> {
       );
     }
     _loadModelsAndUsage();
+    _loadSlashCommands();
+  }
+
+  /// Updates the workspace path once resolved asynchronously from project state
+  /// and refreshes project-scoped slash commands & skills.
+  void setWorkspacePath(String? workspacePath) {
+    final normalized = workspacePath?.trim();
+    if (normalized == null || normalized.isEmpty || normalized == _workspacePath) {
+      return;
+    }
+    _workspacePath = normalized;
+    _loadSlashCommands();
+  }
+
+  Future<void> _loadSlashCommands() async {
+    final provider = state.provider;
+    final workspacePath = _workspacePath;
+    final token = ++_slashLoadToken;
+    try {
+      final commands = await ref.read(commandsApiProvider).fetchSlashCommands(
+            provider: provider,
+            workspacePath: workspacePath,
+          );
+      if (!ref.mounted || token != _slashLoadToken) return;
+      state = state.copyWith(
+        slashCommands: commands.isNotEmpty ? commands : defaultSlashCommands,
+      );
+    } catch (error) {
+      _log.warn('failed to load slash commands: $error');
+    }
+  }
+
+  /// Expands a custom `.claude/commands/*.md` slash command via the server.
+  Future<String?> expandCustomCommand(
+    SlashCommandItem command,
+    String rawArgs, {
+    String? projectId,
+  }) {
+    return ref.read(commandsApiProvider).executeCustomCommand(
+          command: command,
+          rawArgs: rawArgs,
+          provider: state.provider,
+          sessionId: sessionId,
+          projectId: projectId,
+          projectPath: _workspacePath,
+          model: state.currentModel,
+        );
   }
 
   Future<void> _refreshTokenUsage() async {

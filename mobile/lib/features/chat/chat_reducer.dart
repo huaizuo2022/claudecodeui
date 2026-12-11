@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../core/models/chat_message.dart';
 import '../../core/models/provider_model.dart';
+import '../../core/models/slash_command.dart';
 import '../../core/ws/server_event.dart';
 
 /// Permission prompt awaiting an answer, kept outside the transcript (the
@@ -77,6 +78,7 @@ class ChatState {
       'bypassPermissions',
       'plan',
     ],
+    this.slashCommands = defaultSlashCommands,
   });
 
   /// Transcript rows, oldest → newest.
@@ -142,6 +144,9 @@ class ChatState {
   /// Available permission modes supported by the active provider.
   final List<String> availablePermissionModes;
 
+  /// Built-in commands, provider skills, and custom commands for the composer `/` palette.
+  final List<SlashCommandItem> slashCommands;
+
   ChatState copyWith({
     List<ChatMessage>? messages,
     String? streamingText,
@@ -175,6 +180,7 @@ class ChatState {
     bool clearTokenUsageText = false,
     String? permissionMode,
     List<String>? availablePermissionModes,
+    List<SlashCommandItem>? slashCommands,
   }) {
     return ChatState(
       messages: messages ?? this.messages,
@@ -203,6 +209,7 @@ class ChatState {
       tokenUsageText: clearTokenUsageText ? null : (tokenUsageText ?? this.tokenUsageText),
       permissionMode: permissionMode ?? this.permissionMode,
       availablePermissionModes: availablePermissionModes ?? this.availablePermissionModes,
+      slashCommands: slashCommands ?? this.slashCommands,
     );
   }
 }

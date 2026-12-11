@@ -1580,6 +1580,8 @@ class _ArchivedTabView extends ConsumerWidget {
                               ? session.projectDisplayName
                               : session.provider,
                           provider: session.provider,
+                          projectId: session.projectId,
+                          projectPath: session.projectPath,
                         ),
                       ),
                     );
@@ -1715,7 +1717,8 @@ class _ProviderFilterBar extends ConsumerWidget {
     final activeFilter = ref.watch(providerFilterProvider);
     final notifier = ref.read(providerFilterProvider.notifier);
 
-    return Padding(
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Row(
         children: [
@@ -1797,8 +1800,8 @@ class _ProviderLogoIcon extends StatelessWidget {
       bg = palette.cursor.withValues(alpha: 0.12);
     } else if (normalized.contains('antigravity')) {
       icon = Icons.rocket_launch_rounded;
-      iconColor = const Color(0xFF10B981);
-      bg = const Color(0xFF10B981).withValues(alpha: 0.12);
+      iconColor = palette.antigravity;
+      bg = palette.antigravity.withValues(alpha: 0.12);
     } else {
       icon = Icons.terminal_rounded;
       iconColor = palette.text2;

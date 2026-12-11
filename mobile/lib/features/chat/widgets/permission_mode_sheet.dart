@@ -42,16 +42,11 @@ class PermissionModeSheet extends StatelessWidget {
     );
   }
 
-  String _formatProvider(String p) {
-    if (p.isEmpty) return 'Claude';
-    return p[0].toUpperCase() + p.substring(1);
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final maxHeight = MediaQuery.of(context).size.height * 0.82;
-    final providerLabel = _formatProvider(provider);
+    final providerLabel = formatProviderDisplayName(provider);
 
     final modes = availableModes.isNotEmpty
         ? availableModes

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'api/api_client.dart';
 import 'api/assets_api.dart';
 import 'api/auth_api.dart';
+import 'api/commands_api.dart';
 import 'api/messages_api.dart';
 import 'api/models_api.dart';
 import 'config.dart';
@@ -51,6 +52,10 @@ final assetsApiProvider = Provider<AssetsApi>(
 
 final modelsApiProvider = Provider<ModelsApi>(
   (ref) => ModelsApi(ref.watch(apiClientProvider)),
+);
+
+final commandsApiProvider = Provider<CommandsApi>(
+  (ref) => CommandsApi(ref.watch(apiClientProvider)),
 );
 
 /// The app's single chat websocket. Kept as a plain provider: its lifecycle is

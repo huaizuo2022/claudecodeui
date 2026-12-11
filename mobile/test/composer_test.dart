@@ -140,4 +140,67 @@ void main() {
     await tester.pump();
     expect(find.text('/cost'), findsNothing);
   });
+
+  testWidgets('Typing / shows skills, filters by query, and inserts skill mid-sentence', (tester) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+
+    final commandsWithSkills = [
+      ...defaultSlashCommands,
+      const SlashCommandItem(
+        name: '/code-review',
+        description: 'Review current changes',
+        namespace: 'skill',
+        type: 'skill',
+        icon: Icons.auto_awesome_rounded,
+      ),
+      const SlashCommandItem(
+        name: '/tdd',
+        description: 'Test-driven development',
+        namespace: 'skill',
+        type: 'skill',
+        icon: Icons.auto_awesome_rounded,
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildLightTheme(),
+        home: Scaffold(
+          body: Center(
+            child: Composer(
+              controller: controller,
+              isProcessing: false,
+              provider: 'antigravity',
+              slashCommands: commandsWithSkills,
+              onSend: (_) {},
+              onAbort: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Badge shows total commands + skills count.
+    expect(find.text('${commandsWithSkills.length}'), findsOneWidget);
+
+    // Placeholder formats antigravity cleanly.
+    expect(find.textContaining('向 Antigravity 提问'), findsOneWidget);
+
+    // Focus the field and type a mid-sentence slash query.
+    await tester.tap(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), '请帮我 /code');
+    await tester.pump();
+
+    expect(find.text('/code-review'), findsOneWidget);
+    expect(find.text('Skill'), findsOneWidget);
+    expect(find.text('/tdd'), findsNothing);
+
+    // Tapping the skill replaces only the `/code` token and keeps the prefix.
+    await tester.tap(find.text('/code-review'));
+    await tester.pump();
+
+    expect(controller.text, '请帮我 /code-review ');
+    expect(find.text('Review current changes'), findsNothing);
+  });
 }

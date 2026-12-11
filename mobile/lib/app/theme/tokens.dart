@@ -25,6 +25,7 @@ class AppPalette {
     required this.claude,
     required this.codex,
     required this.cursor,
+    required this.antigravity,
     required this.brandGradient,
     required this.primaryButtonGradient,
     required this.userBubbleBorder,
@@ -74,6 +75,7 @@ class AppPalette {
   final Color claude;
   final Color codex;
   final Color cursor;
+  final Color antigravity;
 
   // Gradients & message chrome.
   final Gradient brandGradient;
@@ -124,6 +126,7 @@ const darkPalette = AppPalette(
   claude: Color(0xFFE08A5F),
   codex: Color(0xFF5ED3B8),
   cursor: Color(0xFF8FA0FF),
+  antigravity: Color(0xFF34D399),
   brandGradient: LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
@@ -174,6 +177,7 @@ const lightPalette = AppPalette(
   claude: Color(0xFFC86A4A),
   codex: Color(0xFF3DAA8E),
   cursor: Color(0xFF6478D8),
+  antigravity: Color(0xFF059669),
   brandGradient: LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,

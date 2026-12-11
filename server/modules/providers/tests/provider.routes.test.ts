@@ -779,5 +779,32 @@ test('legacy mobile Dart clients map the cursor provider slot to antigravity wit
     assert.equal(webCapabilitiesResponse.status, 200);
     assert.equal(webCapabilities.data.provider, 'cursor');
     assert.ok(!webCapabilities.data.permissionModes.includes('auto'));
+
+    // Updated Flutter builds send X-CloudCLI-Native-Providers: 1 so cursor stays
+    // cursor and antigravity is selected natively.
+    const nativeMobileHeaders = {
+      'content-type': 'application/json',
+      'user-agent': 'Dart/3.6 (dart:io)',
+      'x-cloudcli-native-providers': '1',
+    };
+    const nativeCursorCapsResponse = await fetch(`${baseUrl}/api/providers/cursor/capabilities`, {
+      headers: nativeMobileHeaders,
+    });
+    const nativeCursorCaps = (await nativeCursorCapsResponse.json()) as {
+      data: { provider: string; permissionModes: string[] };
+    };
+    assert.equal(nativeCursorCapsResponse.status, 200);
+    assert.equal(nativeCursorCaps.data.provider, 'cursor');
+    assert.ok(!nativeCursorCaps.data.permissionModes.includes('auto'));
+
+    const nativeAgyCapsResponse = await fetch(`${baseUrl}/api/providers/antigravity/capabilities`, {
+      headers: nativeMobileHeaders,
+    });
+    const nativeAgyCaps = (await nativeAgyCapsResponse.json()) as {
+      data: { provider: string; permissionModes: string[] };
+    };
+    assert.equal(nativeAgyCapsResponse.status, 200);
+    assert.equal(nativeAgyCaps.data.provider, 'antigravity');
+    assert.ok(nativeAgyCaps.data.permissionModes.includes('auto'));
   });
 });

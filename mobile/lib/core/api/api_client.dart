@@ -42,7 +42,12 @@ class ApiClient {
               connectTimeout: const Duration(seconds: 10),
               receiveTimeout: const Duration(seconds: 30),
               sendTimeout: const Duration(seconds: 30),
-              headers: const {'Content-Type': 'application/json'},
+              headers: const {
+                'Content-Type': 'application/json',
+                // Tells the server this build supports all 5 providers natively
+                // (including Antigravity), opting out of the legacy cursor->agy map.
+                'X-CloudCLI-Native-Providers': '1',
+              },
             ),
           ) {
     _installInterceptors();

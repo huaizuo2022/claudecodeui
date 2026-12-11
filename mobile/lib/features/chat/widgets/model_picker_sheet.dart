@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/theme/tokens.dart';
+import '../../../core/models/provider_capability.dart';
 import '../../../core/models/provider_model.dart';
 
 class ModelPickerSheet extends StatelessWidget {
@@ -106,7 +107,7 @@ class ModelPickerSheet extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '当前平台: ${provider.toUpperCase()}',
+                          '当前平台: ${formatProviderDisplayName(provider)}',
                           style: TextStyle(
                             fontSize: 12,
                             color: palette.text3,

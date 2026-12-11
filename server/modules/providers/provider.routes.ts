@@ -334,8 +334,14 @@ const parseProviderSkillCreatePayload = (payload: unknown): ProviderSkillCreateI
 };
 
 const LEGACY_MOBILE_USER_AGENT_PATTERN = /^Dart\//i;
+const NATIVE_MOBILE_PROVIDERS_HEADER = 'x-cloudcli-native-providers';
 
 const isLegacyMobileRequest = (req?: Request): boolean => {
+  // Updated Flutter builds advertise native Antigravity support so `cursor`
+  // remains Cursor while older un-rebuilt installs keep the fallback mapping.
+  if (req?.get(NATIVE_MOBILE_PROVIDERS_HEADER)?.trim() === '1') {
+    return false;
+  }
   const userAgent = req?.get('user-agent');
   return typeof userAgent === 'string' && LEGACY_MOBILE_USER_AGENT_PATTERN.test(userAgent.trim());
 };

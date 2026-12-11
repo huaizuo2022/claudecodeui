@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme/tokens.dart';
 import '../../core/api/sessions_api.dart';
 import '../../core/models/chat_message.dart';
+import '../../core/models/provider_capability.dart';
 import '../../core/providers.dart';
 import '../sessions/session_list_controller.dart';
 import 'chat_controller.dart';
@@ -28,6 +29,7 @@ class ChatPage extends ConsumerStatefulWidget {
     this.modelName,
     this.initialEffort,
     this.projectId,
+    this.projectPath,
   });
 
   final String sessionId;
@@ -37,6 +39,9 @@ class ChatPage extends ConsumerStatefulWidget {
   /// Owning workspace, when the opener already knows it. Null falls back to a
   /// lookup by session id.
   final String? projectId;
+
+  /// Owning workspace filesystem path, used for project-scoped skills and commands.
+  final String? projectPath;
 
   /// Provider for this session (e.g. 'claude', 'codex', 'cursor').
   final String? provider;
@@ -83,10 +88,14 @@ class _ChatPageState extends ConsumerState<ChatPage>
       final notifier = ref.read(
         chatControllerProvider(widget.sessionId).notifier,
       );
+      final workspacePath =
+          widget.projectPath ??
+          ref.read(sessionProjectPathProvider(widget.sessionId));
       notifier.initSession(
         provider: widget.provider,
         initialModel: widget.modelName,
         initialEffort: widget.initialEffort,
+        workspacePath: workspacePath,
       );
       notifier.reload();
     });
@@ -268,7 +277,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '模型提供商：${state.provider.toUpperCase()} · ${state.currentModelLabel ?? state.currentModel ?? "默认模型"}',
+                    '模型提供商：${formatProviderDisplayName(state.provider)} · ${state.currentModelLabel ?? state.currentModel ?? "默认模型"}',
                     style: TextStyle(fontSize: 12, color: palette.text2),
                   ),
                 ],
@@ -322,6 +331,7 @@ class _ChatPageState extends ConsumerState<ChatPage>
                 ? created.provider
                 : widget.provider,
             projectId: widget.projectId,
+            projectPath: widget.projectPath,
           ),
         ),
       );
@@ -334,6 +344,64 @@ class _ChatPageState extends ConsumerState<ChatPage>
     }
   }
 
+  Future<void> _handleSend(
+    String text,
+    ChatState state,
+    String? projectId,
+  ) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    if (trimmed == '/models') {
+      _openModelPicker(state);
+      return;
+    }
+    if (trimmed == '/cost') {
+      _showCostSheet(state);
+      return;
+    }
+
+    final notifier = ref.read(chatControllerProvider(widget.sessionId).notifier);
+    if (trimmed.startsWith('/')) {
+      final firstWhitespace = trimmed.indexOf(RegExp(r'\s'));
+      final commandName = firstWhitespace > 0
+          ? trimmed.substring(0, firstWhitespace)
+          : trimmed;
+      final matched = state.slashCommands
+          .where((cmd) => cmd.name == commandName)
+          .firstOrNull;
+      // Skills are sent verbatim to the provider agent (just like web); only
+      // custom `.claude/commands/*.md` files are expanded via /api/commands/execute.
+      if (matched != null && matched.isCustom) {
+        final rawArgs = firstWhitespace > 0
+            ? trimmed.substring(firstWhitespace).trim()
+            : '';
+        try {
+          final expanded = await notifier.expandCustomCommand(
+            matched,
+            rawArgs,
+            projectId: projectId,
+          );
+          if (!mounted) return;
+          if (expanded != null && expanded.trim().isNotEmpty) {
+            _jumpToLatest();
+            await notifier.send(expanded);
+            return;
+          }
+        } catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('执行命令失败: $error')),
+            );
+          }
+          return;
+        }
+      }
+    }
+
+    _jumpToLatest();
+    await notifier.send(text);
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
@@ -342,6 +410,18 @@ class _ChatPageState extends ConsumerState<ChatPage>
     final projectId =
         widget.projectId ??
         ref.watch(sessionProjectIdProvider(widget.sessionId));
+    if (widget.projectPath == null) {
+      ref.listen<String?>(
+        sessionProjectPathProvider(widget.sessionId),
+        (_, nextPath) {
+          if (nextPath != null && nextPath.isNotEmpty) {
+            ref
+                .read(chatControllerProvider(widget.sessionId).notifier)
+                .setWorkspacePath(nextPath);
+          }
+        },
+      );
+    }
 
     return Scaffold(
       backgroundColor: palette.bg,
@@ -486,22 +566,9 @@ class _ChatPageState extends ConsumerState<ChatPage>
             runStartedAt: state.runStartedAt,
             statusText: state.statusText,
             permissionMode: state.permissionMode,
+            slashCommands: state.slashCommands,
             onTokenUsageTap: () => _showCostSheet(state),
-            onSend: (text) {
-              final trimmed = text.trim();
-              if (trimmed == '/models') {
-                _openModelPicker(state);
-                return;
-              }
-              if (trimmed == '/cost') {
-                _showCostSheet(state);
-                return;
-              }
-              _jumpToLatest();
-              ref
-                  .read(chatControllerProvider(widget.sessionId).notifier)
-                  .send(text);
-            },
+            onSend: (text) => _handleSend(text, state, projectId),
             onAbort: () => ref
                 .read(chatControllerProvider(widget.sessionId).notifier)
                 .abort(),

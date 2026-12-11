@@ -51,6 +51,19 @@ const Map<String, List<String>> fallbackPermissionModes = {
   'antigravity': ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
 };
 
+/// Human-friendly display name for a provider id.
+String formatProviderDisplayName(String provider) {
+  final p = provider.trim().toLowerCase();
+  if (p.isEmpty) return 'Claude';
+  if (p.contains('antigravity') || p == 'agy') return 'Antigravity';
+  if (p.contains('claude')) return 'Claude';
+  if (p.contains('codex')) return 'Codex';
+  if (p.contains('openai')) return 'OpenAI';
+  if (p.contains('cursor')) return 'Cursor';
+  if (p.contains('opencode')) return 'OpenCode';
+  return p[0].toUpperCase() + p.substring(1);
+}
+
 class PermissionModeInfo {
   const PermissionModeInfo({
     required this.mode,

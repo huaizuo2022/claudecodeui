@@ -619,6 +619,44 @@ final sessionProjectIdProvider = Provider.family<String?, String>((
   return null;
 });
 
+/// The workspace path of the project owning [sessionId], used when fetching
+/// project-scoped slash commands and provider skills.
+final sessionProjectPathProvider = Provider.family<String?, String>((
+  ref,
+  sessionId,
+) {
+  final projectId = ref.watch(sessionProjectIdProvider(sessionId));
+  final projects =
+      ref.watch(projectsProvider).value ?? const <ProjectSummary>[];
+  if (projectId != null && projectId.isNotEmpty) {
+    for (final project in projects) {
+      if (project.projectId == projectId) {
+        final resolved = project.fullPath.isNotEmpty ? project.fullPath : project.path;
+        if (resolved.isNotEmpty) return resolved;
+      }
+    }
+  }
+  for (final project in projects) {
+    for (final session in project.sessions) {
+      if (session.id == sessionId) {
+        final resolved = project.fullPath.isNotEmpty ? project.fullPath : project.path;
+        if (resolved.isNotEmpty) return resolved;
+      }
+    }
+  }
+  final archived =
+      ref.watch(archivedSessionsProvider).value ??
+      const <ArchivedSessionItem>[];
+  for (final session in archived) {
+    if (session.sessionId == sessionId &&
+        session.projectPath != null &&
+        session.projectPath!.isNotEmpty) {
+      return session.projectPath;
+    }
+  }
+  return null;
+});
+
 /// Projects the user expanded. Newly loaded projects start collapsed.
 class ExpandedProjectsController extends Notifier<Set<String>> {
   @override

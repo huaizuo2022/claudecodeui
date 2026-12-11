@@ -119,6 +119,8 @@ class _CreateSessionSheetState extends ConsumerState<CreateSessionSheet> {
             subtitle: project.displayName.isEmpty ? project.path : project.displayName,
             provider: _provider,
             initialEffort: _effort == 'default' ? null : _effort,
+            projectId: project.projectId,
+            projectPath: project.fullPath.isNotEmpty ? project.fullPath : project.path,
           ),
         ),
       );

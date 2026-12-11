@@ -5,56 +5,14 @@ import 'package:flutter/material.dart';
 
 import '../../../app/theme/tokens.dart';
 import '../../../core/models/provider_capability.dart';
+import '../../../core/models/slash_command.dart';
 import '../chat_reducer.dart';
+
+export '../../../core/models/slash_command.dart';
 
 /// Web-parity composer: textarea on top, tool row below, matching the layout
 /// of https://claude.huaizuo2029.cn's prompt-input (form > body + footer) and
 /// ActivityIndicator atop the card when processing.
-class SlashCommandItem {
-  const SlashCommandItem({
-    required this.name,
-    required this.description,
-    this.icon = Icons.terminal_rounded,
-  });
-
-  final String name;
-  final String description;
-  final IconData icon;
-}
-
-const defaultSlashCommands = [
-  SlashCommandItem(
-    name: '/cost',
-    description: '查看当前会话的 Token 消耗与用量',
-    icon: Icons.monetization_on_outlined,
-  ),
-  SlashCommandItem(
-    name: '/models',
-    description: '查看或切换当前模型及推理深度',
-    icon: Icons.psychology_outlined,
-  ),
-  SlashCommandItem(
-    name: '/status',
-    description: '查看系统运行状态与服务信息',
-    icon: Icons.info_outline_rounded,
-  ),
-  SlashCommandItem(
-    name: '/help',
-    description: '查看可用命令与使用说明',
-    icon: Icons.help_outline_rounded,
-  ),
-  SlashCommandItem(
-    name: '/memory',
-    description: '查看项目 CLAUDE.md 记忆配置',
-    icon: Icons.description_outlined,
-  ),
-  SlashCommandItem(
-    name: '/config',
-    description: '打开系统配置与设置',
-    icon: Icons.settings_outlined,
-  ),
-];
-
 class Composer extends StatefulWidget {
   const Composer({
     super.key,
@@ -75,6 +33,7 @@ class Composer extends StatefulWidget {
     this.onPermissionTap,
     this.onTokenUsageTap,
     this.permissionMode = 'default',
+    this.slashCommands = defaultSlashCommands,
   });
 
   final TextEditingController? controller;
@@ -109,6 +68,9 @@ class Composer extends StatefulWidget {
   final VoidCallback? onTokenUsageTap;
   final String permissionMode;
 
+  /// Available slash commands (built-ins, provider skills, and custom commands).
+  final List<SlashCommandItem> slashCommands;
+
   @override
   State<Composer> createState() => _ComposerState();
 }
@@ -139,6 +101,17 @@ class _ComposerState extends State<Composer> {
     });
   }
 
+  int get _cursorOffset {
+    final sel = _controller.selection;
+    if (sel.isValid && sel.baseOffset >= 0 && sel.baseOffset <= _controller.text.length) {
+      return sel.baseOffset;
+    }
+    return _controller.text.length;
+  }
+
+  ActiveSlashQuery? get _activeSlashQuery =>
+      extractActiveSlashQuery(_controller.text, _cursorOffset);
+
   void _onTextChanged() {
     final text = _controller.text;
     // Selection-only notifications (focus gain, cursor moves) must not reset
@@ -149,11 +122,14 @@ class _ComposerState extends State<Composer> {
     if (hasText != _hasText) {
       _hasText = hasText;
     }
-    if (!text.startsWith('/')) {
+    final activeSlash = _activeSlashQuery;
+    if (activeSlash == null) {
       _slashMenuDismissed = false;
       // Typing a normal message abandons command picking, like the web menu
       // resetting when the input is no longer a slash query.
       _slashMenuForcedOpen = false;
+    } else {
+      _slashMenuDismissed = false;
     }
     if (mounted) setState(() {});
   }
@@ -184,15 +160,44 @@ class _ComposerState extends State<Composer> {
   }
 
   List<SlashCommandItem> get _filteredCommands {
-    final text = _controller.text.trim().toLowerCase();
-    if (!text.startsWith('/')) return const [];
-    return defaultSlashCommands.where((cmd) => cmd.name.toLowerCase().contains(text)).toList();
+    final activeSlash = _activeSlashQuery;
+    if (activeSlash == null) return const [];
+    return filterSlashCommands(widget.slashCommands, activeSlash.query);
   }
 
   void _selectSlashCommand(SlashCommandItem cmd) {
-    _controller.text = '${cmd.name} ';
-    _controller.selection = TextSelection.fromPosition(
-      TextPosition(offset: _controller.text.length),
+    final text = _controller.text;
+    final activeSlash = _activeSlashQuery;
+    late final String nextText;
+    late final int nextCursor;
+
+    if (activeSlash != null) {
+      final before = text.substring(0, activeSlash.slashIndex);
+      final after = text.substring(activeSlash.endIndex);
+      final needsSpaceAfter = after.isEmpty || !after.startsWith(RegExp(r'\s'));
+      final inserted = needsSpaceAfter ? '${cmd.name} ' : cmd.name;
+      nextText = '$before$inserted$after';
+      nextCursor = before.length + cmd.name.length + 1;
+    } else {
+      final sel = _controller.selection;
+      final start = sel.isValid && sel.start >= 0 ? sel.start : text.length;
+      final end = sel.isValid && sel.end >= 0 ? sel.end : text.length;
+      final before = text.substring(0, start);
+      final after = text.substring(end);
+      final separator = before.isNotEmpty && !RegExp(r'\s$').hasMatch(before) ? ' ' : '';
+      final needsSpaceAfter = after.isEmpty || !after.startsWith(RegExp(r'\s'));
+      final inserted = '$separator${cmd.name}${needsSpaceAfter ? ' ' : ''}';
+      nextText = '$before$inserted$after';
+      nextCursor = before.length + separator.length + cmd.name.length + 1;
+    }
+
+    _lastText = nextText;
+    _hasText = nextText.trim().isNotEmpty;
+    _controller.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(
+        offset: nextCursor.clamp(0, nextText.length),
+      ),
     );
     _focusNode.requestFocus();
     setState(() {
@@ -228,19 +233,18 @@ class _ComposerState extends State<Composer> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final text = _controller.text;
+    final activeSlash = _activeSlashQuery;
     // A forced-open menu lists every command (no slash query to filter by);
     // once the draft is a slash query it filters as usual.
-    final slashCommands = _slashMenuForcedOpen && !text.startsWith('/')
-        ? defaultSlashCommands
+    final slashCommands = _slashMenuForcedOpen && activeSlash == null
+        ? widget.slashCommands
         : _filteredCommands;
     final showSlash = !widget.isProcessing &&
         slashCommands.isNotEmpty &&
         (_slashMenuForcedOpen ||
             (!_slashMenuDismissed &&
                 _focusNode.hasFocus &&
-                text.startsWith('/') &&
-                !text.contains(' ')));
+                activeSlash != null));
 
     return Container(
       width: double.infinity,
@@ -287,6 +291,7 @@ class _ComposerState extends State<Composer> {
                           onPermissionTap: widget.onPermissionTap,
                           onTokenUsageTap: widget.onTokenUsageTap,
                           onSlashMenuTap: _toggleSlashMenu,
+                          slashCommandCount: widget.slashCommands.length,
                           permissionMode: widget.permissionMode,
                         ),
                       ),
@@ -333,7 +338,7 @@ class _SlashMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      constraints: const BoxConstraints(maxHeight: 210),
+      constraints: const BoxConstraints(maxHeight: 260),
       decoration: BoxDecoration(
         color: palette.surface,
         borderRadius: BorderRadius.circular(12),
@@ -355,6 +360,7 @@ class _SlashMenu extends StatelessWidget {
           separatorBuilder: (_, _) => Divider(height: 1, color: palette.line.withValues(alpha: 0.4)),
           itemBuilder: (context, index) {
             final cmd = commands[index];
+            final accentColor = cmd.isSkill ? palette.antigravity : palette.accent;
             return InkWell(
               onTap: () => onSelect(cmd),
               child: Padding(
@@ -365,28 +371,62 @@ class _SlashMenu extends StatelessWidget {
                       width: 26,
                       height: 26,
                       decoration: BoxDecoration(
-                        color: palette.surface3,
+                        color: cmd.isSkill
+                            ? palette.antigravity.withValues(alpha: 0.14)
+                            : palette.surface3,
                         borderRadius: BorderRadius.circular(6),
                       ),
-                      child: Icon(cmd.icon, size: 14, color: palette.accent),
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      cmd.name,
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: palette.text,
-                      ),
+                      child: Icon(cmd.icon, size: 14, color: accentColor),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        cmd.description,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: palette.text3),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  cmd.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: palette.text,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: accentColor.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  cmd.badgeLabel,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500,
+                                    color: accentColor,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (cmd.description.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              cmd.description,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11.5, color: palette.text3),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ],
@@ -422,6 +462,7 @@ class _InputCard extends StatelessWidget {
     this.onPermissionTap,
     this.onTokenUsageTap,
     this.onSlashMenuTap,
+    this.slashCommandCount = 0,
     this.permissionMode = 'default',
   });
 
@@ -446,6 +487,7 @@ class _InputCard extends StatelessWidget {
   final VoidCallback? onPermissionTap;
   final VoidCallback? onTokenUsageTap;
   final VoidCallback? onSlashMenuTap;
+  final int slashCommandCount;
   final String permissionMode;
 
   @override
@@ -517,7 +559,7 @@ class _InputCard extends StatelessWidget {
           enabledBorder: InputBorder.none,
           focusedBorder: InputBorder.none,
           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          hintText: '输入 / 调用命令，@ 选择文件，或向 $provider 提问...',
+          hintText: '输入 / 调用命令或技能，@ 选择文件，或向 ${formatProviderDisplayName(provider)} 提问...',
           hintStyle: TextStyle(
             fontSize: 14,
             color: palette.text3,
@@ -575,6 +617,7 @@ class _InputCard extends StatelessWidget {
           const SizedBox(width: 4),
           _SlashCommandButton(
             palette: palette,
+            count: slashCommandCount,
             onTap: isProcessing ? null : onSlashMenuTap,
             dimmed: isProcessing,
           ),
@@ -943,11 +986,13 @@ class _PillButton extends StatelessWidget {
 class _SlashCommandButton extends StatelessWidget {
   const _SlashCommandButton({
     required this.palette,
+    required this.count,
     this.onTap,
     this.dimmed = false,
   });
 
   final AppPalette palette;
+  final int count;
   final VoidCallback? onTap;
   final bool dimmed;
 
@@ -975,7 +1020,7 @@ class _SlashCommandButton extends StatelessWidget {
               constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
               alignment: Alignment.center,
               child: Text(
-                '${defaultSlashCommands.length}',
+                '$count',
                 style: const TextStyle(
                   fontSize: 9.5,
                   fontWeight: FontWeight.bold,
