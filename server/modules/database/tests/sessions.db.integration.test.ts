@@ -203,3 +203,24 @@ test('a fork keeps the permission mode of the session it was branched from', asy
     assert.equal(sessionsDb.getSessionById('fork')?.permission_mode, 'plan');
   });
 });
+
+test('recent sessions exclude matching title substrings and keep pagination totals accurate', async () => {
+  await withIsolatedDatabase(() => {
+    const fixtures: Array<Parameters<typeof sessionsDb.createSession>> = [
+      ['cron-1', 'claude', '/workspace/project-a', '线上异常巡检、修复、部署', '2026-07-18T14:00:00.000Z', '2026-07-18T14:00:00.000Z'],
+      ['cron-2', 'claude', '/workspace/project-a', '【每4小时】用户反馈巡检', '2026-07-18T13:00:00.000Z', '2026-07-18T13:00:00.000Z'],
+      ['work-1', 'claude', '/workspace/project-a', 'Order query migration', '2026-07-18T12:00:00.000Z', '2026-07-18T12:00:00.000Z'],
+      ['work-2', 'claude', '/workspace/project-a', '100% coverage task_1', '2026-07-18T11:00:00.000Z', '2026-07-18T11:00:00.000Z'],
+      ['work-3', 'claude', '/workspace/project-a', 'Regular chat', '2026-07-18T10:00:00.000Z', '2026-07-18T10:00:00.000Z'],
+    ];
+    fixtures.forEach((fixture) => sessionsDb.createSession(...fixture));
+
+    // Escapes LIKE wildcards (% and _) so literal characters match literally.
+    const filtered = sessionsDb.getRecentSessionsPage(10, 0, 'claude', ['线上异常巡检', '每4小时', '100%']);
+    assert.equal(filtered.total, 2);
+    assert.deepEqual(
+      filtered.sessions.map((session) => session.session_id),
+      ['work-1', 'work-3'],
+    );
+  });
+});

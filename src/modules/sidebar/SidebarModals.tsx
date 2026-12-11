@@ -6,9 +6,10 @@ import type { TFunction } from 'i18next';
 import { Button } from '@/shared/ui';
 import { Settings } from '@/modules/settings';
 import { VersionUpgradeModal } from '@/modules/version-upgrade';
-import type { InstallMode, PendingSidebarDeletion, Project, ReleaseInfo, SettingsProject } from '@/shared/types';
+import type { ConversationTitleFilter, InstallMode, PendingSidebarDeletion, Project, ReleaseInfo, SettingsProject } from '@/shared/types';
 import { normalizeProjectForSettings } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { ProjectCreationWizard } from '@/modules/project-creation-wizard';
+import ConversationTitleFilterDialog from '@/modules/sidebar/ConversationTitleFilterDialog';
 
 type SidebarModalsProps = {
   projects: Project[];
@@ -27,6 +28,11 @@ type SidebarModalsProps = {
   onConfirmDeleteSessions: (hardDelete?: boolean) => void;
   showVersionModal: boolean;
   onCloseVersionModal: () => void;
+  titleFilter: ConversationTitleFilter;
+  titleFilterDialogOpen: boolean;
+  titleFilterInitialDraft: string;
+  onTitleFilterDialogOpenChange: (open: boolean) => void;
+  onSaveTitleFilter: (next: ConversationTitleFilter) => void;
   releaseInfo: ReleaseInfo | null;
   currentVersion: string;
   latestVersion: string | null;
@@ -63,6 +69,11 @@ export default function SidebarModals({
   onConfirmDeleteSessions,
   showVersionModal,
   onCloseVersionModal,
+  titleFilter,
+  titleFilterDialogOpen,
+  titleFilterInitialDraft,
+  onTitleFilterDialogOpenChange,
+  onSaveTitleFilter,
   releaseInfo,
   currentVersion,
   latestVersion,
@@ -254,6 +265,15 @@ export default function SidebarModals({
         currentVersion={currentVersion}
         latestVersion={latestVersion}
         installMode={installMode}
+      />
+
+      <ConversationTitleFilterDialog
+        open={titleFilterDialogOpen}
+        onOpenChange={onTitleFilterDialogOpenChange}
+        titleFilter={titleFilter}
+        initialDraft={titleFilterInitialDraft}
+        onSave={onSaveTitleFilter}
+        t={t}
       />
     </>
   );

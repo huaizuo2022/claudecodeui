@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next';
 import { api } from '@/shared/api';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 import { usePaletteOps } from '@/modules/command-palette';
-import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
+import type { ActiveSidebarRename, ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, ConversationTitleFilter, LLMProvider, PendingSidebarDeletion, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
 import {
   filterProjects,
   getAllSessions,
@@ -12,8 +12,11 @@ import {
 } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import {
   clearLegacyStarredProjectIds,
+  matchesTitleFilterPatterns,
+  readConversationTitleFilter,
   readLegacyStarredProjectIds,
   readProjectSortOrder,
+  writeConversationTitleFilter,
 } from '@/modules/sidebar/utils/sidebarStoredPreferences';
 
 
@@ -165,6 +168,13 @@ export function useSidebarController({
   // recents endpoint refetches on change, while starred/archived lists are
   // already fully loaded client-side and filter locally.
   const [providerFilter, setProviderFilter] = useState<LLMProvider | null>(null);
+  // Title exclusion rules for hiding noisy recurring conversations from recent and starred lists.
+  const [titleFilter, setTitleFilter] = useState<ConversationTitleFilter>(readConversationTitleFilter);
+  // Modal state for editing title exclusion keywords, optionally pre-filled from a row menu.
+  const [titleFilterDialogState, setTitleFilterDialogState] = useState<{ open: boolean; initialDraft: string }>({
+    open: false,
+    initialDraft: '',
+  });
   const [conversationResults, setConversationResults] = useState<ConversationSearchResults | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [searchProgress, setSearchProgress] = useState<SearchProgress | null>(null);
@@ -247,12 +257,23 @@ export function useSidebarController({
   // for other tabs) because nothing announced a change. The preference store
   // notifies on every write and on every hydrate, so both are unnecessary.
   useEffect(() => {
-    const loadSortOrder = () => {
+    const syncPreferences = () => {
       setProjectSortOrder(readProjectSortOrder());
+      setTitleFilter((previous) => {
+        const next = readConversationTitleFilter();
+        if (
+          previous.enabled === next.enabled
+          && previous.patterns.length === next.patterns.length
+          && previous.patterns.every((pattern, index) => pattern === next.patterns[index])
+        ) {
+          return previous;
+        }
+        return next;
+      });
     };
 
-    loadSortOrder();
-    return subscribeToUserPreferences(loadSortOrder);
+    syncPreferences();
+    return subscribeToUserPreferences(syncPreferences);
   }, []);
 
   useEffect(() => {
@@ -293,6 +314,11 @@ export function useSidebarController({
     }
   }, []);
 
+  const activeTitleFilterPatterns = useMemo(
+    () => (titleFilter.enabled ? titleFilter.patterns : []),
+    [titleFilter],
+  );
+
   const fetchRecentConversationsPage = useCallback(async (offset: number, append: boolean) => {
     const requestSequence = ++recentConversationsSeqRef.current;
     if (append) {
@@ -303,7 +329,12 @@ export function useSidebarController({
     setRecentConversationsError(false);
 
     try {
-      const response = await api.recentConversations({ limit: 40, offset, provider: providerFilter ?? undefined });
+      const response = await api.recentConversations({
+        limit: 40,
+        offset,
+        provider: providerFilter ?? undefined,
+        exclude: activeTitleFilterPatterns,
+      });
       if (!response.ok) {
         throw new Error(`Failed to load recent conversations: ${response.status}`);
       }
@@ -342,7 +373,7 @@ export function useSidebarController({
         setIsLoadingMoreRecentConversations(false);
       }
     }
-  }, [providerFilter]);
+  }, [activeTitleFilterPatterns, providerFilter]);
 
   const reloadRecentConversations = useCallback(() => {
     void fetchRecentConversationsPage(0, false);
@@ -820,13 +851,14 @@ export function useSidebarController({
   const starredConversations = useMemo(() => {
     return recentConversations
       .filter((conversation) => (!providerFilter || conversation.provider === providerFilter))
+      .filter((conversation) => !matchesTitleFilterPatterns(conversation.sessionTitle, activeTitleFilterPatterns))
       .filter((conversation) => {
         if (conversation.projectId) {
           return isProjectStarred(conversation.projectId);
         }
         return Boolean(conversation.isProjectStarred);
       });
-  }, [isProjectStarred, providerFilter, recentConversations]);
+  }, [activeTitleFilterPatterns, isProjectStarred, providerFilter, recentConversations]);
 
   const filteredStarredConversations = useMemo(() => {
     const normalizedSearch = debouncedSearchQuery.trim().toLowerCase();
@@ -1347,6 +1379,25 @@ export function useSidebarController({
     setProviderFilter((previous) => (previous === provider ? null : provider));
   }, []);
 
+  const toggleTitleFilterEnabled = useCallback(() => {
+    setTitleFilter((previous) => writeConversationTitleFilter({
+      ...previous,
+      enabled: !previous.enabled,
+    }));
+  }, []);
+
+  const saveTitleFilter = useCallback((next: ConversationTitleFilter) => {
+    setTitleFilter(writeConversationTitleFilter(next));
+  }, []);
+
+  const openTitleFilterDialog = useCallback((initialDraft = '') => {
+    setTitleFilterDialogState({ open: true, initialDraft });
+  }, []);
+
+  const setTitleFilterDialogOpen = useCallback((open: boolean) => {
+    setTitleFilterDialogState((previous) => (open ? { ...previous, open: true } : { open: false, initialDraft: '' }));
+  }, []);
+
   // Wrapped rather than reset from an effect: leaving the Projects tab hides the
   // ticked rows, and a selection left behind would come back with the tab.
   const changeSearchMode = useCallback((mode: SidebarSearchMode) => {
@@ -1365,6 +1416,14 @@ export function useSidebarController({
     searchFilter,
     providerFilter,
     toggleProviderFilter,
+    titleFilter,
+    activeTitleFilterCount: activeTitleFilterPatterns.length,
+    titleFilterDialogOpen: titleFilterDialogState.open,
+    titleFilterInitialDraft: titleFilterDialogState.initialDraft,
+    toggleTitleFilterEnabled,
+    saveTitleFilter,
+    openTitleFilterDialog,
+    setTitleFilterDialogOpen,
     deletingProjects,
     loadingMoreProjects,
     pendingDeletion,

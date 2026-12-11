@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Archive, Check, Edit2, GitBranch, MoreHorizontal, Trash2, X } from 'lucide-react';
+import { Archive, Check, Edit2, EyeOff, GitBranch, MoreHorizontal, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ActionMenu } from '@/shared/ui';
@@ -31,6 +31,8 @@ type SessionOptionsProps = {
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   /** Bound by the caller, which owns the session object the fork needs. */
   onFork?: () => void;
+  /** Opens the title exclusion filter dialog pre-filled with this session's title. */
+  onFilterByTitle?: () => void;
   /** Withheld where the row has nowhere to send an archive or delete. */
   canDelete?: boolean;
   className?: string;
@@ -62,6 +64,7 @@ export default function SessionOptions({
   onArchiveSession,
   onDeleteSession,
   onFork,
+  onFilterByTitle,
   canDelete = true,
   className,
   t,
@@ -190,6 +193,12 @@ export default function SessionOptions({
               description: t('sessions.forkSessionDescription', 'Continue from a copy, leaving this one untouched.'),
               icon: GitBranch,
               onSelect: onFork,
+            }] : []),
+            ...(onFilterByTitle ? [{
+              key: 'filter-title',
+              label: t('titleFilter.hideSimilarAction', 'Filter titles like this...'),
+              icon: EyeOff,
+              onSelect: onFilterByTitle,
             }] : []),
             ...(canDelete && !isProcessing ? [{
               key: 'archive',

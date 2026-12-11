@@ -333,13 +333,29 @@ const parseProviderSkillCreatePayload = (payload: unknown): ProviderSkillCreateI
   return { entries };
 };
 
-const parseProvider = (value: unknown): LLMProvider => {
+const LEGACY_MOBILE_USER_AGENT_PATTERN = /^Dart\//i;
+
+const isLegacyMobileRequest = (req?: Request): boolean => {
+  const userAgent = req?.get('user-agent');
+  return typeof userAgent === 'string' && LEGACY_MOBILE_USER_AGENT_PATTERN.test(userAgent.trim());
+};
+
+/**
+ * Parses and validates a provider identifier from transport input.
+ * Older Flutter mobile builds hardcode only the original four providers, so
+ * their `cursor` slot is mapped to `antigravity` without affecting web clients.
+ */
+const parseProvider = (value: unknown, req?: Request): LLMProvider => {
   const normalized = normalizeProviderParam(value);
+  if (normalized === 'cursor' && isLegacyMobileRequest(req)) {
+    return 'antigravity';
+  }
   if (
     normalized === 'claude'
     || normalized === 'codex'
     || normalized === 'cursor'
     || normalized === 'opencode'
+    || normalized === 'antigravity'
   ) {
     return normalized;
   }
@@ -648,7 +664,7 @@ const parseCustomModelsOnlyPayload = (payload: unknown): boolean => {
 router.get(
   '/:provider/auth/status',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const status = await providerAuthService.getProviderAuthStatus(provider);
     res.json(createApiSuccessResponse(status));
   }),
@@ -658,7 +674,7 @@ router.get(
 router.get(
   '/:provider/cli',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     res.json(createApiSuccessResponse(await providerCliService.getCliStatus(provider)));
   }),
 );
@@ -667,7 +683,7 @@ router.get(
 router.post(
   '/:provider/cli/update',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     res.json(createApiSuccessResponse(await providerCliService.updateCli(provider)));
   }),
 );
@@ -675,7 +691,7 @@ router.post(
 router.get(
   '/:provider/models',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const models = await providerModelsService.getProviderModels(provider);
     res.json(createApiSuccessResponse({ provider, models }));
   }),
@@ -685,7 +701,7 @@ router.get(
 router.put(
   '/:provider/models/custom-only',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const enabled = parseCustomModelsOnlyPayload(req.body);
     const models = await providerModelsService.setCustomModelsOnly(provider, enabled);
     res.json(createApiSuccessResponse({ provider, models }));
@@ -695,7 +711,7 @@ router.put(
 router.post(
   '/:provider/models',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const input = parseCustomProviderModelPayload(req.body);
     const result = await providerModelsService.createCustomModel(provider, input);
     res.status(201).json(createApiSuccessResponse({ provider, ...result }));
@@ -705,7 +721,7 @@ router.post(
 router.patch(
   '/:provider/models/:recordId',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const recordId = parseModelRecordId(req.params.recordId);
     const input = parseCustomProviderModelPayload(req.body);
     const result = await providerModelsService.updateCustomModel(provider, recordId, input);
@@ -716,7 +732,7 @@ router.patch(
 router.delete(
   '/:provider/models/:recordId',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const recordId = parseModelRecordId(req.params.recordId);
     const result = await providerModelsService.deleteCustomModel(provider, recordId);
     res.json(createApiSuccessResponse({ provider, ...result }));
@@ -731,7 +747,7 @@ router.delete(
 router.get(
   '/:provider/sessions/:sessionId/active-model',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const sessionId = parseSessionId(req.params.sessionId);
     const requestedModel = readOptionalQueryString(req.query.requestedModel);
     const result = await providerModelsService.resolveSessionModel(provider, {
@@ -748,7 +764,7 @@ router.get(
 router.post(
   '/:provider/sessions/:sessionId/active-model',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const sessionId = parseSessionId(req.params.sessionId);
     const model = parseSessionModelPayload(req.body);
     const stored = providerModelsService.setSessionModel(provider, sessionId, model);
@@ -764,7 +780,7 @@ router.post(
 router.post(
   '/:provider/sessions/:sessionId/active-effort',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const sessionId = parseSessionId(req.params.sessionId);
     const effort = parseSessionEffortPayload(req.body);
     const stored = providerModelsService.setSessionEffort(provider, sessionId, effort);
@@ -780,7 +796,7 @@ router.post(
 router.post(
   '/:provider/sessions/:sessionId/active-permission-mode',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const sessionId = parseSessionId(req.params.sessionId);
     const permissionMode = readOptionalQueryString((req.body as Record<string, unknown> | undefined)?.permissionMode);
     if (!permissionMode) {
@@ -815,7 +831,7 @@ router.post(
 router.get(
   '/:provider/project-selection',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const workspacePath = readOptionalQueryString(req.query.workspacePath);
     if (!workspacePath) {
       throw new AppError('workspacePath is required.', {
@@ -831,7 +847,7 @@ router.get(
 router.get(
   '/:provider/skills',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const workspacePath = readOptionalQueryString(req.query.workspacePath);
     const skills = await providerSkillsService.listProviderSkills(provider, { workspacePath });
     res.json(createApiSuccessResponse({ provider, skills }));
@@ -841,7 +857,7 @@ router.get(
 router.post(
   '/:provider/skills',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const input = parseProviderSkillCreatePayload(req.body);
     const skills = await providerSkillsService.addProviderSkills(provider, input);
     res.json(createApiSuccessResponse({ provider, skills }));
@@ -851,7 +867,7 @@ router.post(
 router.delete(
   '/:provider/skills/:directoryName',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const result = await providerSkillsService.removeProviderSkill(provider, {
       directoryName: readPathParam(req.params.directoryName, 'directoryName'),
     });
@@ -863,7 +879,7 @@ router.delete(
 router.get(
   '/:provider/mcp/servers',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const workspacePath = readOptionalQueryString(req.query.workspacePath);
     const scope = parseMcpScope(req.query.scope);
 
@@ -881,7 +897,7 @@ router.get(
 router.post(
   '/:provider/mcp/servers',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const payload = parseMcpUpsertPayload(req.body);
     const server = await providerMcpService.upsertProviderMcpServer(provider, payload);
     res.status(201).json(createApiSuccessResponse({ server }));
@@ -891,7 +907,7 @@ router.post(
 router.delete(
   '/:provider/mcp/servers/:name',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     const scope = parseMcpScope(req.query.scope);
     const workspacePath = readOptionalQueryString(req.query.workspacePath);
     const result = await providerMcpService.removeProviderMcpServer(provider, {
@@ -934,7 +950,7 @@ router.get(
 router.get(
   '/:provider/capabilities',
   asyncHandler(async (req: Request, res: Response) => {
-    const provider = parseProvider(req.params.provider);
+    const provider = parseProvider(req.params.provider, req);
     res.json(createApiSuccessResponse(
       providerCapabilitiesService.getProviderCapabilities(provider),
     ));
@@ -961,7 +977,7 @@ router.post(
   '/sessions',
   asyncHandler(async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const provider = parseProvider(body.provider);
+    const provider = parseProvider(body.provider, req);
     const projectPath = typeof body.projectPath === 'string' ? body.projectPath : '';
     const initialMessage = typeof body.initialMessage === 'string' ? body.initialMessage : '';
     const result = sessionsService.createAppSession(provider, projectPath, initialMessage);
@@ -981,13 +997,47 @@ router.get(
 );
 
 /** Optional provider filter: absent means "all clients", but a present value must be valid. */
-const parseOptionalProviderFilter = (value: unknown): LLMProvider | undefined => {
+const parseOptionalProviderFilter = (value: unknown, req?: Request): LLMProvider | undefined => {
   const normalized = readOptionalQueryString(value);
   if (normalized === undefined) {
     return undefined;
   }
 
-  return parseProvider(normalized);
+  return parseProvider(normalized, req);
+};
+
+const MAX_EXCLUDE_TITLE_PATTERNS = 50;
+const MAX_EXCLUDE_TITLE_PATTERN_LENGTH = 200;
+
+const parseExcludeTitlePatternsQuery = (value: unknown): string[] => {
+  const rawEntries = Array.isArray(value)
+    ? value
+    : typeof value === 'string'
+      ? [value]
+      : [];
+  const patterns: string[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of rawEntries) {
+    if (typeof entry !== 'string') {
+      continue;
+    }
+    const normalized = entry.trim().slice(0, MAX_EXCLUDE_TITLE_PATTERN_LENGTH);
+    if (!normalized) {
+      continue;
+    }
+    const dedupeKey = normalized.toLowerCase();
+    if (seen.has(dedupeKey)) {
+      continue;
+    }
+    seen.add(dedupeKey);
+    patterns.push(normalized);
+    if (patterns.length >= MAX_EXCLUDE_TITLE_PATTERNS) {
+      break;
+    }
+  }
+
+  return patterns;
 };
 
 router.get(
@@ -995,8 +1045,9 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const limit = parseBoundedIntegerQuery(req.query.limit, 'limit', 40, 1, 100);
     const offset = parseBoundedIntegerQuery(req.query.offset, 'offset', 0, 0);
-    const provider = parseOptionalProviderFilter(req.query.provider);
-    const page = sessionsService.listRecentSessions(limit, offset, provider);
+    const provider = parseOptionalProviderFilter(req.query.provider, req);
+    const excludeTitlePatterns = parseExcludeTitlePatternsQuery(req.query.exclude);
+    const page = sessionsService.listRecentSessions(limit, offset, provider, excludeTitlePatterns);
     res.json(createApiSuccessResponse(page));
   }),
 );

@@ -24,6 +24,7 @@ class _CreateSessionSheetState extends ConsumerState<CreateSessionSheet> {
     (id: 'codex', label: 'Codex'),
     (id: 'cursor', label: 'Cursor'),
     (id: 'opencode', label: 'OpenCode'),
+    (id: 'antigravity', label: 'Antigravity'),
   ];
 
   final _messageController = TextEditingController();
@@ -175,6 +176,7 @@ class _CreateSessionSheetState extends ConsumerState<CreateSessionSheet> {
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
                 for (final provider in _providers)
                   _ChoiceChip(

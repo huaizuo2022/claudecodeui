@@ -91,6 +91,14 @@ function Sidebar({
     searchFilter,
     providerFilter,
     toggleProviderFilter,
+    titleFilter,
+    activeTitleFilterCount,
+    titleFilterDialogOpen,
+    titleFilterInitialDraft,
+    toggleTitleFilterEnabled,
+    saveTitleFilter,
+    openTitleFilterDialog,
+    setTitleFilterDialogOpen,
     searchMode,
     setSearchMode,
     conversationResults,
@@ -231,6 +239,7 @@ function Sidebar({
     onArchiveSession: archiveSession,
     onDeleteSession: showDeleteSessionConfirmation,
     onForkSession: forkSession,
+    onFilterSessionTitle: openTitleFilterDialog,
     onLoadMoreSessions: loadMoreSessionsForProject,
     onNewSession,
     onStartEditingSession: startEditingSession,
@@ -261,6 +270,11 @@ function Sidebar({
         onConfirmDeleteSessions={confirmDeleteSessions}
         showVersionModal={showVersionModal}
         onCloseVersionModal={() => setShowVersionModal(false)}
+        titleFilter={titleFilter}
+        titleFilterDialogOpen={titleFilterDialogOpen}
+        titleFilterInitialDraft={titleFilterInitialDraft}
+        onTitleFilterDialogOpenChange={setTitleFilterDialogOpen}
+        onSaveTitleFilter={saveTitleFilter}
         releaseInfo={releaseInfo}
         currentVersion={currentVersion}
         latestVersion={latestVersion}
@@ -302,6 +316,10 @@ function Sidebar({
             onClearSearchFilter={() => setSearchFilter('')}
             providerFilter={providerFilter}
             onToggleProviderFilter={toggleProviderFilter}
+            titleFilter={titleFilter}
+            activeTitleFilterCount={activeTitleFilterCount}
+            onToggleTitleFilterEnabled={toggleTitleFilterEnabled}
+            onOpenTitleFilterDialog={() => openTitleFilterDialog()}
             searchMode={searchMode}
             onSearchModeChange={(mode) => {
               setSearchMode(mode);

@@ -142,7 +142,7 @@ export const sessionsDb = {
            isArchived = CASE WHEN ? IS NULL OR julianday(?) > julianday(updated_at) THEN 0 ELSE isArchived END,
            custom_name = CASE
              WHEN session_id <> provider_session_id AND custom_name IS NOT NULL
-                  AND custom_name NOT IN ('Untitled Session', 'Untitled Claude Session', 'Untitled Codex Session', 'Untitled Cursor Session', 'Untitled OpenCode Session', '')
+                  AND custom_name NOT IN ('Untitled Session', 'Untitled Claude Session', 'Untitled Codex Session', 'Untitled Cursor Session', 'Untitled OpenCode Session', 'Untitled Antigravity Session', '')
                THEN custom_name
              ELSE COALESCE(?, custom_name)
            END
@@ -176,7 +176,7 @@ export const sessionsDb = {
          isArchived = CASE WHEN ? IS NULL OR julianday(excluded.updated_at) > julianday(sessions.updated_at) THEN 0 ELSE sessions.isArchived END,
          custom_name = CASE
            WHEN sessions.session_id <> sessions.provider_session_id AND sessions.custom_name IS NOT NULL
-                AND sessions.custom_name NOT IN ('Untitled Session', 'Untitled Claude Session', 'Untitled Codex Session', 'Untitled Cursor Session', 'Untitled OpenCode Session', '')
+                AND sessions.custom_name NOT IN ('Untitled Session', 'Untitled Claude Session', 'Untitled Codex Session', 'Untitled Cursor Session', 'Untitled OpenCode Session', 'Untitled Antigravity Session', '')
              THEN sessions.custom_name
            ELSE COALESCE(excluded.custom_name, sessions.custom_name)
          END`
@@ -735,23 +735,41 @@ export const sessionsDb = {
   /**
    * Returns one globally ordered page of visible conversations.
    *
-   * Pagination happens after archived sessions and sessions belonging to an
-   * archived project have been excluded. This keeps the sidebar feed complete
-   * and correctly ordered across projects instead of flattening only the
-   * per-project slices already loaded by the client.
+   * Pagination happens after archived sessions, sessions belonging to an
+   * archived project, and any user-excluded title substrings have been
+   * excluded. This keeps the sidebar feed complete and correctly ordered
+   * across projects instead of flattening only the per-project slices already
+   * loaded by the client.
    *
    * `provider` optionally narrows the page to sessions created by one client
    * (claude/codex/cursor/opencode); omitted means "all clients".
    */
-  getRecentSessionsPage(limit: number, offset: number, provider?: string): RecentSessionsPage {
+  getRecentSessionsPage(
+    limit: number,
+    offset: number,
+    provider?: string,
+    excludeTitlePatterns: string[] = [],
+  ): RecentSessionsPage {
     const db = getConnection();
+    const normalizedExcludes = [...new Set(
+      excludeTitlePatterns
+        .map((pattern) => pattern.trim().toLowerCase())
+        .filter((pattern) => pattern.length > 0),
+    )];
     const providerClause = provider ? 'AND sessions.provider = ?' : '';
+    const excludeClauses = normalizedExcludes
+      .map(() => "AND LOWER(COALESCE(NULLIF(TRIM(sessions.custom_name), ''), sessions.session_id)) NOT LIKE ? ESCAPE '\\'")
+      .join('\n      ');
     const visibilityClause = `
       sessions.isArchived = 0
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
       ${providerClause}
+      ${excludeClauses}
     `;
-    const filterParams = provider ? [provider] : [];
+    const filterParams: string[] = [
+      ...(provider ? [provider] : []),
+      ...normalizedExcludes.map((pattern) => `%${pattern.replace(/[\\%_]/g, '\\$&')}%`),
+    ];
     const rows = db
       .prepare(
         `SELECT sessions.*

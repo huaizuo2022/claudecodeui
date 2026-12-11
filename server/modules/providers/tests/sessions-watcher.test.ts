@@ -74,3 +74,46 @@ test('chokidar reports only session files through the matcher (#1156)', async ()
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('the antigravity ignored matcher watches only transcript files under brain/', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'antigravity-watcher-'));
+  const sessionId = '77a97517-b84f-4819-9f09-8eaa77e17204';
+  const files = [
+    path.join(sessionId, '.system_generated', 'logs', 'transcript_full.jsonl'),
+    path.join(sessionId, '.system_generated', 'logs', 'transcript.jsonl'),
+    path.join(sessionId, '.system_generated', 'logs', 'chunks', 'transcript_full', '00000000.jsonl'),
+    path.join(sessionId, '.system_generated', 'logs', 'media', 'step_1_media_0.jpg'),
+    path.join(sessionId, '.system_generated', 'steps', '2', 'output.txt'),
+    path.join(sessionId, 'scratch', 'notes.md'),
+    path.join(sessionId, '.user_uploaded', 'image.png'),
+    path.join('tempmediaStorage', 'preview.png'),
+  ];
+  for (const file of files) {
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await writeFile(path.join(root, file), '{}\n');
+  }
+
+  const watcher = chokidar.watch(root, {
+    ignored: createWatcherIgnoredMatcher(root, 'antigravity'),
+    ignoreInitial: false,
+    persistent: true,
+  });
+  const added: string[] = [];
+  watcher.on('add', (filePath: string) => {
+    added.push(path.relative(root, filePath));
+  });
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      watcher.once('ready', () => resolve());
+      watcher.once('error', reject);
+    });
+    assert.deepEqual(added.sort(), [
+      path.join(sessionId, '.system_generated', 'logs', 'transcript.jsonl'),
+      path.join(sessionId, '.system_generated', 'logs', 'transcript_full.jsonl'),
+    ]);
+  } finally {
+    await watcher.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -1031,6 +1031,7 @@ const UNTITLED_SESSION_NAMES = new Set([
   'Untitled Codex Session',
   'Untitled Cursor Session',
   'Untitled OpenCode Session',
+  'Untitled Antigravity Session',
 ]);
 
 /**
@@ -1133,6 +1134,54 @@ export function readJsonRecord(value: unknown): AnyRecord | null {
  */
 export function getOpenCodeDatabasePath(): string {
   return path.join(os.homedir(), '.local', 'share', 'opencode', 'opencode.db');
+}
+
+/**
+ * Resolves the Antigravity CLI data directory (`~/.gemini/antigravity-cli`).
+ *
+ * `agy` stores CLI settings, `conversation_summaries.db`, legacy `history.jsonl`,
+ * and per-conversation `brain/` transcripts under this directory. Used by the
+ * Antigravity provider adapters, session watcher, and token-usage service.
+ */
+export function getAntigravityCliHomeDir(homeDirectory = os.homedir()): string {
+  return path.join(homeDirectory, '.gemini', 'antigravity-cli');
+}
+
+/**
+ * Resolves the Antigravity desktop/IDE app data directory (`~/.gemini/antigravity`).
+ *
+ * The Antigravity desktop app runs with `--app_data_dir antigravity` and stores
+ * its `conversation_summaries.db` and `brain/` transcripts here using the same
+ * layout as `antigravity-cli`. Used by `getAntigravityHomeDirs` and the
+ * Antigravity runtime adapter when resuming desktop-created sessions.
+ */
+export function getAntigravityAppHomeDir(homeDirectory = os.homedir()): string {
+  return path.join(homeDirectory, '.gemini', 'antigravity');
+}
+
+/**
+ * Resolves every Antigravity data directory that stores `brain/` transcripts
+ * and `conversation_summaries.db` (CLI home first, then desktop/IDE app home).
+ *
+ * Used by `AntigravitySessionSynchronizer`, `AntigravitySessionsProvider`,
+ * `AntigravityProviderModels`, `sessions-watcher.service.ts`, and
+ * `provider-token-usage.service.ts`.
+ */
+export function getAntigravityHomeDirs(homeDirectory = os.homedir()): string[] {
+  return [
+    getAntigravityCliHomeDir(homeDirectory),
+    getAntigravityAppHomeDir(homeDirectory),
+  ];
+}
+
+/**
+ * Resolves the Antigravity shared config directory (`~/.gemini/config`).
+ *
+ * Antigravity CLI, App, and IDE share `mcp_config.json` and global `skills/`
+ * under this directory. Used by the Antigravity MCP and skills adapters.
+ */
+export function getAntigravityConfigDir(homeDirectory = os.homedir()): string {
+  return path.join(homeDirectory, '.gemini', 'config');
 }
 
 /**

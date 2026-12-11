@@ -7,6 +7,7 @@ import chokidar, { type FSWatcher } from 'chokidar';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
+import { getAntigravityHomeDirs } from '@/shared/utils.js';
 
 type WatcherEventType = 'add' | 'change';
 
@@ -27,6 +28,10 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
     provider: 'opencode',
     rootPath: path.join(os.homedir(), '.local', 'share', 'opencode'),
   },
+  ...getAntigravityHomeDirs().map((homeDir) => ({
+    provider: 'antigravity' as const,
+    rootPath: path.join(homeDir, 'brain'),
+  })),
 ];
 
 /**
@@ -49,6 +54,28 @@ const IGNORED_DIRECTORY_NAMES = new Set([
 const IGNORED_FILE_NAMES = new Set(['.DS_Store']);
 const IGNORED_FILE_SUFFIXES = ['.tmp', '.swp'];
 
+const ANTIGRAVITY_TRANSCRIPT_FILE_NAMES = new Set(['transcript_full.jsonl', 'transcript.jsonl']);
+
+function isIgnoredAntigravityPath(segments: string[]): boolean {
+  // Expected transcript layout under brain/:
+  //   <sessionId>/.system_generated/logs/transcript_full.jsonl (or transcript.jsonl)
+  // Ignore sibling trees like scratch/, .user_uploaded/, steps/, chunks/, and media/
+  // so polling never walks thousands of artifacts and step outputs.
+  if (segments.length === 1) {
+    return segments[0] === 'tempmediaStorage';
+  }
+  if (segments.length === 2) {
+    return segments[1] !== '.system_generated';
+  }
+  if (segments.length === 3) {
+    return segments[2] !== 'logs';
+  }
+  if (segments.length === 4) {
+    return !ANTIGRAVITY_TRANSCRIPT_FILE_NAMES.has(segments[3]);
+  }
+  return true;
+}
+
 /**
  * Builds chokidar's `ignored` matcher for one watch root.
  *
@@ -58,7 +85,10 @@ const IGNORED_FILE_SUFFIXES = ['.tmp', '.swp'];
  * Exported for the providers module's tests, which run it against chokidar on
  * a real directory tree.
  */
-export function createWatcherIgnoredMatcher(rootPath: string): (filePath: string) => boolean {
+export function createWatcherIgnoredMatcher(
+  rootPath: string,
+  provider?: LLMProvider,
+): (filePath: string) => boolean {
   return (filePath: string) => {
     const relativePath = path.relative(rootPath, filePath);
     // Outside the root is `..` as a whole component, or an absolute result
@@ -76,7 +106,15 @@ export function createWatcherIgnoredMatcher(rootPath: string): (filePath: string
       return true;
     }
 
-    return segments.some((segment) => IGNORED_DIRECTORY_NAMES.has(segment));
+    if (segments.some((segment) => IGNORED_DIRECTORY_NAMES.has(segment))) {
+      return true;
+    }
+
+    if (provider === 'antigravity') {
+      return isIgnoredAntigravityPath(segments);
+    }
+
+    return false;
   };
 }
 
@@ -108,6 +146,9 @@ let watcherRescheduleAfterRefresh = false;
 function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
   if (provider === 'opencode') {
     return path.basename(filePath) === 'opencode.db';
+  }
+  if (provider === 'antigravity') {
+    return ANTIGRAVITY_TRANSCRIPT_FILE_NAMES.has(path.basename(filePath));
   }
 
   return filePath.endsWith('.jsonl');
@@ -248,7 +289,7 @@ export async function initializeSessionsWatcher(): Promise<void> {
       await fsPromises.mkdir(rootPath, { recursive: true });
 
       const watcher = chokidar.watch(rootPath, {
-        ignored: createWatcherIgnoredMatcher(rootPath),
+        ignored: createWatcherIgnoredMatcher(rootPath, provider),
         persistent: true,
         ignoreInitial: true,
         followSymlinks: false,

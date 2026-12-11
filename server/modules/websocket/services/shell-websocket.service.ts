@@ -263,6 +263,13 @@ function buildShellCommand(
     return otherProgram(initialCommand || 'opencode');
   }
 
+  if (provider === 'antigravity') {
+    if (resumeSessionId) {
+      return otherProgram(`agy --conversation "${resumeSessionId}"`);
+    }
+    return otherProgram(initialCommand || 'agy');
+  }
+
   // Launching with the flag is what unlocks "bypass permissions" in the CLI's
   // shift+tab permission-mode cycle; it cannot be enabled from inside a
   // session started without it.
@@ -802,7 +809,9 @@ export function handleShellConnection(
                 ? 'Codex'
                 : provider === 'opencode'
                     ? 'OpenCode'
-                  : 'Claude';
+                  : provider === 'antigravity'
+                      ? 'Antigravity'
+                    : 'Claude';
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`
             : `\x1b[36mStarting new ${providerName} session in: ${projectPath}\x1b[0m\r\n`;

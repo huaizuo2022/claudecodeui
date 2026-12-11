@@ -1,10 +1,10 @@
-import { FolderPlus, MessageSquarePlus, Plus, RefreshCw, Search, X, PanelLeftClose } from 'lucide-react';
+import { Eye, EyeOff, Filter, FolderPlus, MessageSquarePlus, Plus, RefreshCw, Search, X, PanelLeftClose } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Button, Input, LLMProviderLogo, Tooltip } from '@/shared/ui';
 import { CLOUDCLI_WORDMARK_FONT_FAMILY } from '@/shared/constants';
 import { IS_PLATFORM,cn } from '@/shared/utils';
-import type { LLMProvider, SidebarSearchMode } from '@/shared/types';
+import type { ConversationTitleFilter, LLMProvider, SidebarSearchMode } from '@/shared/types';
 import GitHubStarBadge from '@/modules/sidebar/GitHubStarBadge';
 import SidebarModeTabs from '@/modules/sidebar/SidebarModeTabs';
 
@@ -26,6 +26,9 @@ type SidebarHeaderProps = {
   /** Active client filter (null = all clients) for the Conversations feed. */
   providerFilter: LLMProvider | null;
   onToggleProviderFilter: (provider: LLMProvider) => void;
+  titleFilter: ConversationTitleFilter;
+  onToggleTitleFilterEnabled: () => void;
+  onOpenTitleFilterDialog: () => void;
   searchMode: SidebarSearchMode;
   onSearchModeChange: (mode: SidebarSearchMode) => void;
   onRefresh: () => void;
@@ -63,10 +66,16 @@ function LogoBlock({ t }: { t: TFunction }) {
 function ProviderFilterBar({
   providerFilter,
   onToggleProviderFilter,
+  titleFilter,
+  onToggleTitleFilterEnabled,
+  onOpenTitleFilterDialog,
   t,
 }: {
   providerFilter: LLMProvider | null;
   onToggleProviderFilter: (provider: LLMProvider) => void;
+  titleFilter: ConversationTitleFilter;
+  onToggleTitleFilterEnabled: () => void;
+  onOpenTitleFilterDialog: () => void;
   t: TFunction;
 }) {
   const providers: Array<{ id: LLMProvider; label: string }> = [
@@ -74,38 +83,96 @@ function ProviderFilterBar({
     { id: 'codex', label: t('search.providerFilterCodex', 'Codex') },
     { id: 'cursor', label: t('search.providerFilterCursor', 'Cursor') },
     { id: 'opencode', label: t('search.providerFilterOpenCode', 'OpenCode') },
+    { id: 'antigravity', label: t('search.providerFilterAntigravity', 'Antigravity') },
   ];
+  const ruleCount = titleFilter.patterns.length;
+  const isFilterActive = ruleCount > 0 && titleFilter.enabled;
+  const toggleTooltip = isFilterActive
+    ? t('titleFilter.toggleTooltipActive', {
+      count: ruleCount,
+      defaultValue: `Hiding titles matching ${ruleCount} rule(s) (click to pause)`,
+    })
+    : t('titleFilter.toggleTooltipPaused', {
+      count: ruleCount,
+      defaultValue: `Title filter paused (click to enable ${ruleCount} rule(s))`,
+    });
 
   return (
-    <div
-      className="flex items-center gap-1"
-      role="group"
-      aria-label={t('search.providerFilterGroup', 'Filter by client')}
-    >
-      {providers.map((provider) => {
-        const isActive = providerFilter === provider.id;
-        return (
-          <Tooltip key={provider.id} content={provider.label} position="top">
+    <div className="flex items-center justify-between gap-2">
+      <div
+        className="flex items-center gap-1"
+        role="group"
+        aria-label={t('search.providerFilterGroup', 'Filter by client')}
+      >
+        {providers.map((provider) => {
+          const isActive = providerFilter === provider.id;
+          return (
+            <Tooltip key={provider.id} content={provider.label} position="top">
+              <button
+                onClick={() => onToggleProviderFilter(provider.id)}
+                aria-pressed={isActive}
+                aria-label={provider.label}
+                title={provider.label}
+                className={cn(
+                  'flex h-6 w-6 items-center justify-center rounded-md transition-all',
+                  isActive
+                    ? 'bg-background shadow-sm text-foreground ring-1 ring-primary/30'
+                    : 'text-muted-foreground/70 hover:bg-accent/60 hover:text-foreground',
+                )}
+              >
+                <LLMProviderLogo
+                  provider={provider.id}
+                  className={cn('h-3.5 w-3.5', isActive ? 'opacity-100' : 'opacity-60')}
+                />
+              </button>
+            </Tooltip>
+          );
+        })}
+      </div>
+
+      <div className="flex items-center gap-1">
+        {ruleCount > 0 && (
+          <Tooltip content={toggleTooltip} position="top">
             <button
-              onClick={() => onToggleProviderFilter(provider.id)}
-              aria-pressed={isActive}
-              aria-label={provider.label}
-              title={provider.label}
+              type="button"
+              onClick={onToggleTitleFilterEnabled}
+              aria-pressed={isFilterActive}
+              aria-label={toggleTooltip}
+              data-testid="title-filter-toggle"
               className={cn(
-                'flex h-6 w-6 items-center justify-center rounded-md transition-all',
-                isActive
-                  ? 'bg-background shadow-sm text-foreground ring-1 ring-primary/30'
+                'flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tabular-nums transition-all',
+                isFilterActive
+                  ? 'bg-background text-foreground shadow-sm ring-1 ring-primary/30'
                   : 'text-muted-foreground/70 hover:bg-accent/60 hover:text-foreground',
               )}
             >
-              <LLMProviderLogo
-                provider={provider.id}
-                className={cn('h-3.5 w-3.5', isActive ? 'opacity-100' : 'opacity-60')}
-              />
+              {isFilterActive ? (
+                <EyeOff className="h-3 w-3" />
+              ) : (
+                <Eye className="h-3 w-3 opacity-70" />
+              )}
+              <span>{ruleCount}</span>
             </button>
           </Tooltip>
-        );
-      })}
+        )}
+
+        <Tooltip content={t('titleFilter.configureTooltip', 'Filter conversations by title')} position="top">
+          <button
+            type="button"
+            onClick={onOpenTitleFilterDialog}
+            aria-label={t('titleFilter.configureTooltip', 'Filter conversations by title')}
+            data-testid="title-filter-configure"
+            className={cn(
+              'flex h-6 w-6 items-center justify-center rounded-md transition-all',
+              ruleCount > 0
+                ? 'text-foreground/80 hover:bg-accent/60 hover:text-foreground'
+                : 'text-muted-foreground/70 hover:bg-accent/60 hover:text-foreground',
+            )}
+          >
+            <Filter className="h-3.5 w-3.5" />
+          </button>
+        </Tooltip>
+      </div>
     </div>
   );
 }
@@ -125,6 +192,9 @@ export default function SidebarHeader({
   onClearSearchFilter,
   providerFilter,
   onToggleProviderFilter,
+  titleFilter,
+  onToggleTitleFilterEnabled,
+  onOpenTitleFilterDialog,
   searchMode,
   onSearchModeChange,
   onRefresh,
@@ -251,10 +321,13 @@ export default function SidebarHeader({
                 </kbd>
               )}
             </div>
-            {/* Client filter chips */}
+            {/* Client filter chips and title exclusion controls */}
             <ProviderFilterBar
               providerFilter={providerFilter}
               onToggleProviderFilter={onToggleProviderFilter}
+              titleFilter={titleFilter}
+              onToggleTitleFilterEnabled={onToggleTitleFilterEnabled}
+              onOpenTitleFilterDialog={onOpenTitleFilterDialog}
               t={t}
             />
           </div>
@@ -336,10 +409,13 @@ export default function SidebarHeader({
                 </button>
               )}
             </div>
-            {/* Client filter chips */}
+            {/* Client filter chips and title exclusion controls */}
             <ProviderFilterBar
               providerFilter={providerFilter}
               onToggleProviderFilter={onToggleProviderFilter}
+              titleFilter={titleFilter}
+              onToggleTitleFilterEnabled={onToggleTitleFilterEnabled}
+              onOpenTitleFilterDialog={onOpenTitleFilterDialog}
               t={t}
             />
           </div>

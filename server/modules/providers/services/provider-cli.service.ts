@@ -98,6 +98,11 @@ const CLI_UPDATERS: Partial<Record<LLMProvider, CliUpdater>> = {
     resolveUpdate: () => ({ command: 'opencode', args: ['upgrade'] }),
     npmPackage: 'opencode-ai',
   },
+  antigravity: {
+    // Antigravity CLI updates via its built-in updater rather than npm.
+    resolveUpdate: () => ({ command: 'agy', args: ['update'] }),
+    npmPackage: null,
+  },
 };
 
 /** Why the settings page offers no update: the CLI ships with CloudCLI, or the hosting platform manages the CLIs. */
@@ -193,6 +198,7 @@ function getProviderLabel(provider: LLMProvider): string {
     codex: 'Codex',
     cursor: 'Cursor CLI',
     opencode: 'OpenCode',
+    antigravity: 'Antigravity',
   };
   return labels[provider];
 }

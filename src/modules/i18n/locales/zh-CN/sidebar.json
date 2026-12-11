@@ -179,7 +179,26 @@
     "starredEmptyDescription": "为项目加星后，其会话将显示在这里。",
     "loadFailed": "无法加载最近对话",
     "loadMore": "加载更早的对话",
-    "loadingMore": "正在加载更多..."
+    "loadingMore": "正在加载更多...",
+    "filteredEmptyDescription": "当前有 {{count}} 条标题过滤规则正在生效。",
+    "showFiltered": "暂时显示已过滤对话"
+  },
+  "titleFilter": {
+    "dialogTitle": "按标题过滤对话",
+    "dialogDescription": "隐藏标题中包含以下关键词的对话（不区分大小写），例如定时巡检任务。",
+    "enableLabel": "隐藏匹配的对话",
+    "enableDescription": "可随时关闭以临时查看被过滤的任务。",
+    "keywordsLabel": "屏蔽关键词",
+    "inputPlaceholder": "例如：线上异常巡检 或 每4小时",
+    "addKeyword": "添加",
+    "removeKeyword": "移除 {{keyword}}",
+    "emptyKeywords": "暂未添加过滤关键词。",
+    "clearAll": "清空全部",
+    "save": "保存",
+    "configureTooltip": "按标题过滤对话",
+    "toggleTooltipActive": "正在隐藏匹配 {{count}} 条规则的对话（点击暂停）",
+    "toggleTooltipPaused": "标题过滤已暂停（点击开启，共 {{count}} 条规则）",
+    "hideSimilarAction": "屏蔽此类标题..."
   },
   "deleteConfirmation": {
     "deleteProject": "移除项目",

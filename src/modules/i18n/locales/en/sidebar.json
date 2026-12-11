@@ -179,7 +179,26 @@
     "starredEmptyDescription": "Star a project to see its sessions here.",
     "loadFailed": "Could not load recent conversations",
     "loadMore": "Load older conversations",
-    "loadingMore": "Loading more..."
+    "loadingMore": "Loading more...",
+    "filteredEmptyDescription": "{{count}} title filter rule(s) are currently hiding conversations.",
+    "showFiltered": "Show filtered conversations"
+  },
+  "titleFilter": {
+    "dialogTitle": "Filter conversations by title",
+    "dialogDescription": "Hide conversations whose title contains any of these keywords (case-insensitive), such as recurring scheduled tasks.",
+    "enableLabel": "Hide matching conversations",
+    "enableDescription": "Toggle off anytime to temporarily view hidden tasks.",
+    "keywordsLabel": "Blocked title keywords",
+    "inputPlaceholder": "e.g. healthcheck or every 4h",
+    "addKeyword": "Add",
+    "removeKeyword": "Remove {{keyword}}",
+    "emptyKeywords": "No keywords added yet.",
+    "clearAll": "Clear all",
+    "save": "Save",
+    "configureTooltip": "Filter conversations by title",
+    "toggleTooltipActive": "Hiding titles matching {{count}} rule(s) (click to pause)",
+    "toggleTooltipPaused": "Title filter paused (click to enable {{count}} rule(s))",
+    "hideSimilarAction": "Filter titles like this..."
   },
   "deleteConfirmation": {
     "deleteProject": "Remove Project",

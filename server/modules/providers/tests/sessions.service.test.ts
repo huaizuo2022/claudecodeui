@@ -238,6 +238,35 @@ test('recent sessions can be narrowed to one provider client', { concurrency: fa
   });
 });
 
+test('recent sessions can exclude noisy titles by case-insensitive substring', { concurrency: false }, async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createSession(
+      'cron-session',
+      'claude',
+      '/tmp/title-filter-project',
+      '【每4小时】用户反馈巡检',
+      '2026-08-01T10:00:00.000Z',
+      '2026-08-01T11:00:00.000Z',
+    );
+    sessionsDb.createSession(
+      'normal-session',
+      'claude',
+      '/tmp/title-filter-project',
+      'Fix checkout flow',
+      '2026-08-01T08:00:00.000Z',
+      '2026-08-01T09:00:00.000Z',
+    );
+
+    const filtered = sessionsService.listRecentSessions(40, 0, 'claude', ['每4小时']);
+    assert.equal(filtered.total, 1);
+    assert.equal(filtered.hasMore, false);
+    assert.deepEqual(
+      filtered.conversations.map((conversation) => conversation.sessionId),
+      ['normal-session'],
+    );
+  });
+});
+
 /** One Claude transcript row of user or assistant text, linked by uuid chain. */
 function claudeTextRow(
   sessionId: string,

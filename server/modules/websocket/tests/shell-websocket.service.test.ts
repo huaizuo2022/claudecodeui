@@ -199,6 +199,7 @@ test('resumed codex session generates command with lock cleanup and clears lock 
   const spawnedCommands: string[] = [];
   const dependencies = {
     resolveProviderSessionId: () => 'resumed-codex-id',
+    resolveCodexCommandLine: () => null,
     spawnPty: (_shell: string, args: string | string[]) => {
       spawnedCommands.push(Array.isArray(args) ? args[args.length - 1] : args);
       return createFakePty() as never;
@@ -694,7 +695,7 @@ test('codex launches the resolved install by path, quoted for bash and for Power
   const powerShell = `& '/opt/node 24/bin/node' '/home/it''s/lib/node_modules/@openai/codex/bin/codex.js'`;
   assert.deepEqual(calls.map((call) => [call.shell, ...call.args]), [
     ['bash', '-c', bash],
-    ['bash', '-c', `${bash} resume "codex-thread-1" || ${bash}`],
+    ['bash', '-c', `rm -f "$HOME/.codex/thread-writer-locks/codex-thread-1.lock" 2>/dev/null; ${bash} resume "codex-thread-1" || ${bash}`],
     ['powershell.exe', '-Command', powerShell],
     [
       'powershell.exe',

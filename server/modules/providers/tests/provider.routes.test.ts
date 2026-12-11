@@ -668,3 +668,100 @@ test('the workflow agent route reads an agent\'s timeline and status from its ru
     assert.equal(missing.error.code, 'WORKFLOW_AGENT_NOT_FOUND');
   });
 });
+
+test('legacy mobile Dart clients map the cursor provider slot to antigravity without affecting web clients', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    const mobileHeaders = {
+      'content-type': 'application/json',
+      'user-agent': 'Dart/3.6 (dart:io)',
+    };
+    const webHeaders = {
+      'content-type': 'application/json',
+      'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    };
+
+    const mobileCreateResponse = await fetch(`${baseUrl}/api/providers/sessions`, {
+      method: 'POST',
+      headers: mobileHeaders,
+      body: JSON.stringify({
+        provider: 'cursor',
+        projectPath: workspacePath,
+        initialMessage: 'Mobile antigravity prompt',
+      }),
+    });
+    const mobileCreated = (await mobileCreateResponse.json()) as {
+      data: { sessionId: string; provider: string };
+    };
+    assert.equal(mobileCreateResponse.status, 201);
+    assert.equal(mobileCreated.data.provider, 'antigravity');
+    assert.equal(sessionsDb.getSessionById(mobileCreated.data.sessionId)?.provider, 'antigravity');
+
+    const mobileCapabilitiesResponse = await fetch(`${baseUrl}/api/providers/cursor/capabilities`, {
+      headers: { 'user-agent': 'Dart/3.6 (dart:io)' },
+    });
+    const mobileCapabilities = (await mobileCapabilitiesResponse.json()) as {
+      data: { provider: string; permissionModes: string[] };
+    };
+    assert.equal(mobileCapabilitiesResponse.status, 200);
+    assert.equal(mobileCapabilities.data.provider, 'antigravity');
+    assert.ok(mobileCapabilities.data.permissionModes.includes('auto'));
+
+    const mobileModelsResponse = await fetch(`${baseUrl}/api/providers/cursor/models`, {
+      headers: { 'user-agent': 'Dart/3.6 (dart:io)' },
+    });
+    const mobileModels = (await mobileModelsResponse.json()) as {
+      data: { provider: string };
+    };
+    assert.equal(mobileModelsResponse.status, 200);
+    assert.equal(mobileModels.data.provider, 'antigravity');
+
+    const mobilePermissionResponse = await fetch(
+      `${baseUrl}/api/providers/cursor/sessions/${mobileCreated.data.sessionId}/active-permission-mode`,
+      {
+        method: 'POST',
+        headers: mobileHeaders,
+        body: JSON.stringify({ permissionMode: 'auto' }),
+      },
+    );
+    assert.equal(mobilePermissionResponse.status, 200);
+    assert.equal(sessionsDb.getSessionById(mobileCreated.data.sessionId)?.permission_mode, 'auto');
+
+    const mobileRecentResponse = await fetch(`${baseUrl}/api/providers/sessions/recent?provider=cursor`, {
+      headers: { 'user-agent': 'Dart/3.6 (dart:io)' },
+    });
+    const mobileRecent = (await mobileRecentResponse.json()) as {
+      data: { conversations: Array<{ sessionId: string; provider: string }> };
+    };
+    assert.equal(mobileRecentResponse.status, 200);
+    assert.deepEqual(
+      mobileRecent.data.conversations.map((item) => ({ sessionId: item.sessionId, provider: item.provider })),
+      [{ sessionId: mobileCreated.data.sessionId, provider: 'antigravity' }],
+    );
+
+    const webCreateResponse = await fetch(`${baseUrl}/api/providers/sessions`, {
+      method: 'POST',
+      headers: webHeaders,
+      body: JSON.stringify({
+        provider: 'cursor',
+        projectPath: workspacePath,
+        initialMessage: 'Web cursor prompt',
+      }),
+    });
+    const webCreated = (await webCreateResponse.json()) as {
+      data: { sessionId: string; provider: string };
+    };
+    assert.equal(webCreateResponse.status, 201);
+    assert.equal(webCreated.data.provider, 'cursor');
+    assert.equal(sessionsDb.getSessionById(webCreated.data.sessionId)?.provider, 'cursor');
+
+    const webCapabilitiesResponse = await fetch(`${baseUrl}/api/providers/cursor/capabilities`, {
+      headers: { 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' },
+    });
+    const webCapabilities = (await webCapabilitiesResponse.json()) as {
+      data: { provider: string; permissionModes: string[] };
+    };
+    assert.equal(webCapabilitiesResponse.status, 200);
+    assert.equal(webCapabilities.data.provider, 'cursor');
+    assert.ok(!webCapabilities.data.permissionModes.includes('auto'));
+  });
+});

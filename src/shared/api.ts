@@ -63,7 +63,7 @@ export const authenticatedFetch = (
 // Every endpoint below goes through these so verb, JSON encoding and query
 // serialization stay consistent across the whole frontend.
 
-type QueryValue = string | number | boolean | null | undefined;
+type QueryValue = string | number | boolean | readonly string[] | null | undefined;
 
 // Serializes a query object into `?a=1&b=2` (or an empty string). Empty and
 // `false` values are dropped so optional flags can be passed unconditionally.
@@ -71,6 +71,14 @@ const query = (params: Record<string, QueryValue>): string => {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value === null || value === undefined || value === '' || value === false) {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item) {
+          search.append(key, String(item));
+        }
+      }
       continue;
     }
     search.set(key, String(value));
@@ -285,13 +293,16 @@ export const api = {
     limit = 40,
     offset = 0,
     provider,
+    exclude,
   }: {
     limit?: number;
     offset?: number;
     /** Narrows the feed to one client (claude/codex/cursor/opencode); omitted means all. */
     provider?: LLMProvider;
+    /** Case-insensitive title substrings to hide from the feed. */
+    exclude?: readonly string[];
   } = {}) =>
-    get(`/api/providers/sessions/recent${query({ limit, offset, provider })}`),
+    get(`/api/providers/sessions/recent${query({ limit, offset, provider, exclude })}`),
   providerSessionId: (sessionId: string) =>
     get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/provider-id`),
   restoreSession: (sessionId: string) => post(`/api/providers/sessions/${sessionId}/restore`),

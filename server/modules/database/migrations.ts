@@ -548,6 +548,43 @@ const addProviderModelEffortColumns = (db: Database): void => {
   addColumnToTableIfNotExists(db, 'provider_models', columnNames, 'effort_default', 'TEXT DEFAULT NULL');
 };
 
+/**
+ * Rebuilds `provider_models` when an older SQLite database's `CHECK` constraint
+ * does not yet allow `'antigravity'`.
+ */
+const ensureProviderModelsSupportsAntigravity = (db: Database): void => {
+  const tableRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'provider_models'")
+    .get() as { sql?: string } | undefined;
+
+  if (!tableRow?.sql || tableRow.sql.includes("'antigravity'")) {
+    return;
+  }
+
+  db.exec('BEGIN TRANSACTION');
+  try {
+    db.exec('ALTER TABLE provider_models RENAME TO provider_models_legacy');
+    db.exec(PROVIDER_MODELS_TABLE_SCHEMA_SQL);
+    db.exec(`
+      INSERT INTO provider_models (
+        id, provider, model_id, model_name, sort_order, effort_values, effort_default, created_at, updated_at
+      )
+      SELECT
+        id, provider, model_id, model_name, sort_order, effort_values, effort_default, created_at, updated_at
+      FROM provider_models_legacy
+    `);
+    db.exec('DROP TABLE provider_models_legacy');
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_provider_models_provider_order
+      ON provider_models(provider, sort_order, id)
+    `);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+};
+
 const ensureProjectsForSessionPaths = (db: Database): void => {
   if (!tableExists(db, 'sessions')) {
     return;
@@ -596,6 +633,7 @@ export const runMigrations = (db: Database) => {
       ON provider_models(provider, sort_order, id)
     `);
     addProviderModelEffortColumns(db);
+    ensureProviderModelsSupportsAntigravity(db);
     db.exec(USER_PREFERENCES_TABLE_SCHEMA_SQL);
     db.exec(SESSION_DRAFTS_TABLE_SCHEMA_SQL);
     db.exec(SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL);

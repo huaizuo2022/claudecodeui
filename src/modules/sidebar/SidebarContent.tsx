@@ -3,7 +3,7 @@ import { Activity, Archive, Folder, MessageSquare, RotateCcw, Search, Trash2 } f
 import type { TFunction } from 'i18next';
 
 import { LLMProviderLogo, ScrollArea } from '@/shared/ui';
-import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationSearchResults, LLMProvider, Project, RecentConversationListItem, ReleaseInfo, SearchProgress, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
+import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationSearchResults, ConversationTitleFilter, LLMProvider, Project, RecentConversationListItem, ReleaseInfo, SearchProgress, SidebarProjectListProps, SidebarSearchMode } from '@/shared/types';
 import { formatCompactAge, getAllSessions } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import NewSessionProjectPicker from '@/modules/sidebar/NewSessionProjectPicker';
 import SidebarFooter from '@/modules/sidebar/SidebarFooter';
@@ -108,6 +108,10 @@ type SidebarContentProps = {
   /** Active client filter (null = all clients) for the Conversations feed. */
   providerFilter: LLMProvider | null;
   onToggleProviderFilter: (provider: LLMProvider) => void;
+  titleFilter: ConversationTitleFilter;
+  activeTitleFilterCount: number;
+  onToggleTitleFilterEnabled: () => void;
+  onOpenTitleFilterDialog: () => void;
   searchMode: SidebarSearchMode;
   onSearchModeChange: (mode: SidebarSearchMode) => void;
   conversationResults: ConversationSearchResults | null;
@@ -161,6 +165,10 @@ export default function SidebarContent({
   onClearSearchFilter,
   providerFilter,
   onToggleProviderFilter,
+  titleFilter,
+  activeTitleFilterCount,
+  onToggleTitleFilterEnabled,
+  onOpenTitleFilterDialog,
   searchMode,
   onSearchModeChange,
   conversationResults,
@@ -218,6 +226,9 @@ export default function SidebarContent({
         onClearSearchFilter={onClearSearchFilter}
         providerFilter={providerFilter}
         onToggleProviderFilter={onToggleProviderFilter}
+        titleFilter={titleFilter}
+        onToggleTitleFilterEnabled={onToggleTitleFilterEnabled}
+        onOpenTitleFilterDialog={onOpenTitleFilterDialog}
         searchMode={searchMode}
         onSearchModeChange={onSearchModeChange}
         onRefresh={onRefresh}
@@ -428,6 +439,8 @@ export default function SidebarContent({
             hasError={recentConversationsError}
             selectedSession={projectListProps.selectedSession}
             currentTime={projectListProps.currentTime}
+            activeTitleFilterCount={activeTitleFilterCount}
+            onDisableTitleFilter={onToggleTitleFilterEnabled}
             sessionActions={projectListProps}
             onConversationSelect={onConversationResultClick}
             onNewSession={() => setShowNewSessionPicker(true)}
@@ -445,6 +458,8 @@ export default function SidebarContent({
             hasError={recentConversationsError}
             selectedSession={projectListProps.selectedSession}
             currentTime={projectListProps.currentTime}
+            activeTitleFilterCount={activeTitleFilterCount}
+            onDisableTitleFilter={onToggleTitleFilterEnabled}
             sessionActions={projectListProps}
             onConversationSelect={onConversationResultClick}
             onNewSession={() => setShowNewSessionPicker(true)}

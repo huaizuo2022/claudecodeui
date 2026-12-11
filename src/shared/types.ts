@@ -5,7 +5,7 @@ import type { NavigateFunction } from 'react-router-dom';
 //----------------- LLM PROVIDER MODEL CATALOG ------------
 
 /** Identifies which coding-agent CLI backs a session, project selection or model list. */
-export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode';
+export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode' | 'antigravity';
 
 /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */
 export type ProviderModelOption = {
@@ -1682,6 +1682,8 @@ export type SessionRowActions = {
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   /** Branches a session into an independent one. Rows hide it for providers that cannot. */
   onForkSession?: (session: SessionWithProvider) => void;
+  /** Opens the title exclusion filter dialog pre-filled with this session's title so noisy recurring runs can be hidden. */
+  onFilterSessionTitle?: (sessionTitle: string) => void;
   /** Checks if the project owning a session is currently starred. */
   isProjectStarred?: (projectId: string) => boolean;
 };
@@ -1739,6 +1741,12 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 /** The ordering applied to the project list, either alphabetically by name or by most recent activity, persisted alongside the user's appearance settings. */
 export type ProjectSortOrder = 'name' | 'date';
+
+/** User-configured title substrings to hide from the recent and starred conversation lists (for example recurring scheduled tasks). */
+export type ConversationTitleFilter = {
+  enabled: boolean;
+  patterns: string[];
+};
 
 /** Which list the sidebar is currently showing: projects, conversation search results, starred sessions, running sessions or archived items. */
 export type SidebarSearchMode = 'projects' | 'conversations' | 'starred' | 'running' | 'archived';

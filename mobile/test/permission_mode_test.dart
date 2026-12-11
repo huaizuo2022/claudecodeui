@@ -38,11 +38,13 @@ void main() {
       expect(planInfo.icon, Icons.assignment_outlined);
     });
 
-    test('fallbackPermissionModes covers claude, cursor, codex, opencode', () {
+    test('fallbackPermissionModes covers claude, cursor, codex, opencode, antigravity', () {
       expect(fallbackPermissionModes['claude'], contains('bypassPermissions'));
       expect(fallbackPermissionModes['codex'], contains('acceptEdits'));
       expect(fallbackPermissionModes['codex'], isNot(contains('auto')));
       expect(fallbackPermissionModes['cursor'], contains('plan'));
+      expect(fallbackPermissionModes['antigravity'], contains('auto'));
+      expect(fallbackPermissionModes['antigravity'], contains('plan'));
     });
   });
 

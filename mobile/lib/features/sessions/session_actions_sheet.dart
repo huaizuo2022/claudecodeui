@@ -68,6 +68,7 @@ class _SessionActionsSheetState extends ConsumerState<SessionActionsSheet> {
     if (p.contains('openai')) return 'OpenAI';
     if (p.contains('cursor')) return 'Cursor';
     if (p.contains('opencode')) return 'OpenCode';
+    if (p.contains('antigravity')) return 'Antigravity';
     return widget.provider.isEmpty ? 'AI' : widget.provider;
   }
 

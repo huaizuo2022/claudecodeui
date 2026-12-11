@@ -25,6 +25,8 @@ type SidebarRecentConversationsProps = {
   title?: string;
   emptyTitle?: string;
   emptyDescription?: string;
+  activeTitleFilterCount?: number;
+  onDisableTitleFilter?: () => void;
   /**
    * The same row state and callbacks the Projects list hands its rows, so a
    * conversation can be renamed, copied, forked or archived from here too.
@@ -72,6 +74,8 @@ export default function SidebarRecentConversations({
   title,
   emptyTitle,
   emptyDescription,
+  activeTitleFilterCount = 0,
+  onDisableTitleFilter,
   sessionActions,
   onConversationSelect,
   onNewSession,
@@ -164,8 +168,18 @@ export default function SidebarRecentConversations({
           {emptyTitle || t('recent.emptyTitle', 'No conversations yet')}
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
-          {emptyDescription || t('recent.emptyDescription', 'Your most recently updated conversations will appear here.')}
+          {activeTitleFilterCount > 0
+            ? t('recent.filteredEmptyDescription', {
+              count: activeTitleFilterCount,
+              defaultValue: `${activeTitleFilterCount} title filter rule(s) are currently hiding conversations.`,
+            })
+            : emptyDescription || t('recent.emptyDescription', 'Your most recently updated conversations will appear here.')}
         </p>
+        {activeTitleFilterCount > 0 && onDisableTitleFilter && (
+          <Button variant="ghost" size="sm" className="mt-2" onClick={onDisableTitleFilter}>
+            {t('recent.showFiltered', 'Show filtered conversations')}
+          </Button>
+        )}
       </div>
     );
   }
@@ -327,6 +341,9 @@ export default function SidebarRecentConversations({
                     __provider: conversation.provider,
                     __projectId: conversation.projectId ?? undefined,
                   })
+                  : undefined}
+                onFilterByTitle={sessionActions.onFilterSessionTitle
+                  ? () => sessionActions.onFilterSessionTitle?.(conversation.sessionTitle)
                   : undefined}
                 t={t}
               />

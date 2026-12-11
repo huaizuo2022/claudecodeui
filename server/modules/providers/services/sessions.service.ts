@@ -361,10 +361,16 @@ export const sessionsService = {
    * Returns the active conversation feed in true global activity order.
    *
    * `provider` narrows the feed to one client (claude/codex/cursor/opencode);
-   * omitted means "all clients".
+   * omitted means "all clients". `excludeTitlePatterns` hides sessions whose
+   * displayed title contains any of the specified case-insensitive substrings.
    */
-  listRecentSessions(limit: number, offset: number, provider?: LLMProvider): RecentSessionsPage {
-    const page = sessionsDb.getRecentSessionsPage(limit, offset, provider);
+  listRecentSessions(
+    limit: number,
+    offset: number,
+    provider?: LLMProvider,
+    excludeTitlePatterns: string[] = [],
+  ): RecentSessionsPage {
+    const page = sessionsDb.getRecentSessionsPage(limit, offset, provider, excludeTitlePatterns);
     const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
     const conversations = page.sessions.map((session) => {
       const projectPath = session.project_path?.trim() ? session.project_path : null;

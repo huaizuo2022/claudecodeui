@@ -6,8 +6,14 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { summarizeAntigravityTokenUsage } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import type { AnyRecord } from '@/shared/types.js';
-import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
+import {
+  AppError,
+  getAntigravityHomeDirs,
+  getOpenCodeDatabasePath,
+  sanitizeLeafDirectoryName,
+} from '@/shared/utils.js';
 
 type SessionRow = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
@@ -145,6 +151,37 @@ export function rememberClaudeContextWindow(providerSessionId: string, contextWi
  */
 export function getReportedClaudeContextWindow(providerSessionId: string | null | undefined): number | undefined {
   return providerSessionId ? reportedClaudeContextWindows.get(providerSessionId) : undefined;
+}
+
+const reportedAntigravityContextWindows = new Map<string, number>();
+
+/**
+ * Used by the Antigravity ACP runtime provider to record the context window
+ * reported via `usage_update` for a session.
+ */
+export function rememberAntigravityContextWindow(providerSessionId: string, contextWindow: number): void {
+  if (!providerSessionId || !Number.isFinite(contextWindow) || contextWindow <= 0) {
+    return;
+  }
+
+  reportedAntigravityContextWindows.delete(providerSessionId);
+  reportedAntigravityContextWindows.set(providerSessionId, contextWindow);
+  if (reportedAntigravityContextWindows.size > MAX_REPORTED_CLAUDE_CONTEXT_WINDOWS) {
+    const oldestSessionId = reportedAntigravityContextWindows.keys().next().value;
+    if (oldestSessionId !== undefined) {
+      reportedAntigravityContextWindows.delete(oldestSessionId);
+    }
+  }
+}
+
+/**
+ * Used by this service to restore the live-reported context window for an
+ * Antigravity session.
+ */
+export function getReportedAntigravityContextWindow(
+  providerSessionId: string | null | undefined,
+): number | undefined {
+  return providerSessionId ? reportedAntigravityContextWindows.get(providerSessionId) : undefined;
 }
 
 function readUsageNumber(value: unknown): number {
@@ -466,6 +503,71 @@ export function createProviderTokenUsageService(
         }
 
         return readOpenCodeTokenUsage(databasePath, providerSessionId);
+      }
+
+      if (session.provider === 'antigravity') {
+        let transcriptPath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
+          ? session.jsonl_path
+          : null;
+
+        if (!transcriptPath) {
+          try {
+            const safeSessionId = sanitizeLeafDirectoryName(providerSessionId, 'antigravity session id');
+            for (const homeDir of getAntigravityHomeDirs(dependencies.getHomeDirectory())) {
+              const logsDir = path.join(
+                homeDir,
+                'brain',
+                safeSessionId,
+                '.system_generated',
+                'logs',
+              );
+              const fullPath = path.join(logsDir, 'transcript_full.jsonl');
+              const compactPath = path.join(logsDir, 'transcript.jsonl');
+              if (dependencies.fileExists(fullPath)) {
+                transcriptPath = fullPath;
+                break;
+              }
+              if (dependencies.fileExists(compactPath)) {
+                transcriptPath = compactPath;
+                break;
+              }
+            }
+          } catch {
+            transcriptPath = null;
+          }
+        }
+
+        if (!transcriptPath) {
+          return {
+            used: 0,
+            total: getReportedAntigravityContextWindow(providerSessionId) ?? 1_048_576,
+            inputTokens: 0,
+            outputTokens: 0,
+            breakdown: { input: 0, output: 0 },
+          };
+        }
+
+        const tail = await dependencies.readTextFileTail(transcriptPath, TOKEN_USAGE_TAIL_BYTES);
+        let entries = parseClaudeUsageEntries(tail.content);
+        let usage = summarizeAntigravityTokenUsage(
+          entries,
+          getReportedAntigravityContextWindow(providerSessionId),
+        );
+        if (!usage && !tail.isComplete) {
+          entries = parseClaudeUsageEntries(await dependencies.readTextFile(transcriptPath));
+          usage = summarizeAntigravityTokenUsage(
+            entries,
+            getReportedAntigravityContextWindow(providerSessionId),
+          );
+        }
+
+        return usage ?? {
+          used: 0,
+          total: getReportedAntigravityContextWindow(providerSessionId) ?? 1_048_576,
+          inputTokens: 0,
+          outputTokens: 0,
+          breakdown: { input: 0, output: 0 },
+        };
       }
 
       if (session.provider === 'codex') {

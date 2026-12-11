@@ -1698,13 +1698,14 @@ class _ArchivedTabView extends ConsumerWidget {
 class _ProviderFilterBar extends ConsumerWidget {
   const _ProviderFilterBar();
 
-  static const _providers = ['claude', 'codex', 'cursor', 'opencode'];
+  static const _providers = ['claude', 'codex', 'cursor', 'opencode', 'antigravity'];
 
   String _labelFor(String provider) => switch (provider) {
         'claude' => 'Claude Code',
         'codex' => 'Codex',
         'cursor' => 'Cursor',
         'opencode' => 'OpenCode',
+        'antigravity' => 'Antigravity',
         _ => provider,
       };
 
@@ -1794,6 +1795,10 @@ class _ProviderLogoIcon extends StatelessWidget {
       icon = Icons.code_rounded;
       iconColor = palette.cursor;
       bg = palette.cursor.withValues(alpha: 0.12);
+    } else if (normalized.contains('antigravity')) {
+      icon = Icons.rocket_launch_rounded;
+      iconColor = const Color(0xFF10B981);
+      bg = const Color(0xFF10B981).withValues(alpha: 0.12);
     } else {
       icon = Icons.terminal_rounded;
       iconColor = palette.text2;
