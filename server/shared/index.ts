@@ -34,3 +34,7 @@ export { sliceTailPage } from './utils.js';
 // Session persistence uses canonical path normalization and fork/history metadata.
 export { normalizeProjectPath } from './utils.js';
 export type { SessionForkAncestor } from './types.js';
+
+// Providers uses Bedrock catalog types and geography formatting for model discovery.
+export { formatBedrockGeography } from './utils.js';
+export type { BedrockFoundationModel, BedrockInferenceProfile, BedrockTarget } from './types.js';
