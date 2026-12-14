@@ -29,6 +29,9 @@ import {
     validateApiKey,
 } from './modules/auth/index.js';
 import {
+    createE2eeKeyStore,
+    createE2eeRoutes,
+    createE2eeWebSocketHandler,
     formatPairingTerminalBlock,
     startRelayTunnel,
     type RelayTunnelHandle,
@@ -112,6 +115,19 @@ const agentRoutes = createAgentModule({
 // (agents, workflows, backgrounded commands) is still reporting through it.
 chatRunRegistry.setRetentionGuard((sessionId) => providerRuntimeService.hasBackgroundWork(sessionId));
 
+const e2eeKeyStore = createE2eeKeyStore();
+const getBoundServerPort = (): number => {
+    const address = server.address();
+    if (address && typeof address === 'object') {
+        return address.port;
+    }
+    return Number.parseInt(process.env.SERVER_PORT || '3001', 10);
+};
+const e2eeWsHandler = createE2eeWebSocketHandler({
+    keyStore: e2eeKeyStore,
+    getLocalPort: getBoundServerPort,
+});
+
 createWebSocketServer(server, {
     verifyClient: {
         isPlatform: IS_PLATFORM,
@@ -131,6 +147,7 @@ createWebSocketServer(server, {
         },
     },
     getPluginPort,
+    onE2eeUpgrade: e2eeWsHandler.handleUpgrade,
 });
 
 app.use(cors({ exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'] }));
@@ -167,6 +184,13 @@ app.get('/health', (req, res) => {
         version: RUNNING_VERSION
     });
 });
+
+// End-to-end encrypted RPC gateway (decrypts locally and forwards to loopback /api/*,
+// where validateApiKey and authenticateToken still run on the inner request).
+app.use('/api/e2ee', createE2eeRoutes({
+    keyStore: e2eeKeyStore,
+    getLocalPort: getBoundServerPort,
+}));
 
 // Optional API key validation (if configured)
 app.use('/api', validateApiKey);
@@ -434,11 +458,14 @@ async function startServer() {
                         }
                         printedQrForTunnelId = info.tunnelId;
                         const pair = createPairingCode();
+                        const e2eeKey = e2eeKeyStore.issueKey();
                         void formatPairingTerminalBlock({
                             serverUrl: info.publicUrl,
                             code: pair.code,
                             expiresAt: pair.expiresAt,
                             mode: 'relay',
+                            e2eeKeyId: e2eeKey.keyId,
+                            e2eeKey: e2eeKey.keyBase64Url,
                         }).then((block) => console.log(block));
                     },
                     onDisconnect: (reason) => {
@@ -451,11 +478,14 @@ async function startServer() {
             } else if (process.env.AIRHELM_PAIR === '1') {
                 const lanUrl = resolveLanUrl(SERVER_PORT);
                 const pair = createPairingCode();
+                const e2eeKey = e2eeKeyStore.issueKey();
                 const block = await formatPairingTerminalBlock({
                     serverUrl: lanUrl,
                     code: pair.code,
                     expiresAt: pair.expiresAt,
                     mode: 'lan',
+                    e2eeKeyId: e2eeKey.keyId,
+                    e2eeKey: e2eeKey.keyBase64Url,
                 });
                 console.log(block);
             }
@@ -488,6 +518,7 @@ async function startServer() {
         closeScheduledMessageDispatcher();
         // Clean up plugin processes and relay tunnel on shutdown
         const shutdownRuntimeServices = async () => {
+            e2eeWsHandler.close();
             if (activeRelayTunnel) {
                 try {
                     await activeRelayTunnel.stop();

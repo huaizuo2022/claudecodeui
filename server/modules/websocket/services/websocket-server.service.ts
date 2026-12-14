@@ -1,6 +1,7 @@
-import type { Server as HttpServer } from 'node:http';
+import type { IncomingMessage, Server as HttpServer } from 'node:http';
+import type { Duplex } from 'node:stream';
 
-import { WebSocket, WebSocketServer, type VerifyClientCallbackSync } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { verifyWebSocketClient } from '@/modules/websocket/services/websocket-auth.service.js';
@@ -14,6 +15,7 @@ type WebSocketServerDependencies = {
   chat: Parameters<typeof handleChatConnection>[2];
   shell: Parameters<typeof handleShellConnection>[1];
   getPluginPort: Parameters<typeof handlePluginWsProxy>[2];
+  onE2eeUpgrade?: (request: IncomingMessage, socket: Duplex, head: Buffer) => void;
 };
 
 /**
@@ -84,11 +86,36 @@ export function createWebSocketServer(
   server: HttpServer,
   dependencies: WebSocketServerDependencies
 ): WebSocketServer {
-  const wss = new WebSocketServer({
-    server,
-    verifyClient: ((
-      info: Parameters<VerifyClientCallbackSync<AuthenticatedWebSocketRequest>>[0]
-    ) => verifyWebSocketClient(info, dependencies.verifyClient)),
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (request, socket, head) => {
+    const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
+
+    if (pathname === '/ws-e2ee' && dependencies.onE2eeUpgrade) {
+      dependencies.onE2eeUpgrade(request, socket, head);
+      return;
+    }
+
+    const origin = typeof request.headers.origin === 'string' ? request.headers.origin : '';
+    const secure = Boolean((socket as { encrypted?: boolean }).encrypted);
+    const allowed = verifyWebSocketClient(
+      {
+        origin,
+        secure,
+        req: request as AuthenticatedWebSocketRequest,
+      },
+      dependencies.verifyClient,
+    );
+
+    if (!allowed) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit('connection', ws, request);
+    });
   });
 
   wss.on('connection', (ws, request) => {
