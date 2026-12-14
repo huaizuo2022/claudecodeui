@@ -23,12 +23,21 @@ Requires **Node.js v22+** and at least one local agent CLI configured on your ma
 ```bash
 npm install
 npm run build
-npm run server
+npm run server -- --pair    # Local Wi-Fi QR pairing (E2EE)
+npm run server -- --relay   # Remote HTTPS/WSS QR pairing via Airhelm Relay (E2EE)
 ```
 
-Open `http://localhost:3001` in your browser or connect from the Airhelm mobile client.
+Open `http://localhost:3001` in your browser or scan the terminal QR code from the Airhelm mobile client.
 
 > Airhelm Bridge provides the local self-hosted interface only — you bring your own locally installed AI CLIs and subscriptions/API keys.
+
+## Security & Zero-Knowledge E2EE
+
+When pairing via `--relay` or `--pair`, Airhelm Bridge generates a 256-bit key locally (`~/.cloudcli/e2ee-keys.json`, `0600`) and embeds it **only inside the terminal QR code**—never sent to the relay server.
+
+- **End-to-End Encrypted RPC (`POST /api/e2ee/rpc`)**: API paths, JWT tokens, prompts, responses, and multipart attachments are encrypted with **AES-256-GCM** before leaving the device.
+- **Replay-Protected WebSocket (`/ws-e2ee`)**: Every chat and tool-approval frame carries a strictly increasing 64-bit sequence number bound to the GCM AAD, blocking tampering and command replay.
+- **Auditable & Self-Hostable**: Inspect `server/modules/relay/e2ee-*.ts` directly, stay 100% LAN-only with `--pair`, or point `--relay-url` at your own relay server.
 
 ## Development
 
