@@ -25,8 +25,14 @@ import {
     authenticateToken,
     authenticateWebSocket,
     authRoutes,
+    createPairingCode,
     validateApiKey,
 } from './modules/auth/index.js';
+import {
+    formatPairingTerminalBlock,
+    startRelayTunnel,
+    type RelayTunnelHandle,
+} from './modules/relay/index.js';
 import { taskmasterRoutes } from './modules/taskmaster/index.js';
 import { commandsRoutes } from './modules/commands/index.js';
 import { settingsRoutes } from './modules/settings/index.js';
@@ -381,6 +387,21 @@ async function startServer() {
 
         console.log(`${terminalTextStyles.info('[INFO]')} To run in development mode with hot-module replacement, go to http://${DISPLAY_HOST}:${VITE_PORT}`);
    
+        let activeRelayTunnel: RelayTunnelHandle | null = null;
+
+        const resolveLanUrl = (port: number | string): string => {
+            const interfaces = os.networkInterfaces();
+            for (const entries of Object.values(interfaces)) {
+                if (!entries) continue;
+                for (const entry of entries) {
+                    if (entry.family === 'IPv4' && !entry.internal) {
+                        return `http://${entry.address}:${port}`;
+                    }
+                }
+            }
+            return `http://${DISPLAY_HOST}:${port}`;
+        };
+
         server.listen(SERVER_PORT, HOST, async () => {
             const appInstallPath = APP_ROOT;
             await writeLocalServerMarker().catch((error) => {
@@ -389,13 +410,55 @@ async function startServer() {
 
             console.log('');
             console.log(terminalTextStyles.dim('═'.repeat(63)));
-            console.log(`  ${terminalTextStyles.bright('CloudCLI Server - Ready')}`);
+            console.log(`  ${terminalTextStyles.bright('Airhelm Bridge - Ready')}`);
             console.log(terminalTextStyles.dim('═'.repeat(63)));
             console.log('');
             console.log(`${terminalTextStyles.info('[INFO]')} Server URL:  ${terminalTextStyles.bright('http://' + DISPLAY_HOST + ':' + SERVER_PORT)}`);
             console.log(`${terminalTextStyles.info('[INFO]')} Installed at: ${terminalTextStyles.dim(appInstallPath)}`);
-            console.log(`${terminalTextStyles.tip('[TIP]')}  Run "cloudcli status" for full configuration details`);
+            console.log(`${terminalTextStyles.tip('[TIP]')}  Run with "--pair" (LAN) or "--relay" (HTTPS) for QR mobile pairing`);
             console.log('');
+
+            if (process.env.AIRHELM_RELAY === '1') {
+                const relayUrl = process.env.AIRHELM_RELAY_URL || 'wss://relay.huaizuo2029.cn';
+                let printedQrForTunnelId: string | null = null;
+                console.log(`${terminalTextStyles.info('[Relay]')} Connecting to ${relayUrl}...`);
+                activeRelayTunnel = startRelayTunnel({
+                    relayUrl,
+                    localPort: Number(SERVER_PORT),
+                    relayToken: process.env.AIRHELM_RELAY_TOKEN || undefined,
+                    tunnelId: process.env.AIRHELM_TUNNEL_ID || undefined,
+                    onReady: (info) => {
+                        if (printedQrForTunnelId === info.tunnelId) {
+                            console.log(`${terminalTextStyles.ok('[Relay]')} Reconnected: ${info.publicUrl}`);
+                            return;
+                        }
+                        printedQrForTunnelId = info.tunnelId;
+                        const pair = createPairingCode();
+                        void formatPairingTerminalBlock({
+                            serverUrl: info.publicUrl,
+                            code: pair.code,
+                            expiresAt: pair.expiresAt,
+                            mode: 'relay',
+                        }).then((block) => console.log(block));
+                    },
+                    onDisconnect: (reason) => {
+                        console.warn(`${terminalTextStyles.warn('[Relay]')} Disconnected (${reason}); reconnecting...`);
+                    },
+                    onError: (error) => {
+                        console.warn(`${terminalTextStyles.warn('[Relay]')} Error: ${error.message}`);
+                    },
+                });
+            } else if (process.env.AIRHELM_PAIR === '1') {
+                const lanUrl = resolveLanUrl(SERVER_PORT);
+                const pair = createPairingCode();
+                const block = await formatPairingTerminalBlock({
+                    serverUrl: lanUrl,
+                    code: pair.code,
+                    expiresAt: pair.expiresAt,
+                    mode: 'lan',
+                });
+                console.log(block);
+            }
 
             // OpenCode turn servers a killed CloudCLI process left behind keep
             // running until stopped; this is the first chance to do so.
@@ -423,8 +486,15 @@ async function startServer() {
 
         await closeSessionsWatcher();
         closeScheduledMessageDispatcher();
-        // Clean up plugin processes on shutdown
+        // Clean up plugin processes and relay tunnel on shutdown
         const shutdownRuntimeServices = async () => {
+            if (activeRelayTunnel) {
+                try {
+                    await activeRelayTunnel.stop();
+                } catch (err) {
+                    console.error('[Relay] Error stopping relay tunnel during shutdown:', getErrorMessage(err));
+                }
+            }
             try {
                 await browserUseService.stopAllSessions();
             } catch (err) {

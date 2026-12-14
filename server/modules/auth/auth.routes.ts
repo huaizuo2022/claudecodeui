@@ -41,6 +41,15 @@ export function createAuthRouter(
     }
   });
 
+  router.post('/pair', async (req, res, next) => {
+    try {
+      const body = req.body as { code?: unknown };
+      res.json(await service.pairWithCode(body.code));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get('/user', authenticateToken, (req, res) => {
     res.json(service.getCurrentUser((req as AuthenticatedRequest).user));
   });

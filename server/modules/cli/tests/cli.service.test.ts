@@ -86,3 +86,22 @@ test('returns a failure code for an unknown command without exiting the process'
   assert.equal(exitCode, 1);
   assert.match(harness.errorMessages[0], /Unknown command: unknown/);
 });
+
+test('applies --pair and --relay options to the injected environment', async () => {
+  const harness = createHarness();
+
+  const exitCode = await harness.service.run([
+    '--relay',
+    '--relay-url=wss://relay.example.com',
+    '--relay-token',
+    'tok-123',
+    '--pair',
+  ]);
+
+  assert.equal(exitCode, 0);
+  assert.equal(harness.environment.AIRHELM_PAIR, '1');
+  assert.equal(harness.environment.AIRHELM_RELAY, '1');
+  assert.equal(harness.environment.AIRHELM_RELAY_URL, 'wss://relay.example.com');
+  assert.equal(harness.environment.AIRHELM_RELAY_TOKEN, 'tok-123');
+  assert.equal(harness.getServerStarts(), 1);
+});

@@ -22,6 +22,7 @@ const authService = createAuthService({
     hasUsers: () => userDb.hasUsers(),
     createUser: (username, passwordHash) => userDb.createUser(username, passwordHash),
     getUserByUsername: (username) => userDb.getUserByUsername(username),
+    getFirstUser: () => userDb.getFirstUser(),
     updateLastLogin: (userId) => userDb.updateLastLogin(userId),
   },
   transaction: {
@@ -36,3 +37,8 @@ const authService = createAuthService({
 
 /** Auth router assembled for the server entrypoint. */
 export const authRoutes = createAuthRouter(authService, authenticateToken);
+
+/** Mints a one-time short-lived pairing code for QR onboarding in the server entrypoint. */
+export function createPairingCode(ttlMs?: number): { code: string; expiresAt: string } {
+  return authService.createPairingCode(ttlMs);
+}

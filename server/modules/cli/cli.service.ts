@@ -30,6 +30,10 @@ type ParsedCliArguments = {
   options: {
     serverPort?: string;
     databasePath?: string;
+    pair?: boolean;
+    relay?: boolean;
+    relayUrl?: string;
+    relayToken?: string;
   };
   remainingArguments: string[];
 };
@@ -51,6 +55,18 @@ function parseCliArguments(argumentsList: string[]): ParsedCliArguments {
       parsedArguments.options.databasePath = argumentsList[++argumentIndex];
     } else if (argument.startsWith('--database-path=')) {
       parsedArguments.options.databasePath = argument.slice('--database-path='.length);
+    } else if (argument === '--pair') {
+      parsedArguments.options.pair = true;
+    } else if (argument === '--relay') {
+      parsedArguments.options.relay = true;
+    } else if (argument === '--relay-url') {
+      parsedArguments.options.relayUrl = argumentsList[++argumentIndex];
+    } else if (argument.startsWith('--relay-url=')) {
+      parsedArguments.options.relayUrl = argument.slice('--relay-url='.length);
+    } else if (argument === '--relay-token') {
+      parsedArguments.options.relayToken = argumentsList[++argumentIndex];
+    } else if (argument.startsWith('--relay-token=')) {
+      parsedArguments.options.relayToken = argument.slice('--relay-token='.length);
     } else if (argument === '--help' || argument === '-h') {
       parsedArguments.command = 'help';
     } else if (argument === '--version' || argument === '-v') {
@@ -146,6 +162,10 @@ Commands:
 Options:
   -p, --port <port>           Set server port (default: 3001)
   --database-path <path>      Set custom database location
+  --pair                      Print a one-time LAN QR code for Airhelm mobile pairing
+  --relay                     Connect to Airhelm Relay (HTTPS) and print pairing QR code
+  --relay-url <url>           Override relay server URL (default: wss://relay.huaizuo2029.cn)
+  --relay-token <token>       Optional relay authentication token for fixed tunnel ID
   -h, --help                  Show this help information
   -v, --version               Show version information
 
@@ -226,6 +246,18 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
       }
       if (parsedArguments.options.databasePath) {
         dependencies.environment.DATABASE_PATH = parsedArguments.options.databasePath;
+      }
+      if (parsedArguments.options.pair) {
+        dependencies.environment.AIRHELM_PAIR = '1';
+      }
+      if (parsedArguments.options.relay) {
+        dependencies.environment.AIRHELM_RELAY = '1';
+      }
+      if (parsedArguments.options.relayUrl) {
+        dependencies.environment.AIRHELM_RELAY_URL = parsedArguments.options.relayUrl;
+      }
+      if (parsedArguments.options.relayToken) {
+        dependencies.environment.AIRHELM_RELAY_TOKEN = parsedArguments.options.relayToken;
       }
 
       switch (parsedArguments.command) {
