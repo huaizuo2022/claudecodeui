@@ -1,13 +1,13 @@
 {
-  "name": "@cloudcli-ai/cloudcli",
+  "name": "@airhelm/bridge",
   "version": "1.37.13",
-  "productName": "CloudCLI",
-  "desktopName": "ai.cloudcli.desktop.desktop",
-  "description": "A web-based UI for Claude Code CLI",
+  "productName": "Airhelm Bridge",
+  "desktopName": "app.airhelm.bridge.desktop",
+  "description": "Self-hosted open-source bridge and web UI for local AI coding agents (modified fork of CloudCLI UI)",
   "type": "module",
   "main": "dist-server/server/index.js",
   "bin": {
-    "cloudcli": "dist-server/server/modules/cli/cli.js"
+    "airhelm-bridge": "dist-server/server/modules/cli/cli.js"
   },
   "files": [
     "electron/",
@@ -19,13 +19,13 @@
     "scripts/",
     "README.md"
   ],
-  "homepage": "https://cloudcli.ai",
+  "homepage": "https://github.com/huaizuo2022/claudecodeui",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/siteboon/claudecodeui.git"
+    "url": "git+https://github.com/huaizuo2022/claudecodeui.git"
   },
   "bugs": {
-    "url": "https://github.com/siteboon/claudecodeui/issues"
+    "url": "https://github.com/huaizuo2022/claudecodeui/issues"
   },
   "scripts": {
     "dev": "concurrently --kill-others \"npm run server:dev\" \"npm run client\"",
@@ -66,10 +66,10 @@
     "update:platform": "./update-platform.sh"
   },
   "build": {
-    "appId": "ai.cloudcli.desktop",
-    "productName": "CloudCLI",
+    "appId": "app.airhelm.bridge",
+    "productName": "Airhelm Bridge",
     "asar": false,
-    "artifactName": "cloudcli-desktop-${version}-${os}-${arch}.${ext}",
+    "artifactName": "airhelm-bridge-desktop-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "release/desktop"
     },
@@ -88,9 +88,9 @@
     ],
     "protocols": [
       {
-        "name": "CloudCLI",
+        "name": "Airhelm Bridge",
         "schemes": [
-          "cloudcli"
+          "airhelm-bridge"
         ]
       }
     ],
@@ -102,13 +102,13 @@
         "dmg"
       ],
       "extendInfo": {
-        "CFBundleName": "CloudCLI",
-        "CFBundleDisplayName": "CloudCLI",
+        "CFBundleName": "Airhelm Bridge",
+        "CFBundleDisplayName": "Airhelm Bridge",
         "CFBundleURLTypes": [
           {
-            "CFBundleURLName": "CloudCLI",
+            "CFBundleURLName": "Airhelm Bridge",
             "CFBundleURLSchemes": [
-              "cloudcli"
+              "airhelm-bridge"
             ]
           }
         ]
@@ -127,17 +127,17 @@
     "linux": {
       "icon": "electron/assets/icons",
       "category": "Development",
-      "maintainer": "Siteboon AI B.V. <simos@siteboon.ai>",
-      "vendor": "Siteboon AI B.V.",
-      "synopsis": "A web-based UI for Claude Code CLI",
-      "executableName": "cloudcli-desktop",
+      "maintainer": "Airhelm Contributors",
+      "vendor": "Airhelm Contributors",
+      "synopsis": "Self-hosted bridge and web UI for local AI coding agents",
+      "executableName": "airhelm-bridge-desktop",
       "syncDesktopName": true,
       "target": [
         "deb"
       ]
     },
     "deb": {
-      "packageName": "cloudcli-desktop",
+      "packageName": "airhelm-bridge-desktop",
       "depends": [
         "libgtk-3-0",
         "libnotify4",
@@ -167,7 +167,7 @@
     "ui",
     "mobile IDE"
   ],
-  "author": "CloudCLI UI Contributors",
+  "author": "Airhelm Contributors (based on CloudCLI UI by Siteboon AI B.V.)",
   "license": "AGPL-3.0-or-later",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.311",

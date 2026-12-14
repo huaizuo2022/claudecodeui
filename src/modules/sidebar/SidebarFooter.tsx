@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next';
 import { IS_PLATFORM } from '@/shared/utils';
 import type { ReleaseInfo } from '@/shared/types';
 
-const GITHUB_REPO_URL = 'https://github.com/siteboon/claudecodeui';
+const GITHUB_REPO_URL = 'https://github.com/huaizuo2022/claudecodeui';
 
 type SidebarFooterProps = {
   updateAvailable: boolean;
@@ -117,7 +117,7 @@ export default function SidebarFooter({
             rel="noopener noreferrer"
             className="text-[10px] text-muted-foreground/40 transition-colors hover:text-muted-foreground"
           >
-            CloudCLI v{currentVersion} – {t('branding.openSource')}
+            Airhelm Bridge v{currentVersion} – {t('branding.openSource')}
           </a>
         </div>
       )}

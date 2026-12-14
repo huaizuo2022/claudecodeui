@@ -17,7 +17,7 @@ export default function AuthLoadingScreen() {
         <div className="mb-5 flex justify-center">
           <img
             src="/logo-128.png"
-            alt="CloudCLI"
+            alt="Airhelm Bridge"
             className="h-16 w-16 rounded-2xl shadow-lg ring-1 ring-black/5 dark:ring-white/10 object-cover"
           />
         </div>
@@ -26,7 +26,7 @@ export default function AuthLoadingScreen() {
           className="mb-4 text-2xl font-bold tracking-tight text-foreground"
           style={{ fontFamily: CLOUDCLI_WORDMARK_FONT_FAMILY }}
         >
-          CloudCLI
+          Airhelm Bridge
         </h1>
         <p className="sr-only">{t('misc.loadingState')}</p>
         <div aria-hidden className="flex items-center justify-center gap-2">
