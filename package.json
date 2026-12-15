@@ -1,5 +1,5 @@
 {
-  "name": "@airhelm/bridge",
+  "name": "airhelm",
   "version": "1.37.13",
   "productName": "Airhelm Bridge",
   "desktopName": "app.airhelm.bridge.desktop",
@@ -7,16 +7,21 @@
   "type": "module",
   "main": "dist-server/server/index.js",
   "bin": {
+    "airhelm": "dist-server/server/modules/cli/cli.js",
     "airhelm-bridge": "dist-server/server/modules/cli/cli.js"
   },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "files": [
-    "electron/",
-    "server/",
-    "shared/",
-    "public/api-docs.html",
     "dist/",
     "dist-server/",
-    "scripts/",
+    "public/api-docs.html",
+    "scripts/fix-node-pty.js",
+    "scripts/promote-dist-server.mjs",
+    "LICENSE",
+    "NOTICE",
     "README.md"
   ],
   "homepage": "https://github.com/huaizuo2022/claudecodeui",

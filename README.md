@@ -21,10 +21,17 @@ Open-source self-hosted bridge and web UI for local AI coding agents (**Claude C
 Requires **Node.js v22+** and at least one local agent CLI configured on your machine.
 
 ```bash
+# Instant zero-clone start (prints E2EE QR code for Airhelm mobile app)
+npx airhelm          # Local Wi-Fi QR pairing (E2EE)
+npx airhelm --relay  # Remote HTTPS/WSS QR pairing via Airhelm Relay (E2EE)
+```
+
+Or from a local source checkout:
+
+```bash
 npm install
 npm run build
-npm run server -- --pair    # Local Wi-Fi QR pairing (E2EE)
-npm run server -- --relay   # Remote HTTPS/WSS QR pairing via Airhelm Relay (E2EE)
+npm run server -- --pair
 ```
 
 Open `http://localhost:3001` in your browser or scan the terminal QR code from the Airhelm mobile client.

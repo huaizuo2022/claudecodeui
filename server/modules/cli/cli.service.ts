@@ -31,6 +31,7 @@ type ParsedCliArguments = {
     serverPort?: string;
     databasePath?: string;
     pair?: boolean;
+    noPair?: boolean;
     relay?: boolean;
     relayUrl?: string;
     relayToken?: string;
@@ -57,6 +58,8 @@ function parseCliArguments(argumentsList: string[]): ParsedCliArguments {
       parsedArguments.options.databasePath = argument.slice('--database-path='.length);
     } else if (argument === '--pair') {
       parsedArguments.options.pair = true;
+    } else if (argument === '--no-pair') {
+      parsedArguments.options.noPair = true;
     } else if (argument === '--relay') {
       parsedArguments.options.relay = true;
     } else if (argument === '--relay-url') {
@@ -100,7 +103,7 @@ function showStatus(dependencies: CliServiceDependencies): void {
   const claudeProjectsPath = path.join(dependencies.homeDirectory, '.claude', 'projects');
   const environmentFilePath = path.join(dependencies.applicationRoot, '.env');
 
-  output.log(`\n${terminalTextStyles.bright('CloudCLI UI - Status')}\n`);
+  output.log(`\n${terminalTextStyles.bright('Airhelm Bridge - Status')}\n`);
   output.log(terminalTextStyles.dim('═'.repeat(60)));
   output.log(`\n${terminalTextStyles.info('[INFO]')} Version: ${terminalTextStyles.bright(dependencies.packageMetadata.version)}`);
   output.log(`\n${terminalTextStyles.info('[INFO]')} Installation Directory:`);
@@ -134,24 +137,24 @@ function showStatus(dependencies: CliServiceDependencies): void {
     : terminalTextStyles.warn('[WARN] Not found (using defaults)')}`);
   output.log(`\n${terminalTextStyles.dim('═'.repeat(60))}`);
   output.log(`\n${terminalTextStyles.tip('[TIP]')} Hints:`);
-  output.log(`      ${terminalTextStyles.dim('>')} Use ${terminalTextStyles.bright('cloudcli --port 8080')} to run on a custom port`);
-  output.log(`      ${terminalTextStyles.dim('>')} Use ${terminalTextStyles.bright('cloudcli --database-path /path/to/db')} for custom database`);
-  output.log(`      ${terminalTextStyles.dim('>')} Run ${terminalTextStyles.bright('cloudcli help')} for all options`);
+  output.log(`      ${terminalTextStyles.dim('>')} Use ${terminalTextStyles.bright('npx airhelm')} for LAN QR pairing or ${terminalTextStyles.bright('npx airhelm --relay')} for remote E2EE`);
+  output.log(`      ${terminalTextStyles.dim('>')} Use ${terminalTextStyles.bright('npx airhelm --port 8080')} to run on a custom port`);
+  output.log(`      ${terminalTextStyles.dim('>')} Run ${terminalTextStyles.bright('npx airhelm help')} for all options`);
   output.log(`      ${terminalTextStyles.dim('>')} Access the UI at http://localhost:${environment.SERVER_PORT || environment.PORT || '3001'}\n`);
 }
 
 function showHelp(dependencies: CliServiceDependencies): void {
   dependencies.output.log(`
 ╔═══════════════════════════════════════════════════════════════╗
-║              CloudCLI - Command Line Tool               ║
+║               Airhelm Bridge - Command Line Tool              ║
 ╚═══════════════════════════════════════════════════════════════╝
 
 Usage:
-  claude-code-ui [command] [options]
-  cloudcli [command] [options]
+  npx airhelm [command] [options]
+  airhelm [command] [options]
 
 Commands:
-  start            Start the CloudCLI server (default)
+  start            Start the Airhelm Bridge server with LAN QR pairing (default)
   sandbox          Manage Docker sandbox environments
   browser-use-mcp  Run Browser MCP stdio server
   status           Show configuration and data locations
@@ -162,18 +165,20 @@ Commands:
 Options:
   -p, --port <port>           Set server port (default: 3001)
   --database-path <path>      Set custom database location
-  --pair                      Print a one-time LAN QR code for Airhelm mobile pairing
-  --relay                     Connect to Airhelm Relay (HTTPS) and print pairing QR code
+  --pair                      Print a one-time LAN QR code for Airhelm mobile pairing (default)
+  --no-pair                   Start without printing a LAN pairing QR code
+  --relay                     Connect to Airhelm Relay (HTTPS E2EE) and print pairing QR code
   --relay-url <url>           Override relay server URL (default: wss://relay.huaizuo2029.cn)
   --relay-token <token>       Optional relay authentication token for fixed tunnel ID
   -h, --help                  Show this help information
   -v, --version               Show version information
 
 Examples:
-  $ cloudcli                        # Start with defaults
-  $ cloudcli --port 8080            # Start on port 8080
-  $ cloudcli sandbox ~/my-project   # Run in a Docker sandbox
-  $ cloudcli status                 # Show configuration
+  $ npx airhelm                     # Start & print LAN E2EE pairing QR
+  $ npx airhelm --relay             # Start & print Remote HTTPS E2EE pairing QR
+  $ npx airhelm --port 8080         # Start on port 8080
+  $ npx airhelm --no-pair           # Start web UI only (no QR)
+  $ npx airhelm status              # Show configuration
 
 Environment Variables:
   SERVER_PORT         Set server port (default: 3001)
@@ -202,7 +207,7 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
       const currentVersion = dependencies.packageMetadata.version;
       if (isNewerVersion(latestVersion, currentVersion)) {
         dependencies.output.log(`\n${terminalTextStyles.warn('[UPDATE]')} New version available: ${terminalTextStyles.bright(latestVersion)} (current: ${currentVersion})`);
-        dependencies.output.log(`         Run ${terminalTextStyles.bright('cloudcli update')} to update\n`);
+        dependencies.output.log(`         Run ${terminalTextStyles.bright('npx airhelm@latest')} or ${terminalTextStyles.bright('airhelm update')} to update\n`);
         return true;
       }
       if (!silent) {
@@ -228,11 +233,11 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
     try {
       dependencies.output.log(`${terminalTextStyles.info('[INFO]')} Updating ${dependencies.packageMetadata.version}...`);
       dependencies.updateGlobalPackage();
-      dependencies.output.log(`${terminalTextStyles.ok('[OK]')} Update complete! Restart cloudcli to use the new version.`);
+      dependencies.output.log(`${terminalTextStyles.ok('[OK]')} Update complete! Restart airhelm to use the new version.`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       dependencies.output.error(`${terminalTextStyles.error('[ERROR]')} Update failed: ${message}`);
-      dependencies.output.log(`${terminalTextStyles.tip('[TIP]')} Try running manually: npm update -g @cloudcli-ai/cloudcli`);
+      dependencies.output.log(`${terminalTextStyles.tip('[TIP]')} Try running manually: npm update -g airhelm`);
     }
   };
 
@@ -248,6 +253,14 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
         dependencies.environment.DATABASE_PATH = parsedArguments.options.databasePath;
       }
       if (parsedArguments.options.pair) {
+        dependencies.environment.AIRHELM_PAIR = '1';
+      } else if (parsedArguments.options.noPair) {
+        dependencies.environment.AIRHELM_PAIR = '0';
+      } else if (
+        parsedArguments.command === 'start' &&
+        !parsedArguments.options.relay &&
+        dependencies.environment.AIRHELM_PAIR === undefined
+      ) {
         dependencies.environment.AIRHELM_PAIR = '1';
       }
       if (parsedArguments.options.relay) {
@@ -285,7 +298,7 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
           return 0;
         default:
           dependencies.output.error(`\n❌ Unknown command: ${parsedArguments.command}`);
-          dependencies.output.log('   Run "cloudcli help" for usage information.\n');
+          dependencies.output.log('   Run "airhelm help" for usage information.\n');
           return 1;
       }
     },

@@ -66,6 +66,17 @@ test('applies CLI options to the injected environment before starting the server
   assert.equal(exitCode, 0);
   assert.equal(harness.environment.SERVER_PORT, '8080');
   assert.equal(harness.environment.DATABASE_PATH, '/data/app.db');
+  assert.equal(harness.environment.AIRHELM_PAIR, '1');
+  assert.equal(harness.getServerStarts(), 1);
+});
+
+test('disables automatic LAN pairing QR when --no-pair is passed', async () => {
+  const harness = createHarness();
+
+  const exitCode = await harness.service.run(['--no-pair']);
+
+  assert.equal(exitCode, 0);
+  assert.equal(harness.environment.AIRHELM_PAIR, '0');
   assert.equal(harness.getServerStarts(), 1);
 });
 
