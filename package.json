@@ -1,6 +1,6 @@
 {
   "name": "airhelm",
-  "version": "1.37.13",
+  "version": "1.37.14",
   "productName": "Airhelm Bridge",
   "desktopName": "app.airhelm.bridge.desktop",
   "description": "Self-hosted open-source bridge and web UI for local AI coding agents (modified fork of CloudCLI UI)",
