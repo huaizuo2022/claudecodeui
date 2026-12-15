@@ -51,6 +51,7 @@ import {
     stopAllPlugins,
 } from './modules/plugins/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
+import { createDefaultUsageRoutes } from './modules/usage/index.js';
 import { voiceRoutes } from './modules/voice/index.js';
 import {
     closeScheduledMessageDispatcher,
@@ -246,6 +247,7 @@ app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, sc
 app.use('/api/agent', parsePublicBody, agentRoutes);
 
 app.use('/api/voice', authenticateToken, parseAuthenticatedBody, voiceRoutes);
+app.use('/api/usage', authenticateToken, parseAuthenticatedBody, createDefaultUsageRoutes());
 
 // Serve public files (like api-docs.html)
 app.use(express.static(path.join(APP_ROOT, 'public')));
