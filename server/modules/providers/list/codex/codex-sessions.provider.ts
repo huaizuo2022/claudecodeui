@@ -2099,9 +2099,23 @@ export class CodexSessionsProvider implements IProviderSessions {
    * while history entries already use the compact message/tool shape produced
    * by getCodexSessionMessages().
    */
-  private normalizeHistoryEntry(raw: AnyRecord, sessionId: string | null): NormalizedMessage[] {
+  private normalizeHistoryEntry(
+    raw: AnyRecord,
+    sessionId: string | null,
+    historyIndex?: number,
+  ): NormalizedMessage[] {
     const ts = raw.timestamp || new Date().toISOString();
-    const baseId = raw.uuid || generateMessageId('codex');
+    const fallbackKind = readNonEmptyString(raw.toolCallId as string | undefined)
+      ?? readNonEmptyString(raw.message?.role as string | undefined)
+      ?? readNonEmptyString(raw.type as string | undefined)
+      ?? 'entry';
+    // Append-only JSONL history gives each entry a stable positional index;
+    // using it instead of a per-read random id prevents clients from seeing
+    // identical history rows as brand-new messages on every poll/refresh.
+    const baseId = readNonEmptyString(raw.uuid as string | undefined)
+      ?? (historyIndex !== undefined
+        ? `codex:${sessionId ?? 'session'}:${historyIndex}:${fallbackKind}`
+        : generateMessageId('codex'));
 
     if (raw.type === 'status_note' && typeof raw.content === 'string') {
       return [createNormalizedMessage({
@@ -2455,8 +2469,8 @@ export class CodexSessionsProvider implements IProviderSessions {
     }
 
     const normalized: NormalizedMessage[] = [];
-    for (const raw of result.messages) {
-      normalized.push(...this.normalizeHistoryEntry(raw, sessionId));
+    for (let entryIndex = 0; entryIndex < result.messages.length; entryIndex += 1) {
+      normalized.push(...this.normalizeHistoryEntry(result.messages[entryIndex], sessionId, entryIndex));
     }
 
     const toolResultMap = new Map<string, NormalizedMessage>();
