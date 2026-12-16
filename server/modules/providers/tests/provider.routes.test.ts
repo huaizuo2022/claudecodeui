@@ -9,7 +9,7 @@ import test from 'node:test';
 import Database from 'better-sqlite3';
 import express, { type NextFunction, type Request, type Response } from 'express';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import type { IProvider } from '@/shared/interfaces.js';
@@ -504,11 +504,16 @@ test('the running-sessions poll follows external Antigravity desktop and CLI tur
       const payload = await response.json() as { data: { sessions: Array<{ sessionId: string }> } };
       return payload.data.sessions.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
     };
-    sessionsDb.createAppSession('app-session', 'antigravity', workspacePath);
+    sessionsDb.createAppSession('app-session', 'antigravity', workspacePath, 'Saved Desktop Title');
     sessionsDb.assignProviderSessionId('app-session', 'desktop-id');
     for (const id of ['cli-id', 'child-id', 'killed-id', 'idle-id']) {
       sessionsDb.createSession(id, 'antigravity', workspacePath);
     }
+    const workspaceProject = projectsDb.getProjectPath(workspacePath);
+    const workspaceMeta = {
+      projectId: workspaceProject?.project_id,
+      projectDisplayName: path.basename(workspacePath),
+    };
     const cli = path.join(workspacePath, '.gemini', 'antigravity-cli');
     const desktop = path.join(workspacePath, '.gemini', 'antigravity');
     for (const home of [cli, desktop]) {
@@ -517,16 +522,17 @@ test('the running-sessions poll follows external Antigravity desktop and CLI tur
       try {
         db.exec(`CREATE TABLE conversation_summaries (
           conversation_id TEXT PRIMARY KEY, status TEXT DEFAULT 'CASCADE_RUN_STATUS_RUNNING',
+          title TEXT DEFAULT '',
           last_user_input_time TEXT DEFAULT '2026-12-16 09:43:34.946662+00:00',
           last_modified_time TEXT DEFAULT '2026-12-16 09:51:46.66162+00:00',
           nesting_depth INTEGER DEFAULT 0, parent_conversation_id TEXT DEFAULT '', killed INTEGER DEFAULT 0
         )`);
         if (home === cli) {
-          db.exec(`INSERT INTO conversation_summaries (conversation_id, last_user_input_time)
-            VALUES ('cli-id', '0001-01-01 00:00:00+00:00')`);
+          db.exec(`INSERT INTO conversation_summaries (conversation_id, title, last_user_input_time)
+            VALUES ('cli-id', 'CLI Summary Title', '0001-01-01 00:00:00+00:00')`);
         } else {
           db.exec(`ALTER TABLE conversation_summaries ADD COLUMN agent_name TEXT DEFAULT '';
-            INSERT INTO conversation_summaries (conversation_id) VALUES ('desktop-id'), ('cli-id'), ('unindexed');
+            INSERT INTO conversation_summaries (conversation_id, title) VALUES ('desktop-id', 'Desktop Summary Title'), ('cli-id', ''), ('unindexed', 'Unindexed');
             INSERT INTO conversation_summaries (conversation_id, agent_name) VALUES ('child-id', 'helper');
             INSERT INTO conversation_summaries (conversation_id, killed) VALUES ('killed-id', 1);
             INSERT INTO conversation_summaries (conversation_id, status) VALUES ('idle-id', 'CASCADE_RUN_STATUS_IDLE')`);
@@ -535,10 +541,26 @@ test('the running-sessions poll follows external Antigravity desktop and CLI tur
         db.close();
       }
     }
-    const external = { provider: 'antigravity', lastSeq: 0, canInterrupt: false, statusText: 'Running in Antigravity' };
-    const cliEntry = { ...external, sessionId: 'cli-id', startedAt: Date.parse('2026-12-16T09:51:46.661Z') };
+    const external = {
+      provider: 'antigravity',
+      lastSeq: 0,
+      canInterrupt: false,
+      statusText: 'Running in Antigravity',
+      ...workspaceMeta,
+    };
+    const cliEntry = {
+      ...external,
+      sessionId: 'cli-id',
+      sessionTitle: 'CLI Summary Title',
+      startedAt: Date.parse('2026-12-16T09:51:46.661Z'),
+    };
     assert.deepEqual(await poll(), [
-      { ...external, sessionId: 'app-session', startedAt: Date.parse('2026-12-16T09:43:34.946Z') },
+      {
+        ...external,
+        sessionId: 'app-session',
+        sessionTitle: 'Saved Desktop Title',
+        startedAt: Date.parse('2026-12-16T09:43:34.946Z'),
+      },
       cliEntry,
     ]);
     const db = new Database(path.join(desktop, 'conversation_summaries.db'));

@@ -66,7 +66,7 @@ test('project pages expose app-id ancestry without advancing pagination or chang
     assert.deepEqual(last.sessions[0].forkAncestors, []);
     assert.equal(last.sessionMeta.hasMore, false);
 
-    const recent = sessionsService.listRecentSessions(20, 0);
+    const recent = await sessionsService.listRecentSessions(20, 0);
     assert.deepEqual(recent.conversations.map((conversation) => conversation.sessionId), ['grandchild', 'child', 'parent']);
     assert.ok(recent.conversations.every((conversation) => !('forkAncestors' in conversation)));
   });

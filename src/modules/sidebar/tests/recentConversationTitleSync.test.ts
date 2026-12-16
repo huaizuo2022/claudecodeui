@@ -46,13 +46,25 @@ const buildProject = (summaries: Record<string, string>): Project => ({
   sessionMeta: { hasMore: false, total: Object.keys(summaries).length },
 });
 
-const renderController = (initialProjects: Project[]) => renderHook(
-  ({ projects }: { projects: Project[] }) => useSidebarController({
+const renderController = (
+  initialProjects: Project[],
+  initialActiveSessions: ReadonlySet<string> = new Set<string>(),
+  initialBackgroundSessionIds: ReadonlySet<string> = new Set<string>(),
+) => renderHook(
+  ({
+    projects,
+    activeSessions,
+    backgroundSessionIds,
+  }: {
+    projects: Project[];
+    activeSessions: ReadonlySet<string>;
+    backgroundSessionIds: ReadonlySet<string>;
+  }) => useSidebarController({
     projects,
     selectedProject: null,
     selectedSession: null,
-    activeSessions: new Set<string>(),
-    backgroundSessionIds: new Set<string>(),
+    activeSessions,
+    backgroundSessionIds,
     isLoading: false,
     isMobile: false,
     t,
@@ -63,11 +75,21 @@ const renderController = (initialProjects: Project[]) => renderHook(
     setSidebarVisible: vi.fn(),
     sidebarVisible: true,
   }),
-  { initialProps: { projects: initialProjects } },
+  {
+    initialProps: {
+      projects: initialProjects,
+      activeSessions: initialActiveSessions,
+      backgroundSessionIds: initialBackgroundSessionIds,
+    },
+  },
 );
 
-const openConversationsTab = async (initialProjects: Project[]) => {
-  const rendered = renderController(initialProjects);
+const openConversationsTab = async (
+  initialProjects: Project[],
+  initialActiveSessions: ReadonlySet<string> = new Set<string>(),
+  initialBackgroundSessionIds: ReadonlySet<string> = new Set<string>(),
+) => {
+  const rendered = renderController(initialProjects, initialActiveSessions, initialBackgroundSessionIds);
   act(() => {
     rendered.result.current.setSearchMode('conversations');
   });
@@ -95,7 +117,11 @@ beforeEach(() => {
 test('a title renamed in `projects` lands on the matching conversation row', async () => {
   const { result, rerender } = await openConversationsTab([buildProject({ 'session-1': 'Original title', 'session-2': '' })]);
 
-  rerender({ projects: [buildProject({ 'session-1': 'Renamed from header', 'session-2': '' })] });
+  rerender({
+    projects: [buildProject({ 'session-1': 'Renamed from header', 'session-2': '' })],
+    activeSessions: new Set<string>(),
+    backgroundSessionIds: new Set<string>(),
+  });
 
   assert.deepEqual(
     result.current.recentConversations.map((row) => row.sessionTitle),
@@ -109,7 +135,59 @@ test('rows keep their identity, and an unnamed session keeps its id, when nothin
   const { result, rerender } = await openConversationsTab([buildProject({ 'session-1': 'Original title', 'session-2': '' })]);
   const rowsBefore = result.current.recentConversations;
 
-  rerender({ projects: [buildProject({ 'session-1': 'Original title', 'session-2': '' })] });
+  rerender({
+    projects: [buildProject({ 'session-1': 'Original title', 'session-2': '' })],
+    activeSessions: new Set<string>(),
+    backgroundSessionIds: new Set<string>(),
+  });
 
   assert.equal(result.current.recentConversations, rowsBefore);
+});
+
+test('running sessions and newer project activity move to the top in descending order', async () => {
+  recentConversationsResponse.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      data: {
+        conversations: [
+          { ...conversation('session-1', 'Newer idle'), lastActivity: '2026-09-22T10:00:00.000Z' },
+          { ...conversation('session-2', 'Older session'), lastActivity: '2026-09-22T09:00:00.000Z' },
+        ],
+        total: 2,
+        hasMore: false,
+      },
+    }),
+  });
+
+  const { result, rerender } = await openConversationsTab([buildProject({ 'session-1': 'Newer idle', 'session-2': 'Older session' })]);
+  assert.deepEqual(result.current.recentConversations.map((row) => row.sessionId), ['session-1', 'session-2']);
+
+  // Marking session-2 active promotes it above the newer idle row immediately.
+  rerender({
+    projects: [buildProject({ 'session-1': 'Newer idle', 'session-2': 'Older session' })],
+    activeSessions: new Set(['session-2']),
+    backgroundSessionIds: new Set<string>(),
+  });
+  assert.deepEqual(result.current.recentConversations.map((row) => row.sessionId), ['session-2', 'session-1']);
+
+  // Once idle again, a newer lastActivity folded from `projects` keeps session-2 first.
+  const updatedProject: Project = {
+    projectId: 'project-1',
+    path: '/repo',
+    fullPath: '/repo',
+    displayName: 'repo',
+    isStarred: false,
+    sessions: [
+      { id: 'session-1', summary: 'Newer idle', lastActivity: '2026-09-22T10:00:00.000Z', __provider: 'claude' as const },
+      { id: 'session-2', summary: 'Older session', lastActivity: '2026-09-22T11:00:00.000Z', __provider: 'claude' as const },
+    ],
+    sessionMeta: { hasMore: false, total: 2 },
+  };
+  rerender({
+    projects: [updatedProject],
+    activeSessions: new Set<string>(),
+    backgroundSessionIds: new Set<string>(),
+  });
+  assert.deepEqual(result.current.recentConversations.map((row) => row.sessionId), ['session-2', 'session-1']);
+  assert.equal(result.current.recentConversations[0]?.lastActivity, '2026-09-22T11:00:00.000Z');
 });

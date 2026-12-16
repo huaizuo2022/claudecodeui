@@ -1,7 +1,7 @@
 import { getConnection } from '@/modules/database/connection.js';
 import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { normalizeProjectPath } from '@/shared/index.js';
-import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
+import type { ClearedContextSegment, RecentSessionRunningHint, SessionForkAncestor } from '@/shared/index.js';
 
 type SessionRow = {
   session_id: string;
@@ -90,6 +90,42 @@ function normalizeSessionRows(rows: SessionRow[]): SessionRow[] {
   return rows.map((row) => normalizeSessionRow(row) as SessionRow);
 }
 
+function normalizeRunningHints(
+  runningHints: ReadonlyArray<RecentSessionRunningHint>,
+): Array<{ sessionId: string; priority: 0 | 1; activityAt: string | null }> {
+  const byId = new Map<string, { sessionId: string; priority: 0 | 1; activityAt: string | null }>();
+  for (const hint of runningHints) {
+    const sessionId = hint.sessionId.trim();
+    if (!sessionId) {
+      continue;
+    }
+    const normalizedActivityAt = normalizeTimestamp(hint.activityAt);
+    const existing = byId.get(sessionId);
+    if (!existing) {
+      byId.set(sessionId, {
+        sessionId,
+        priority: hint.priority,
+        activityAt: normalizedActivityAt,
+      });
+      continue;
+    }
+    const nextPriority: 0 | 1 = existing.priority <= hint.priority ? existing.priority : hint.priority;
+    const nextActivityAt = !existing.activityAt
+      ? normalizedActivityAt
+      : !normalizedActivityAt
+        ? existing.activityAt
+        : normalizedActivityAt > existing.activityAt
+          ? normalizedActivityAt
+          : existing.activityAt;
+    byId.set(sessionId, {
+      sessionId,
+      priority: nextPriority,
+      activityAt: nextActivityAt,
+    });
+  }
+  return Array.from(byId.values());
+}
+
 function normalizeProjectPathForProvider(provider: string, projectPath: string): string {
   void provider;
   return normalizeProjectPath(projectPath);
@@ -136,7 +172,11 @@ export const sessionsDb = {
       db.prepare(
         `UPDATE sessions SET
            provider = ?,
-           updated_at = COALESCE(?, CURRENT_TIMESTAMP),
+           updated_at = CASE
+             WHEN ? IS NULL THEN CURRENT_TIMESTAMP
+             WHEN COALESCE(julianday(?), 0) >= COALESCE(julianday(updated_at), 0) THEN ?
+             ELSE updated_at
+           END,
            project_path = ?,
            jsonl_path = ?,
            isArchived = CASE WHEN ? IS NULL OR julianday(?) > julianday(updated_at) THEN 0 ELSE isArchived END,
@@ -149,6 +189,8 @@ export const sessionsDb = {
          WHERE session_id = ?`
       ).run(
         provider,
+        updatedAtValue,
+        updatedAtValue,
         updatedAtValue,
         normalizedProjectPath,
         jsonlPath ?? null,
@@ -170,7 +212,11 @@ export const sessionsDb = {
        ON CONFLICT(session_id) DO UPDATE SET
          provider = excluded.provider,
          provider_session_id = excluded.provider_session_id,
-         updated_at = excluded.updated_at,
+         updated_at = CASE
+           WHEN ? IS NULL THEN excluded.updated_at
+           WHEN COALESCE(julianday(excluded.updated_at), 0) >= COALESCE(julianday(sessions.updated_at), 0) THEN excluded.updated_at
+           ELSE sessions.updated_at
+         END,
          project_path = excluded.project_path,
          jsonl_path = excluded.jsonl_path,
          isArchived = CASE WHEN ? IS NULL OR julianday(excluded.updated_at) > julianday(sessions.updated_at) THEN 0 ELSE sessions.isArchived END,
@@ -188,6 +234,7 @@ export const sessionsDb = {
       normalizedProjectPath,
       jsonlPath ?? null,
       createdAtValue,
+      updatedAtValue,
       updatedAtValue,
       updatedAtValue
     );
@@ -304,9 +351,16 @@ export const sessionsDb = {
                provider_session_id = ?,
                jsonl_path = COALESCE(jsonl_path, ?),
                custom_name = COALESCE(custom_name, ?),
+               isStarred = CASE WHEN isStarred = 1 OR ? = 1 THEN 1 ELSE 0 END,
                updated_at = CURRENT_TIMESTAMP
              WHERE session_id = ?`
-          ).run(providerSessionId, duplicate.jsonl_path, duplicate.custom_name, sessionId);
+          ).run(
+            providerSessionId,
+            duplicate.jsonl_path,
+            duplicate.custom_name,
+            duplicate.isStarred ? 1 : 0,
+            sessionId,
+          );
         });
         return;
       }
@@ -716,6 +770,27 @@ export const sessionsDb = {
   },
 
   /**
+   * Advances `updated_at` to at least `activityAt` (default now) so starting or
+   * settling a run immediately reflects the session's latest running time in
+   * recency queries without waiting for the filesystem polling watcher.
+   */
+  touchSessionActivity(sessionId: string, activityAt: string = new Date().toISOString()): void {
+    const normalized = normalizeTimestamp(activityAt);
+    if (!normalized) {
+      return;
+    }
+    const db = getConnection();
+    db.prepare(
+      `UPDATE sessions
+       SET updated_at = CASE
+         WHEN COALESCE(julianday(?), 0) >= COALESCE(julianday(updated_at), 0) THEN ?
+         ELSE updated_at
+       END
+       WHERE session_id = ?`
+    ).run(normalized, normalized, sessionId);
+  },
+
+  /**
    * Finds the newest app-created session for a project that is still waiting
    * for its provider-native id to be recorded.
    *
@@ -744,7 +819,7 @@ export const sessionsDb = {
            AND project_path = ?
            AND provider_session_id IS NULL
            AND isArchived = 0
-         ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC
+         ORDER BY julianday(COALESCE(updated_at, created_at)) DESC, session_id DESC
          LIMIT 1`
       )
       .get(provider, normalizedProjectPath) as SessionRow | undefined;
@@ -770,18 +845,20 @@ export const sessionsDb = {
    *
    * Pagination happens after archived sessions, sessions belonging to an
    * archived project, and any user-excluded title substrings have been
-   * excluded. This keeps the sidebar feed complete and correctly ordered
-   * across projects instead of flattening only the per-project slices already
-   * loaded by the client.
+   * excluded. Currently running sessions supplied via `runningHints` are
+   * ranked ahead of idle history (active turns before background-only work)
+   * and ordered by their latest running/activity timestamp descending so live
+   * sessions never sit below older idle rows across pages.
    *
    * `provider` optionally narrows the page to sessions created by one client
-   * (claude/codex/cursor/opencode); omitted means "all clients".
+   * (claude/codex/cursor/opencode/antigravity); omitted means "all clients".
    */
   getRecentSessionsPage(
     limit: number,
     offset: number,
     provider?: string,
     excludeTitlePatterns: string[] = [],
+    runningHints: ReadonlyArray<RecentSessionRunningHint> = [],
   ): RecentSessionsPage {
     const db = getConnection();
     const normalizedExcludes = [...new Set(
@@ -803,17 +880,46 @@ export const sessionsDb = {
       ...(provider ? [provider] : []),
       ...normalizedExcludes.map((pattern) => `%${pattern.replace(/[\\%_]/g, '\\$&')}%`),
     ];
-    const rows = db
-      .prepare(
-        `SELECT sessions.*
-         FROM sessions
-         LEFT JOIN projects ON projects.project_path = sessions.project_path
-         WHERE ${visibilityClause}
-         ORDER BY julianday(COALESCE(sessions.updated_at, sessions.created_at)) DESC,
-                  sessions.session_id DESC
-         LIMIT ? OFFSET ?`
-      )
-      .all(...filterParams, limit, offset) as SessionRow[];
+    const normalizedHints = normalizeRunningHints(runningHints);
+    let rows: SessionRow[];
+    if (normalizedHints.length > 0) {
+      const hintValuesSql = normalizedHints.map(() => '(?, ?, ?)').join(', ');
+      const hintParams: Array<string | number | null> = [];
+      for (const hint of normalizedHints) {
+        hintParams.push(hint.sessionId, hint.priority, hint.activityAt);
+      }
+      rows = db
+        .prepare(
+          `WITH running(session_id, priority, activity_at) AS (
+             VALUES ${hintValuesSql}
+           )
+           SELECT sessions.*
+           FROM sessions
+           LEFT JOIN projects ON projects.project_path = sessions.project_path
+           LEFT JOIN running ON running.session_id = sessions.session_id
+           WHERE ${visibilityClause}
+           ORDER BY COALESCE(running.priority, 2) ASC,
+                    MAX(
+                      COALESCE(julianday(sessions.updated_at), julianday(sessions.created_at), 0),
+                      COALESCE(julianday(running.activity_at), 0)
+                    ) DESC,
+                    sessions.session_id DESC
+           LIMIT ? OFFSET ?`
+        )
+        .all(...hintParams, ...filterParams, limit, offset) as SessionRow[];
+    } else {
+      rows = db
+        .prepare(
+          `SELECT sessions.*
+           FROM sessions
+           LEFT JOIN projects ON projects.project_path = sessions.project_path
+           WHERE ${visibilityClause}
+           ORDER BY julianday(COALESCE(sessions.updated_at, sessions.created_at)) DESC,
+                    sessions.session_id DESC
+           LIMIT ? OFFSET ?`
+        )
+        .all(...filterParams, limit, offset) as SessionRow[];
+    }
     const countRow = db
       .prepare(
         `SELECT COUNT(*) AS count
@@ -830,6 +936,29 @@ export const sessionsDb = {
   },
 
   /**
+   * Returns every active session starred by the user across all providers,
+   * independent of recent-conversation pagination. Archived sessions and
+   * sessions in archived projects stay hidden until restored.
+   */
+  getStarredSessions(): SessionRow[] {
+    const db = getConnection();
+    const rows = db
+      .prepare(
+        `SELECT sessions.*
+         FROM sessions
+         LEFT JOIN projects ON projects.project_path = sessions.project_path
+         WHERE sessions.isStarred = 1
+           AND sessions.isArchived = 0
+           AND (projects.isArchived IS NULL OR projects.isArchived = 0)
+         ORDER BY julianday(COALESCE(sessions.updated_at, sessions.created_at)) DESC,
+                  sessions.session_id DESC`
+      )
+      .all() as SessionRow[];
+
+    return normalizeSessionRows(rows);
+  },
+
+  /**
    * Archived rows are intentionally queried separately so the caller can render
    * them in a dedicated view without reintroducing them into active session lists.
    */
@@ -840,7 +969,7 @@ export const sessionsDb = {
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
          WHERE isArchived = 1
-         ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC`
+         ORDER BY julianday(COALESCE(updated_at, created_at)) DESC, session_id DESC`
       )
       .all() as SessionRow[];
 
@@ -889,7 +1018,7 @@ export const sessionsDb = {
          FROM sessions
          WHERE project_path = ?
            AND isArchived = 0
-         ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC
+         ORDER BY julianday(COALESCE(updated_at, created_at)) DESC, session_id DESC
          LIMIT ? OFFSET ?`
       )
       .all(normalizedProjectPath, limit, offset) as SessionRow[];

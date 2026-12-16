@@ -59,11 +59,27 @@ test('pins API uses authenticated ownership, serves complete summaries, and acce
     assert.ok(data.sessions[0]?.projectId);
     assert.match(String(data.sessions[0]?.lastActivity), /T.*Z$/);
     sessionsDb.createAppSession('recent-session', 'codex', '/workspace/pins', 'Recent session');
-    assert.equal(sessionsService.listRecentSessions(1, 0).conversations[0]?.sessionId, 'recent-session');
+    assert.equal((await sessionsService.listRecentSessions(1, 0)).conversations[0]?.sessionId, 'recent-session');
     assert.equal(sessionsService.listPinnedSessions(userId)[0]?.sessionId, 'pin-target', 'pins are queried beyond the recent page');
     assert.deepEqual(sessionsService.listPinnedSessions(otherUserId), []);
     const list = await fetch(`${baseUrl}/pinned`, { headers: { 'x-test-user': String(userId) } });
     assert.equal(list.status, 200, 'static pinned route must precede session-id lookup');
+    const pinnedBody = await list.json() as { data: { sessions: Array<Record<string, unknown>> } };
+    assert.equal(pinnedBody.data.sessions[0]?.isStarred, false);
+    assert.equal(pinnedBody.data.sessions[0]?.isProjectStarred, false);
+
+    sessionsService.toggleSessionStar('pin-target');
+    projectsDb.updateProjectIsStarred('/workspace/pins', true);
+    const starredRes = await fetch(`${baseUrl}/starred`, { headers: { 'x-test-user': String(userId) } });
+    assert.equal(starredRes.status, 200, 'static starred route must precede session-id lookup');
+    const starredBody = await starredRes.json() as { data: { sessions: Array<Record<string, unknown>> } };
+    assert.deepEqual(starredBody.data.sessions.map((s) => s.sessionId), ['pin-target']);
+
+    const pinnedWithStars = await (await fetch(`${baseUrl}/pinned`, { headers: { 'x-test-user': String(userId) } })).json() as {
+      data: { sessions: Array<Record<string, unknown>> };
+    };
+    assert.equal(pinnedWithStars.data.sessions[0]?.isStarred, true);
+    assert.equal(pinnedWithStars.data.sessions[0]?.isProjectStarred, true);
 
     sessionsDb.updateSessionCustomName('pin-target', 'Renamed while pinned');
     projectsDb.updateCustomProjectName('/workspace/pins', 'Renamed workspace');

@@ -224,3 +224,69 @@ test('recent sessions exclude matching title substrings and keep pagination tota
     );
   });
 });
+
+test('recent sessions rank running hints ahead of idle rows and paginate without gaps', async () => {
+  await withIsolatedDatabase(() => {
+    const fixtures: Array<Parameters<typeof sessionsDb.createSession>> = [
+      ['idle-newest', 'antigravity', '/workspace/project-a', 'Idle newest', '2026-07-18T08:00:00.000Z', '2026-07-18T12:00:00.000Z'],
+      ['idle-middle', 'antigravity', '/workspace/project-a', 'Idle middle', '2026-07-18T08:00:00.000Z', '2026-07-18T11:30:00.000Z'],
+      ['running-older-mtime', 'antigravity', '/workspace/project-a', 'Running older mtime', '2026-07-18T08:00:00.000Z', '2026-07-18T10:00:00.000Z'],
+      ['running-newer-mtime', 'antigravity', '/workspace/project-a', 'Running newer mtime', '2026-07-18T08:00:00.000Z', '2026-07-18T11:45:00.000Z'],
+      ['background-only', 'antigravity', '/workspace/project-a', 'Background task', '2026-07-18T08:00:00.000Z', '2026-07-18T09:00:00.000Z'],
+    ];
+    fixtures.forEach((fixture) => sessionsDb.createSession(...fixture));
+
+    const runningHints = [
+      { sessionId: 'running-older-mtime', priority: 0 as const, activityAt: '2026-07-18T10:05:00.000Z' },
+      { sessionId: 'running-newer-mtime', priority: 0 as const, activityAt: '2026-07-18T11:40:00.000Z' },
+      { sessionId: 'background-only', priority: 1 as const, activityAt: '2026-07-18T11:50:00.000Z' },
+    ];
+
+    const page1 = sessionsDb.getRecentSessionsPage(3, 0, 'antigravity', [], runningHints);
+    const page2 = sessionsDb.getRecentSessionsPage(3, 3, 'antigravity', [], runningHints);
+
+    assert.equal(page1.total, 5);
+    assert.deepEqual(
+      page1.sessions.map((session) => session.session_id),
+      ['running-newer-mtime', 'running-older-mtime', 'background-only'],
+    );
+    assert.equal(page2.total, 5);
+    assert.deepEqual(
+      page2.sessions.map((session) => session.session_id),
+      ['idle-newest', 'idle-middle'],
+    );
+  });
+});
+
+test('touchSessionActivity advances updated_at monotonically and survives older disk rescans', async () => {
+  await withIsolatedDatabase(() => {
+    sessionsDb.createSession(
+      'monotonic-session',
+      'claude',
+      '/workspace/project-a',
+      'Monotonic',
+      '2026-07-18T08:00:00.000Z',
+      '2026-07-18T09:00:00.000Z',
+      '/transcripts/monotonic.jsonl',
+    );
+
+    sessionsDb.touchSessionActivity('monotonic-session', '2026-07-18T12:00:00.000Z');
+    assert.equal(sessionsDb.getSessionById('monotonic-session')?.updated_at, '2026-07-18T12:00:00.000Z');
+
+    // A rescan observing an older file mtime must not roll updated_at backwards.
+    sessionsDb.createSession(
+      'monotonic-session',
+      'claude',
+      '/workspace/project-a',
+      'Monotonic',
+      '2026-07-18T08:00:00.000Z',
+      '2026-07-18T09:00:00.000Z',
+      '/transcripts/monotonic.jsonl',
+    );
+    assert.equal(sessionsDb.getSessionById('monotonic-session')?.updated_at, '2026-07-18T12:00:00.000Z');
+
+    // An older touch is also a no-op.
+    sessionsDb.touchSessionActivity('monotonic-session', '2026-07-18T10:00:00.000Z');
+    assert.equal(sessionsDb.getSessionById('monotonic-session')?.updated_at, '2026-07-18T12:00:00.000Z');
+  });
+});

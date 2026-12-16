@@ -93,7 +93,7 @@ test('provider session id reports a missing app session', { concurrency: false }
 });
 
 test('recent sessions map project metadata and preserve database pagination', { concurrency: false }, async () => {
-  await withIsolatedDatabase(() => {
+  await withIsolatedDatabase(async () => {
     sessionsDb.createSession(
       'older-session',
       'claude',
@@ -113,7 +113,7 @@ test('recent sessions map project metadata and preserve database pagination', { 
     projectsDb.updateCustomProjectName('/tmp/recent-project', 'Recent Project');
 
     const project = projectsDb.getProjectPath('/tmp/recent-project');
-    const page = sessionsService.listRecentSessions(1, 0);
+    const page = await sessionsService.listRecentSessions(1, 0);
 
     assert.deepEqual(page, {
       conversations: [{
@@ -133,7 +133,7 @@ test('recent sessions map project metadata and preserve database pagination', { 
 });
 
 test('session stars are per conversation, not per project', { concurrency: false }, async () => {
-  await withIsolatedDatabase(() => {
+  await withIsolatedDatabase(async () => {
     // Two conversations of one project: starring either one must leave the
     // other alone. The project star is a separate flag and stays false here.
     sessionsDb.createSession(
@@ -155,7 +155,7 @@ test('session stars are per conversation, not per project', { concurrency: false
 
     assert.deepEqual(sessionsService.toggleSessionStar('sibling-one'), { isStarred: true });
 
-    const page = sessionsService.listRecentSessions(40, 0);
+    const page = await sessionsService.listRecentSessions(40, 0);
     const starred = page.conversations
       .filter((conversation) => conversation.isStarred)
       .map((conversation) => conversation.sessionId);
@@ -193,8 +193,96 @@ test('toggling a star on an unknown session reports SESSION_NOT_FOUND', { concur
   });
 });
 
-test('recent sessions can be narrowed to one provider client', { concurrency: false }, async () => {
+test('listStarredSessions returns all active starred sessions across providers and hides archived items', {
+  concurrency: false,
+}, async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createSession(
+      'old-starred',
+      'claude',
+      '/tmp/starred-list-a',
+      'Old Starred',
+      '2026-08-01T08:00:00.000Z',
+      '2026-08-01T08:00:00.000Z',
+    );
+    sessionsDb.createSession(
+      'newer-unstarred',
+      'codex',
+      '/tmp/starred-list-a',
+      'Newer Unstarred',
+      '2026-08-01T09:00:00.000Z',
+      '2026-08-01T09:00:00.000Z',
+    );
+    sessionsDb.createSession(
+      'archived-starred',
+      'codex',
+      '/tmp/starred-list-a',
+      'Archived Starred',
+      '2026-08-01T10:00:00.000Z',
+      '2026-08-01T10:00:00.000Z',
+    );
+    sessionsDb.createSession(
+      'archived-project-starred',
+      'antigravity',
+      '/tmp/starred-list-archived',
+      'Archived Project Starred',
+      '2026-08-01T11:00:00.000Z',
+      '2026-08-01T11:00:00.000Z',
+    );
+    sessionsDb.createSession(
+      'newest-starred',
+      'antigravity',
+      '/tmp/starred-list-b',
+      'Newest Starred',
+      '2026-08-01T12:00:00.000Z',
+      '2026-08-01T12:00:00.000Z',
+    );
+
+    sessionsService.toggleSessionStar('old-starred');
+    sessionsService.toggleSessionStar('archived-starred');
+    sessionsService.toggleSessionStar('archived-project-starred');
+    sessionsService.toggleSessionStar('newest-starred');
+    sessionsDb.updateSessionIsArchived('archived-starred', true);
+    projectsDb.updateProjectIsArchived('/tmp/starred-list-archived', true);
+
+    // Recent page of 1 excludes old-starred, yet listStarredSessions returns every active starred session.
+    assert.deepEqual(
+      (await sessionsService.listRecentSessions(1, 0)).conversations.map((s) => s.sessionId),
+      ['newest-starred'],
+    );
+    const starred = sessionsService.listStarredSessions();
+    assert.deepEqual(
+      starred.map((s) => s.sessionId),
+      ['newest-starred', 'old-starred'],
+    );
+    assert.equal(starred.every((s) => s.isStarred), true);
+  });
+});
+
+test('assignProviderSessionId preserves session star when merging a duplicate row', {
+  concurrency: false,
+}, async () => {
   await withIsolatedDatabase(() => {
+    sessionsDb.createAppSession('app-session-1', 'codex', '/tmp/star-merge-project', 'App chat');
+    sessionsDb.createSession(
+      'provider-native-1',
+      'codex',
+      '/tmp/star-merge-project',
+      'Watcher chat',
+      '2026-08-01T08:00:00.000Z',
+      '2026-08-01T08:00:00.000Z',
+      '/tmp/provider-native-1.jsonl',
+    );
+    sessionsService.toggleSessionStar('provider-native-1');
+
+    sessionsDb.assignProviderSessionId('app-session-1', 'provider-native-1');
+
+    assert.equal(sessionsDb.getSessionById('app-session-1')?.isStarred, 1);
+  });
+});
+
+test('recent sessions can be narrowed to one provider client', { concurrency: false }, async () => {
+  await withIsolatedDatabase(async () => {
     sessionsDb.createSession(
       'claude-session',
       'claude',
@@ -220,7 +308,7 @@ test('recent sessions can be narrowed to one provider client', { concurrency: fa
       '2026-08-01T13:00:00.000Z',
     );
 
-    const claudePage = sessionsService.listRecentSessions(40, 0, 'claude');
+    const claudePage = await sessionsService.listRecentSessions(40, 0, 'claude');
     assert.deepEqual(
       claudePage.conversations.map((conversation) => conversation.sessionId),
       ['claude-session'],
@@ -229,7 +317,7 @@ test('recent sessions can be narrowed to one provider client', { concurrency: fa
     assert.equal(claudePage.hasMore, false);
 
     // Absent filter keeps every client in the feed.
-    const allPage = sessionsService.listRecentSessions(40, 0);
+    const allPage = await sessionsService.listRecentSessions(40, 0);
     assert.equal(allPage.total, 3);
     assert.deepEqual(
       allPage.conversations.map((conversation) => conversation.sessionId),
@@ -239,7 +327,7 @@ test('recent sessions can be narrowed to one provider client', { concurrency: fa
 });
 
 test('recent sessions can exclude noisy titles by case-insensitive substring', { concurrency: false }, async () => {
-  await withIsolatedDatabase(() => {
+  await withIsolatedDatabase(async () => {
     sessionsDb.createSession(
       'cron-session',
       'claude',
@@ -257,7 +345,7 @@ test('recent sessions can exclude noisy titles by case-insensitive substring', {
       '2026-08-01T09:00:00.000Z',
     );
 
-    const filtered = sessionsService.listRecentSessions(40, 0, 'claude', ['每4小时']);
+    const filtered = await sessionsService.listRecentSessions(40, 0, 'claude', ['每4小时']);
     assert.equal(filtered.total, 1);
     assert.equal(filtered.hasMore, false);
     assert.deepEqual(
@@ -392,7 +480,8 @@ const task = (taskId: string, startedAt: number): BackgroundTaskSummary => ({
 
 test('running sessions list a session whose background work outlived its turn', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
-    sessionsDb.createAppSession('held-session', 'claude', '/tmp/running-project');
+    sessionsDb.createAppSession('held-session', 'claude', '/tmp/running-project', 'Held Background Run');
+    const project = projectsDb.getProjectPath('/tmp/running-project');
     // The turn ran and completed: the registry still holds the finished run.
     const run = chatRunRegistry.startRun({
       appSessionId: 'held-session', provider: 'claude', providerSessionId: null, connection: null, userId: null,
@@ -411,6 +500,9 @@ test('running sessions list a session whose background work outlived its turn', 
           provider: 'claude',
           startedAt: 1_000,
           lastSeq: run.lastSeq,
+          sessionTitle: 'Held Background Run',
+          projectId: project?.project_id,
+          projectDisplayName: 'running-project',
           background: true,
           canInterrupt: false,
           tasks,
@@ -423,8 +515,9 @@ test('running sessions list a session whose background work outlived its turn', 
 
 test('running sessions carry their tasks on a chat run that is still going', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
-    sessionsDb.createAppSession('busy-session', 'claude', '/tmp/running-project');
+    sessionsDb.createAppSession('busy-session', 'claude', '/tmp/running-project', 'Busy Task Chat');
     sessionsDb.createAppSession('idle-session', 'codex', '/tmp/running-project');
+    const project = projectsDb.getProjectPath('/tmp/running-project');
     const run = chatRunRegistry.startRun({
       appSessionId: 'busy-session', provider: 'claude', providerSessionId: null, connection: null, userId: null,
     });
@@ -445,6 +538,9 @@ test('running sessions carry their tasks on a chat run that is still going', { c
           provider: 'claude',
           startedAt: run.startedAt,
           lastSeq: 0,
+          sessionTitle: 'Busy Task Chat',
+          projectId: project?.project_id,
+          projectDisplayName: 'running-project',
           tasks,
         });
       },
@@ -455,6 +551,7 @@ test('running sessions carry their tasks on a chat run that is still going', { c
 test('running sessions with no background work are the chat runs alone', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
     sessionsDb.createAppSession('plain-session', 'codex', '/tmp/running-project');
+    const project = projectsDb.getProjectPath('/tmp/running-project');
     const run = chatRunRegistry.startRun({
       appSessionId: 'plain-session', provider: 'codex', providerSessionId: null, connection: null, userId: null,
     });
@@ -464,7 +561,12 @@ test('running sessions with no background work are the chat runs alone', { concu
       { codex: { run: async () => undefined, abort: () => false } },
       async () => {
         assert.deepEqual(await sessionsService.listRunningSessions(), [{
-          sessionId: 'plain-session', provider: 'codex', startedAt: run.startedAt, lastSeq: 0,
+          sessionId: 'plain-session',
+          provider: 'codex',
+          startedAt: run.startedAt,
+          lastSeq: 0,
+          projectId: project?.project_id,
+          projectDisplayName: 'running-project',
         }]);
       },
     ));
@@ -473,8 +575,9 @@ test('running sessions with no background work are the chat runs alone', { concu
 
 test('running sessions report a turn driven by the Claude CLI', { concurrency: false }, async () => {
   await withIsolatedDatabase(async () => {
-    sessionsDb.createAppSession('cli-session', 'claude', '/tmp/running-project');
+    sessionsDb.createAppSession('cli-session', 'claude', '/tmp/running-project', 'CLI Turn');
     sessionsDb.assignProviderSessionId('cli-session', 'claude-native-1');
+    const project = projectsDb.getProjectPath('/tmp/running-project');
 
     // `process.pid` is the one pid guaranteed to be alive; omitting procStart
     // keeps the fixture portable, since the start-time cross-check is Linux-only.
@@ -488,6 +591,9 @@ test('running sessions report a turn driven by the Claude CLI', { concurrency: f
             provider: 'claude',
             startedAt: 4_000,
             lastSeq: 0,
+            sessionTitle: 'CLI Turn',
+            projectId: project?.project_id,
+            projectDisplayName: 'running-project',
             canInterrupt: false,
             statusText: 'Running in the Claude CLI',
           }]);
@@ -561,6 +667,86 @@ test('an unreadable registry never fails the running-sessions poll', { concurren
           },
         );
       },
+    );
+  });
+});
+
+test('recent sessions promote active and background runs ahead of idle history ordered by latest running time', {
+  concurrency: false,
+}, async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createSession(
+      'idle-newest',
+      'claude',
+      '/tmp/recent-order-project',
+      'Idle newest',
+      '2026-08-01T08:00:00.000Z',
+      '2026-08-01T12:00:00.000Z',
+    );
+    sessionsDb.createSession(
+      'running-older-cli',
+      'claude',
+      '/tmp/recent-order-project',
+      'CLI older run',
+      '2026-08-01T08:00:00.000Z',
+      '2026-08-01T10:00:00.000Z',
+    );
+    sessionsDb.createSession(
+      'running-newer-bridge',
+      'claude',
+      '/tmp/recent-order-project',
+      'Bridge resumed run',
+      '2026-08-01T08:00:00.000Z',
+      '2026-08-01T09:00:00.000Z',
+    );
+    sessionsDb.createSession(
+      'background-session',
+      'claude',
+      '/tmp/recent-order-project',
+      'Background task run',
+      '2026-08-01T08:00:00.000Z',
+      '2026-08-01T08:30:00.000Z',
+    );
+
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'running-newer-bridge',
+      provider: 'claude',
+      providerSessionId: 'running-newer-bridge',
+      connection: null,
+      userId: null,
+    });
+    assert.ok(run);
+
+    const cliStartedAt = Date.parse('2026-08-01T10:30:00.000Z');
+    const bgTaskStart = Date.parse('2026-08-01T11:00:00.000Z');
+
+    await withClaudeCliRegistry(
+      [{ pid: process.pid, sessionId: 'running-older-cli', status: 'busy', startedAt: cliStartedAt }],
+      async () => await withProviders(
+        {
+          claude: {
+            run: async () => undefined,
+            abort: () => false,
+            listBackgroundWork: () => [{ sessionId: 'background-session', tasks: [task('bg-1', bgTaskStart)] }],
+          },
+        },
+        async () => {
+          const running = await sessionsService.listRunningSessions();
+          assert.deepEqual(
+            running.map((entry) => entry.sessionId),
+            ['running-newer-bridge', 'running-older-cli', 'background-session'],
+          );
+
+          const recent = await sessionsService.listRecentSessions(40, 0, 'claude');
+          assert.deepEqual(
+            recent.conversations.map((conversation) => conversation.sessionId),
+            ['running-newer-bridge', 'running-older-cli', 'background-session', 'idle-newest'],
+          );
+          assert.equal(recent.conversations[0]?.lastActivity, new Date(run.startedAt).toISOString());
+          assert.equal(recent.conversations[1]?.lastActivity, '2026-08-01T10:30:00.000Z');
+          assert.equal(recent.conversations[2]?.lastActivity, '2026-08-01T11:00:00.000Z');
+        },
+      ),
     );
   });
 });

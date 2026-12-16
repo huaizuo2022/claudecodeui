@@ -447,8 +447,11 @@ function createConversationSummariesDb(
     workspaceUris?: string;
     parentConversationId?: string;
     nestingDepth?: number;
+    agentName?: string;
   }>,
+  options: { includeAgentNameColumn?: boolean } = {},
 ): void {
+  const includeAgentNameColumn = options.includeAgentNameColumn ?? true;
   const dbPath = path.join(homeDir, 'conversation_summaries.db');
   const db = new Database(dbPath);
   try {
@@ -458,22 +461,39 @@ function createConversationSummariesDb(
         title TEXT NOT NULL DEFAULT '',
         workspace_uris TEXT NOT NULL DEFAULT '',
         parent_conversation_id TEXT NOT NULL DEFAULT '',
-        nesting_depth INTEGER NOT NULL DEFAULT 0
+        nesting_depth INTEGER NOT NULL DEFAULT 0${includeAgentNameColumn ? ",\n        agent_name TEXT NOT NULL DEFAULT ''" : ''}
       );
     `);
-    const insert = db.prepare(`
-      INSERT INTO conversation_summaries (
-        conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth
-      ) VALUES (?, ?, ?, ?, ?)
-    `);
+    const insert = includeAgentNameColumn
+      ? db.prepare(`
+        INSERT INTO conversation_summaries (
+          conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth, agent_name
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `)
+      : db.prepare(`
+        INSERT INTO conversation_summaries (
+          conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth
+        ) VALUES (?, ?, ?, ?, ?)
+      `);
     for (const row of rows) {
-      insert.run(
-        row.conversationId,
-        row.title ?? '',
-        row.workspaceUris ?? '',
-        row.parentConversationId ?? '',
-        row.nestingDepth ?? 0,
-      );
+      if (includeAgentNameColumn) {
+        insert.run(
+          row.conversationId,
+          row.title ?? '',
+          row.workspaceUris ?? '',
+          row.parentConversationId ?? '',
+          row.nestingDepth ?? 0,
+          row.agentName ?? '',
+        );
+      } else {
+        insert.run(
+          row.conversationId,
+          row.title ?? '',
+          row.workspaceUris ?? '',
+          row.parentConversationId ?? '',
+          row.nestingDepth ?? 0,
+        );
+      }
     }
   } finally {
     db.close();
@@ -599,5 +619,97 @@ test('AntigravitySessionSynchronizer syncs CLI and desktop homes from conversati
     const liveIndexedId = await synchronizer.synchronizeFile(liveTranscript);
     assert.equal(liveIndexedId, liveSessionId);
     assert.equal(sessionsDb.getSessionById(liveSessionId)?.custom_name, 'Live Desktop Session');
+  });
+});
+
+test('AntigravitySessionSynchronizer skips and prunes run_workflow subagents identified only by agent_name, and stays compatible with legacy summary schemas', async () => {
+  await withIsolatedAntigravityDb(async (tempRoot) => {
+    const appHome = path.join(tempRoot, 'antigravity');
+    const legacyHome = path.join(tempRoot, 'antigravity-legacy');
+    const workspace = path.join(tempRoot, 'ws-app');
+
+    await mkdir(appHome, { recursive: true });
+    await mkdir(legacyHome, { recursive: true });
+
+    const mainSessionId = '66666666-6666-4666-8666-666666666666';
+    const workflowWorkerId = '77777777-7777-4777-8777-777777777777';
+    const liveWorkerId = '88888888-8888-4888-8888-888888888888';
+    const legacyMainId = '99999999-9999-4999-8999-999999999999';
+
+    await writeTranscript(appHome, mainSessionId, 'Main conversation');
+    const workerTranscript = await writeTranscript(appHome, workflowWorkerId, 'Edit the reference image at /tmp/a.jpg');
+    const liveWorkerTranscript = await writeTranscript(appHome, liveWorkerId, 'Edit the reference image at /tmp/b.jpg');
+    await writeTranscript(legacyHome, legacyMainId, 'Legacy schema conversation');
+
+    // Simulate a previously leaked workflow worker already stored in sessionsDb.
+    sessionsDb.createSession(
+      workflowWorkerId,
+      'antigravity',
+      workspace,
+      'Edit the reference image at /tmp/a.jpg',
+      undefined,
+      undefined,
+      workerTranscript,
+    );
+    assert.ok(sessionsDb.getSessionById(workflowWorkerId));
+
+    createConversationSummariesDb(appHome, [
+      {
+        conversationId: mainSessionId,
+        title: 'Main Session',
+        workspaceUris: JSON.stringify([pathToFileURL(workspace).href]),
+        agentName: '',
+      },
+      {
+        conversationId: workflowWorkerId,
+        title: '',
+        workspaceUris: JSON.stringify([pathToFileURL(workspace).href]),
+        parentConversationId: '',
+        nestingDepth: 0,
+        agentName: 'image-generator',
+      },
+      {
+        conversationId: liveWorkerId,
+        title: '',
+        workspaceUris: JSON.stringify([pathToFileURL(workspace).href]),
+        parentConversationId: '',
+        nestingDepth: 0,
+        agentName: 'self',
+      },
+    ]);
+
+    createConversationSummariesDb(
+      legacyHome,
+      [
+        {
+          conversationId: legacyMainId,
+          title: 'Legacy Schema Session',
+          workspaceUris: JSON.stringify([pathToFileURL(workspace).href]),
+        },
+      ],
+      { includeAgentNameColumn: false },
+    );
+
+    const synchronizer = new AntigravitySessionSynchronizer([appHome, legacyHome]);
+    const processed = await synchronizer.synchronize();
+    assert.equal(processed, 2);
+
+    assert.equal(sessionsDb.getSessionById(mainSessionId)?.custom_name, 'Main Session');
+    assert.equal(sessionsDb.getSessionById(legacyMainId)?.custom_name, 'Legacy Schema Session');
+    assert.equal(sessionsDb.getSessionById(workflowWorkerId), null);
+    assert.equal(sessionsDb.getSessionById(liveWorkerId), null);
+
+    // Live file watcher also ignores and prunes agent_name-only workers.
+    sessionsDb.createSession(
+      liveWorkerId,
+      'antigravity',
+      workspace,
+      'Edit the reference image at /tmp/b.jpg',
+      undefined,
+      undefined,
+      liveWorkerTranscript,
+    );
+    assert.equal(await synchronizer.synchronizeFile(liveWorkerTranscript), null);
+    assert.equal(sessionsDb.getSessionById(liveWorkerId), null);
   });
 });

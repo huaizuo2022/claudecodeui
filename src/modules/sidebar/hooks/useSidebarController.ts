@@ -430,12 +430,11 @@ export function useSidebarController({
   }, [debouncedSearchQuery, providerFilter, reloadRecentConversations, searchMode]);
 
   // The Conversations list is only fetched when its tab opens, while `projects`
-  // is patched the moment a session is renamed from the workspace header. Fold
-  // those title changes into the rows already loaded, or a header rename would
-  // leave the highlighted conversation on its old name. The loaded rows are
-  // returned as-is when no session carries a different custom name, so
-  // unrelated `projects` updates do not re-render the list, and an empty
-  // summary never overwrites the id the server shows for an unnamed session.
+  // and `activeSessions` keep receiving live updates. Fold renamed titles,
+  // newer activity timestamps, and live running priority into the rows already
+  // loaded so running or newly active sessions stay at the top in descending
+  // activity order without waiting for a tab switch. The loaded array is
+  // returned as-is when nothing changed, preserving referential stability.
   const recentConversationsWithCurrentTitles = useMemo(() => {
     if (recentConversations.length === 0) {
       return recentConversations;
@@ -443,26 +442,78 @@ export function useSidebarController({
 
     // Trimmed, because that is how the server derives a row's `sessionTitle`.
     const summaryBySessionId = new Map<string, string>();
+    const lastActivityBySessionId = new Map<string, string>();
     for (const project of projects) {
       for (const session of project.sessions ?? []) {
         const summary = typeof session.summary === 'string' ? session.summary.trim() : '';
         if (summary) {
           summaryBySessionId.set(session.id, summary);
         }
+        const activity = typeof session.lastActivity === 'string' ? session.lastActivity : '';
+        if (activity) {
+          const previous = lastActivityBySessionId.get(session.id);
+          const activityMs = Date.parse(activity);
+          const previousMs = previous ? Date.parse(previous) : 0;
+          if (!Number.isNaN(activityMs) && activityMs > (Number.isNaN(previousMs) ? 0 : previousMs)) {
+            lastActivityBySessionId.set(session.id, activity);
+          }
+        }
       }
     }
 
     let changed = false;
-    const next = recentConversations.map((conversation) => {
+    const patched = recentConversations.map((conversation) => {
       const summary = summaryBySessionId.get(conversation.sessionId);
-      if (summary === undefined || summary === conversation.sessionTitle) {
+      const nextTitle = summary !== undefined && summary !== conversation.sessionTitle
+        ? summary
+        : conversation.sessionTitle;
+      const projectActivity = lastActivityBySessionId.get(conversation.sessionId);
+      const currentActivityMs = conversation.lastActivity ? Date.parse(conversation.lastActivity) : 0;
+      const projectActivityMs = projectActivity ? Date.parse(projectActivity) : 0;
+      const nextLastActivity =
+        projectActivity && !Number.isNaN(projectActivityMs) && projectActivityMs > (Number.isNaN(currentActivityMs) ? 0 : currentActivityMs)
+          ? projectActivity
+          : conversation.lastActivity;
+
+      if (nextTitle === conversation.sessionTitle && nextLastActivity === conversation.lastActivity) {
         return conversation;
       }
       changed = true;
-      return { ...conversation, sessionTitle: summary };
+      return { ...conversation, sessionTitle: nextTitle, lastActivity: nextLastActivity };
     });
-    return changed ? next : recentConversations;
-  }, [projects, recentConversations]);
+
+    const getRunningPriority = (sessionId: string): number => {
+      if (backgroundSessionIds.has(sessionId)) {
+        return 1;
+      }
+      if (activeSessions.has(sessionId)) {
+        return 0;
+      }
+      return 2;
+    };
+
+    const getActivityMs = (value: string | null): number => {
+      if (!value) {
+        return 0;
+      }
+      const parsed = Date.parse(value);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    };
+
+    const ordered = [...patched].sort((left, right) => {
+      const priorityDiff = getRunningPriority(left.sessionId) - getRunningPriority(right.sessionId);
+      if (priorityDiff !== 0) {
+        return priorityDiff;
+      }
+      return getActivityMs(right.lastActivity) - getActivityMs(left.lastActivity);
+    });
+
+    const reordered = ordered.some((conversation, index) => conversation.sessionId !== patched[index]?.sessionId);
+    if (!changed && !reordered) {
+      return recentConversations;
+    }
+    return reordered ? ordered : patched;
+  }, [activeSessions, backgroundSessionIds, projects, recentConversations]);
 
   useEffect(() => {
     if (searchMode !== 'archived') {

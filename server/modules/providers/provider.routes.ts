@@ -1063,7 +1063,7 @@ router.get(
     const offset = parseBoundedIntegerQuery(req.query.offset, 'offset', 0, 0);
     const provider = parseOptionalProviderFilter(req.query.provider, req);
     const excludeTitlePatterns = parseExcludeTitlePatternsQuery(req.query.exclude);
-    const page = sessionsService.listRecentSessions(limit, offset, provider, excludeTitlePatterns);
+    const page = await sessionsService.listRecentSessions(limit, offset, provider, excludeTitlePatterns);
     res.json(createApiSuccessResponse(page));
   }),
 );
@@ -1072,6 +1072,14 @@ router.get(
   '/sessions/archived',
   asyncHandler(async (_req: Request, res: Response) => {
     const sessions = sessionsService.listArchivedSessions();
+    res.json(createApiSuccessResponse({ sessions }));
+  }),
+);
+
+router.get(
+  '/sessions/starred',
+  asyncHandler(async (_req: Request, res: Response) => {
+    const sessions = sessionsService.listStarredSessions();
     res.json(createApiSuccessResponse({ sessions }));
   }),
 );

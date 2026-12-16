@@ -6,6 +6,7 @@ import { getAntigravityHomeDirs, parseTimestampMillis } from '@/shared/index.js'
 
 type RunningSummary = {
   conversation_id: string;
+  title?: string;
   last_user_input_time?: string;
   last_modified_time?: string;
   parent_conversation_id?: string;
@@ -14,9 +15,9 @@ type RunningSummary = {
   killed?: number;
 };
 
-/** Used by the sessions poll to include turns started in Antigravity's desktop app and CLI. */
+/** Used by the providers module's sessions service so the running-sessions poll includes turns started in Antigravity's desktop app and CLI. */
 export function listBusyAntigravitySessions() {
-  const sessions: Array<{ providerSessionId: string; startedAt: number }> = [];
+  const sessions: Array<{ providerSessionId: string; startedAt: number; lastModifiedAt?: number; title?: string }> = [];
   for (const home of getAntigravityHomeDirs()) {
     let db: Database.Database | undefined;
     try {
@@ -29,7 +30,7 @@ export function listBusyAntigravitySessions() {
       const available = new Set(columns.map(({ name }) => name));
       if (!available.has('status') || !available.has('conversation_id')) continue;
       const fields = [
-        'conversation_id', 'last_user_input_time', 'last_modified_time',
+        'conversation_id', 'title', 'last_user_input_time', 'last_modified_time',
         'parent_conversation_id', 'nesting_depth', 'agent_name', 'killed',
       ].filter((name) => available.has(name));
       const rows = db.prepare(`
@@ -42,9 +43,12 @@ export function listBusyAntigravitySessions() {
         // ISO parsing keeps Antigravity's year-1 sentinel from being read as 2001.
         const input = parseTimestampMillis(row.last_user_input_time?.replace(' ', 'T'));
         const modified = parseTimestampMillis(row.last_modified_time?.replace(' ', 'T'));
+        const title = typeof row.title === 'string' ? row.title.trim() : '';
         sessions.push({
           providerSessionId: row.conversation_id,
           startedAt: input > 0 ? input : modified > 0 ? modified : Date.now(),
+          ...(modified > 0 ? { lastModifiedAt: modified } : {}),
+          ...(title ? { title } : {}),
         });
       }
     } catch {

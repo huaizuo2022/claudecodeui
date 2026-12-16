@@ -525,6 +525,19 @@ export type SessionForkAncestor = {
   forkedFromSessionId: string | null;
 };
 
+/**
+ * Live activity hint passed from the Providers module into the Database
+ * module's recent-sessions query so currently running sessions stay ahead of
+ * idle history and order by their latest running time descending across
+ * paginated pages. `priority` is `0` for active turns and `1` for
+ * background-only work; idle rows implicitly sort at `2`.
+ */
+export type RecentSessionRunningHint = {
+  sessionId: string;
+  priority: 0 | 1;
+  activityAt: string;
+};
+
 //----------------- SESSION PINS ------------
 
 /**
@@ -544,6 +557,8 @@ export type SessionPinRecord = {
   custom_project_name: string | null;
   custom_name: string | null;
   last_activity: string | null;
+  is_starred: number;
+  is_project_starred: number;
 };
 
 // ---------------------------

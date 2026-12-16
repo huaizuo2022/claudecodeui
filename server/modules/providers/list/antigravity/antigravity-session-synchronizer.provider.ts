@@ -13,6 +13,7 @@ import {
   getAntigravityHomeDirs,
   isUntitledSessionName,
   normalizeSessionName,
+  parseTimestampMillis,
   readFileTimestamps,
   readObjectRecord,
   readOptionalString,
@@ -26,6 +27,7 @@ type HistoryMetadata = {
 type SummaryMetadata = {
   workspace?: string;
   title?: string;
+  lastModifiedAt?: string;
   isSubagent: boolean;
 };
 
@@ -35,6 +37,8 @@ type ConversationSummaryRow = {
   workspace_uris: string | null;
   parent_conversation_id: string | null;
   nesting_depth: number | null;
+  agent_name?: string | null;
+  last_modified_time?: string | null;
 };
 
 const UUID_LIKE_PATTERN = /^[a-zA-Z0-9._-]{8,120}$/;
@@ -92,13 +96,59 @@ export function parseAntigravityWorkspaceUris(rawWorkspaceUris: string | null | 
   return parseWorkspaceUri(trimmed);
 }
 
+function hasSummaryColumn(db: Database.Database, columnName: string): boolean {
+  const columns = db.prepare('PRAGMA table_info(conversation_summaries)').all() as Array<{ name?: string }>;
+  return columns.some((column) => column.name === columnName);
+}
+
+function buildSummarySelectSql(db: Database.Database): string {
+  const agentNameSelect = hasSummaryColumn(db, 'agent_name')
+    ? 'agent_name'
+    : "'' AS agent_name";
+  const lastModifiedSelect = hasSummaryColumn(db, 'last_modified_time')
+    ? 'last_modified_time'
+    : 'NULL AS last_modified_time';
+  return `
+      SELECT
+        conversation_id,
+        title,
+        workspace_uris,
+        parent_conversation_id,
+        nesting_depth,
+        ${agentNameSelect},
+        ${lastModifiedSelect}
+      FROM conversation_summaries
+    `;
+}
+
+function parseSummaryTimestampIso(rawValue: string | null | undefined): string | undefined {
+  const trimmed = readOptionalString(rawValue);
+  if (!trimmed) {
+    return undefined;
+  }
+  // ISO parsing keeps Antigravity's year-1 sentinel from being read as 2001.
+  const millis = parseTimestampMillis(trimmed.replace(' ', 'T'));
+  return millis > 0 ? new Date(millis).toISOString() : undefined;
+}
+
+function pickLatestIsoTimestamp(left?: string, right?: string): string | undefined {
+  const leftMs = parseTimestampMillis(left);
+  const rightMs = parseTimestampMillis(right);
+  if (leftMs <= 0 && rightMs <= 0) {
+    return left ?? right;
+  }
+  return rightMs > leftMs ? new Date(rightMs).toISOString() : new Date(leftMs).toISOString();
+}
+
 function toSummaryMetadata(row: ConversationSummaryRow): SummaryMetadata {
   const hasParent = Boolean(readOptionalString(row.parent_conversation_id));
+  const hasAgentName = Boolean(readOptionalString(row.agent_name));
   const nestingDepth = typeof row.nesting_depth === 'number' ? row.nesting_depth : 0;
   return {
     workspace: parseAntigravityWorkspaceUris(row.workspace_uris),
     title: readOptionalString(row.title),
-    isSubagent: hasParent || nestingDepth > 0,
+    lastModifiedAt: parseSummaryTimestampIso(row.last_modified_time),
+    isSubagent: hasParent || hasAgentName || nestingDepth > 0,
   };
 }
 
@@ -116,15 +166,7 @@ function readConversationSummaryLookup(homeDir: string): Map<string, SummaryMeta
       fileMustExist: true,
       timeout: SUMMARY_DB_BUSY_TIMEOUT_MS,
     });
-    const rows = db.prepare(`
-      SELECT
-        conversation_id,
-        title,
-        workspace_uris,
-        parent_conversation_id,
-        nesting_depth
-      FROM conversation_summaries
-    `).all() as ConversationSummaryRow[];
+    const rows = db.prepare(buildSummarySelectSql(db)).all() as ConversationSummaryRow[];
 
     for (const row of rows) {
       const conversationId = readOptionalString(row.conversation_id);
@@ -157,13 +199,7 @@ function readConversationSummaryById(homeDir: string, sessionId: string): Summar
       timeout: SUMMARY_DB_BUSY_TIMEOUT_MS,
     });
     const row = db.prepare(`
-      SELECT
-        conversation_id,
-        title,
-        workspace_uris,
-        parent_conversation_id,
-        nesting_depth
-      FROM conversation_summaries
+      ${buildSummarySelectSql(db)}
       WHERE conversation_id = ?
       LIMIT 1
     `).get(sessionId) as ConversationSummaryRow | undefined;
@@ -294,6 +330,12 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
       const summaryLookup = readConversationSummaryLookup(homeDir);
       const historyLookup = await readHistoryLookup(homeDir);
 
+      for (const [conversationId, summaryMeta] of summaryLookup) {
+        if (summaryMeta.isSubagent) {
+          this.pruneIndexedSubagent(conversationId);
+        }
+      }
+
       for (const entry of entries) {
         if (!entry.isDirectory() || !UUID_LIKE_PATTERN.test(entry.name) || seenSessionIds.has(entry.name)) {
           continue;
@@ -320,9 +362,10 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
         const existing = sessionsDb.getSessionByProviderSessionId(entry.name)
           ?? sessionsDb.getSessionById(entry.name);
         const timestamps = await readFileTimestamps(transcriptPath);
+        const effectiveUpdatedAt = pickLatestIsoTimestamp(timestamps.updatedAt, summaryMeta?.lastModifiedAt);
         // Skip unchanged already-indexed sessions (including archived rows),
         // while still backfilling newly-discovered sessions whose mtime predates `since`.
-        if (existing && since && timestamps.updatedAt && new Date(timestamps.updatedAt) < since) {
+        if (existing && since && effectiveUpdatedAt && new Date(effectiveUpdatedAt) < since) {
           seenSessionIds.add(entry.name);
           continue;
         }
@@ -372,6 +415,7 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
 
     const summaryMeta = readConversationSummaryById(matchedHomeDir, sessionId);
     if (summaryMeta?.isSubagent) {
+      this.pruneIndexedSubagent(sessionId);
       return null;
     }
 
@@ -382,6 +426,16 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
       ?? sessionsDb.getSessionById(sessionId);
     const timestamps = await readFileTimestamps(filePath);
     return this.upsertTranscript(sessionId, filePath, summaryMeta, historyMeta, timestamps, existing);
+  }
+
+  private pruneIndexedSubagent(sessionId: string): void {
+    if (sessionsDb.deleteSessionByProviderSessionId(sessionId, this.provider)) {
+      return;
+    }
+    const existing = sessionsDb.getSessionById(sessionId);
+    if (existing?.provider === this.provider) {
+      sessionsDb.deleteSessionById(existing.session_id);
+    }
   }
 
   private async upsertTranscript(
@@ -413,13 +467,14 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
       sessionName = normalizeSessionName(rawTitle, FALLBACK_SESSION_NAME);
     }
 
+    const effectiveUpdatedAt = pickLatestIsoTimestamp(timestamps.updatedAt, summaryMeta?.lastModifiedAt);
     return sessionsDb.createSession(
       sessionId,
       this.provider,
       projectPath,
       sessionName,
       timestamps.createdAt,
-      timestamps.updatedAt,
+      effectiveUpdatedAt,
       transcriptPath,
     );
   }

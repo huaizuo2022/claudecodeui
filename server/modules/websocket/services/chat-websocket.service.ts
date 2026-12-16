@@ -296,6 +296,11 @@ async function dispatchRun(
 
   let failure: string | null = null;
   try {
+    try {
+      sessionsDb.touchSessionActivity(sessionId);
+    } catch (error) {
+      console.error('Failed to update session activity timestamp on run start:', error);
+    }
     // Record what this turn runs with so reopening the session later restores the
     // same model, reasoning effort and permission mode, and so the resume path
     // has a session-scoped model answer to use. A failed write only costs that
@@ -321,6 +326,11 @@ async function dispatchRun(
     // a queued message can start the session's next run before this promise
     // settles, and the session-keyed completeRun would kill that new run.
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 1 });
+    try {
+      sessionsDb.touchSessionActivity(sessionId);
+    } catch (error) {
+      console.error('Failed to update session activity timestamp on run completion:', error);
+    }
   }
 
   return { started: true, error: failure };

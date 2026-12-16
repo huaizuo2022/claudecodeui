@@ -16,9 +16,10 @@ import type {
   FetchHistoryResult,
   LLMProvider,
   NormalizedMessage,
+  RecentSessionRunningHint,
   WorkflowAgentActivity,
 } from '@/shared/index.js';
-import { AppError, buildCloudCliSessionName, createNormalizedMessage, sliceTailPage } from '@/shared/index.js';
+import { AppError, buildCloudCliSessionName, createNormalizedMessage, isUntitledSessionName, parseTimestampMillis, sliceTailPage } from '@/shared/index.js';
 
 /**
  * One session the running-sessions poll reports as busy.
@@ -39,6 +40,9 @@ type RunningSessionEntry = {
   provider: LLMProvider;
   startedAt: number;
   lastSeq: number;
+  sessionTitle?: string;
+  projectId?: string;
+  projectDisplayName?: string;
   background?: true;
   canInterrupt?: false;
   statusText?: string;
@@ -114,6 +118,77 @@ type SessionDetails = {
   } | null;
 };
 
+
+/**
+ * Resolves display metadata for running sessions so clients (such as the mobile
+ * Running tab) can show real conversation names and project labels even when a
+ * session is not in the currently loaded page of recent conversations.
+ */
+function attachRunningSessionMetadata(
+  entries: RunningSessionEntry[],
+  externalFallbackTitles: ReadonlyMap<string, string>,
+): RunningSessionEntry[] {
+  const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
+
+  return entries.map((entry) => {
+    const session = sessionsDb.getSessionById(entry.sessionId);
+    const fallbackTitle = externalFallbackTitles.get(entry.sessionId)?.trim() || '';
+    const customName = session?.custom_name?.trim() || '';
+    const providerTitle = session?.provider_title?.trim() || '';
+    const sessionTitle = (customName && !isUntitledSessionName(customName))
+      ? customName
+      : fallbackTitle || providerTitle || customName || undefined;
+
+    const projectPath = session?.project_path?.trim() ? session.project_path : null;
+    let project: ReturnType<typeof projectsDb.getProjectPath> | null = null;
+    if (projectPath) {
+      if (!projectCache.has(projectPath)) {
+        projectCache.set(projectPath, projectsDb.getProjectPath(projectPath));
+      }
+      project = projectCache.get(projectPath) ?? null;
+    }
+
+    const enriched: RunningSessionEntry = { ...entry };
+    if (sessionTitle) {
+      enriched.sessionTitle = sessionTitle;
+    }
+    if (project?.project_id) {
+      enriched.projectId = project.project_id;
+    }
+    if (projectPath) {
+      enriched.projectDisplayName = resolveProjectDisplayName(projectPath, project?.custom_project_name);
+    }
+    return enriched;
+  });
+}
+
+function mapSessionsToRecentListItems(
+  sessions: ReturnType<typeof sessionsDb.getStarredSessions>,
+): RecentSessionListItem[] {
+  const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
+  return sessions.map((session) => {
+    const projectPath = session.project_path?.trim() ? session.project_path : null;
+    let project = null;
+
+    if (projectPath) {
+      if (!projectCache.has(projectPath)) {
+        projectCache.set(projectPath, projectsDb.getProjectPath(projectPath));
+      }
+      project = projectCache.get(projectPath) ?? null;
+    }
+
+    return {
+      sessionId: session.session_id,
+      provider: session.provider as LLMProvider,
+      projectId: project?.project_id ?? null,
+      projectDisplayName: resolveProjectDisplayName(projectPath, project?.custom_project_name),
+      sessionTitle: session.custom_name?.trim() || session.session_id,
+      lastActivity: session.updated_at ?? session.created_at ?? null,
+      isProjectStarred: project ? Boolean(project.isStarred) : false,
+      isStarred: Boolean(session.isStarred),
+    };
+  });
+}
 
 /**
  * Removes one file if it exists.
@@ -291,6 +366,106 @@ async function readCurrentContextHistory(
   };
 }
 
+type CollectedRunningSessions = {
+  entries: RunningSessionEntry[];
+  externalFallbackTitles: Map<string, string>;
+  liveActivityMsBySessionId: Map<string, number>;
+};
+
+async function collectRunningSessions(providerFilter?: LLMProvider): Promise<CollectedRunningSessions> {
+  const entries: RunningSessionEntry[] = chatRunRegistry
+    .listRunningRuns()
+    .filter((entry) => !providerFilter || entry.provider === providerFilter);
+  const runningById = new Map(entries.map((entry) => [entry.sessionId, entry]));
+  const liveActivityMsBySessionId = new Map<string, number>();
+
+  const recordLiveActivity = (sessionId: string, candidateMs: number | undefined): void => {
+    if (typeof candidateMs !== 'number' || !Number.isFinite(candidateMs) || candidateMs <= 0) {
+      return;
+    }
+    const previous = liveActivityMsBySessionId.get(sessionId) ?? 0;
+    if (candidateMs > previous) {
+      liveActivityMsBySessionId.set(sessionId, candidateMs);
+    }
+  };
+
+  for (const entry of entries) {
+    recordLiveActivity(entry.sessionId, entry.startedAt);
+  }
+
+  for (const provider of providerRegistry.listProviders()) {
+    if (providerFilter && provider.id !== providerFilter) {
+      continue;
+    }
+    for (const { sessionId, tasks } of provider.runtime.listBackgroundWork?.() ?? []) {
+      const latestTaskStart = tasks.reduce((max, task) => Math.max(max, task.startedAt), 0);
+      recordLiveActivity(sessionId, latestTaskStart);
+      const running = runningById.get(sessionId);
+      if (running) {
+        running.tasks = tasks;
+        continue;
+      }
+      const earliestTaskStart = Math.min(...tasks.map((task) => task.startedAt));
+      entries.push({
+        sessionId,
+        provider: provider.id,
+        startedAt: earliestTaskStart,
+        // The completed run stays in the registry for a while, and a client
+        // that subscribes with its lastSeq replays the tail it missed.
+        lastSeq: chatRunRegistry.getRun(sessionId)?.lastSeq ?? 0,
+        background: true,
+        canInterrupt: false,
+        tasks,
+      });
+      runningById.set(sessionId, entries[entries.length - 1]);
+    }
+  }
+
+  // An external client can report a turn already managed by the bridge.
+  // Keep its interruptible entry and use the sidebar's app-facing id for all other turns.
+  const externalFallbackTitles = new Map<string, string>();
+  const external: Array<{
+    providerSessionId: string;
+    startedAt: number;
+    lastModifiedAt?: number;
+    provider: 'claude' | 'antigravity';
+    title?: string;
+  }> = [
+    ...(!providerFilter || providerFilter === 'claude'
+      ? (await listBusyClaudeCliSessions()).map((live) => ({ ...live, provider: 'claude' as const }))
+      : []),
+    ...(!providerFilter || providerFilter === 'antigravity'
+      ? listBusyAntigravitySessions().map((live) => ({ ...live, provider: 'antigravity' as const }))
+      : []),
+  ];
+  for (const live of external) {
+    const session = sessionsDb.getSessionByProviderSessionId(live.providerSessionId)
+      ?? sessionsDb.getSessionById(live.providerSessionId);
+    if (session?.provider !== live.provider) {
+      continue;
+    }
+    recordLiveActivity(session.session_id, Math.max(live.startedAt, live.lastModifiedAt ?? 0));
+    if (live.title && !externalFallbackTitles.has(session.session_id)) {
+      externalFallbackTitles.set(session.session_id, live.title);
+    }
+    if (runningById.has(session.session_id)) {
+      continue;
+    }
+
+    entries.push({
+      sessionId: session.session_id,
+      provider: live.provider,
+      startedAt: live.startedAt,
+      lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
+      canInterrupt: false,
+      statusText: live.provider === 'antigravity' ? 'Running in Antigravity' : 'Running in the Claude CLI',
+    });
+    runningById.set(session.session_id, entries[entries.length - 1]);
+  }
+
+  return { entries, externalFallbackTitles, liveActivityMsBySessionId };
+}
+
 export const sessionsService = {
   /**
    * Lists provider ids that can load session history and normalize live messages.
@@ -301,99 +476,80 @@ export const sessionsService = {
 
   /**
    * Returns app-facing ids for provider runs that are currently processing,
-   * plus every session whose background work outlived its turn.
+   * plus every session whose background work outlived its turn, ordered with
+   * active turns first and newest running activity first.
    *
    * This is intentionally status-only: callers that only need sidebar activity
    * indicators should not attach to chat streams or request replayed messages.
    */
   async listRunningSessions(): Promise<RunningSessionEntry[]> {
-    const entries: RunningSessionEntry[] = chatRunRegistry.listRunningRuns();
-    const runningById = new Map(entries.map((entry) => [entry.sessionId, entry]));
+    const { entries, externalFallbackTitles, liveActivityMsBySessionId } = await collectRunningSessions();
+    const enriched = attachRunningSessionMetadata(entries, externalFallbackTitles);
+    const activityMsById = new Map<string, number>();
 
-    for (const provider of providerRegistry.listProviders()) {
-      for (const { sessionId, tasks } of provider.runtime.listBackgroundWork?.() ?? []) {
-        const running = runningById.get(sessionId);
-        if (running) {
-          running.tasks = tasks;
-          continue;
-        }
-        entries.push({
-          sessionId,
-          provider: provider.id,
-          startedAt: Math.min(...tasks.map((task) => task.startedAt)),
-          // The completed run stays in the registry for a while, and a client
-          // that subscribes with its lastSeq replays the tail it missed.
-          lastSeq: chatRunRegistry.getRun(sessionId)?.lastSeq ?? 0,
-          background: true,
-          canInterrupt: false,
-          tasks,
-        });
-      }
+    for (const entry of enriched) {
+      const session = sessionsDb.getSessionById(entry.sessionId);
+      const persistedMs = parseTimestampMillis(session?.updated_at ?? session?.created_at);
+      const liveMs = liveActivityMsBySessionId.get(entry.sessionId) ?? 0;
+      activityMsById.set(entry.sessionId, Math.max(persistedMs, entry.startedAt, liveMs));
     }
 
-    // An external client can report a turn already managed by the bridge.
-    // Keep its interruptible entry and use the sidebar's app-facing id for all other turns.
-    const external = [
-      ...(await listBusyClaudeCliSessions()).map((live) => ({ ...live, provider: 'claude' as const })),
-      ...listBusyAntigravitySessions().map((live) => ({ ...live, provider: 'antigravity' as const })),
-    ];
-    for (const live of external) {
-      const session = sessionsDb.getSessionByProviderSessionId(live.providerSessionId)
-        ?? sessionsDb.getSessionById(live.providerSessionId);
-      if (session?.provider !== live.provider || runningById.has(session.session_id)) {
-        continue;
+    return enriched.sort((left, right) => {
+      const leftPriority = left.background ? 1 : 0;
+      const rightPriority = right.background ? 1 : 0;
+      if (leftPriority !== rightPriority) {
+        return leftPriority - rightPriority;
       }
-
-      entries.push({
-        sessionId: session.session_id,
-        provider: live.provider,
-        startedAt: live.startedAt,
-        lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
-        canInterrupt: false,
-        statusText: live.provider === 'antigravity' ? 'Running in Antigravity' : 'Running in the Claude CLI',
-      });
-      runningById.set(session.session_id, entries[entries.length - 1]);
-    }
-
-    return entries;
+      const leftActivity = activityMsById.get(left.sessionId) ?? left.startedAt;
+      const rightActivity = activityMsById.get(right.sessionId) ?? right.startedAt;
+      if (leftActivity !== rightActivity) {
+        return rightActivity - leftActivity;
+      }
+      if (left.startedAt !== right.startedAt) {
+        return right.startedAt - left.startedAt;
+      }
+      return right.sessionId.localeCompare(left.sessionId);
+    });
   },
 
   /**
-   * Returns the active conversation feed in true global activity order.
+   * Returns the active conversation feed in true global activity order,
+   * keeping currently running sessions ahead of idle history and sorting by
+   * latest running/activity time descending across paginated pages.
    *
-   * `provider` narrows the feed to one client (claude/codex/cursor/opencode);
+   * `provider` narrows the feed to one client (claude/codex/cursor/opencode/antigravity);
    * omitted means "all clients". `excludeTitlePatterns` hides sessions whose
    * displayed title contains any of the specified case-insensitive substrings.
    */
-  listRecentSessions(
+  async listRecentSessions(
     limit: number,
     offset: number,
     provider?: LLMProvider,
     excludeTitlePatterns: string[] = [],
-  ): RecentSessionsPage {
-    const page = sessionsDb.getRecentSessionsPage(limit, offset, provider, excludeTitlePatterns);
-    const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
-    const conversations = page.sessions.map((session) => {
-      const projectPath = session.project_path?.trim() ? session.project_path : null;
-      let project = null;
-
-      if (projectPath) {
-        if (!projectCache.has(projectPath)) {
-          projectCache.set(projectPath, projectsDb.getProjectPath(projectPath));
-        }
-        project = projectCache.get(projectPath) ?? null;
-      }
-
+  ): Promise<RecentSessionsPage> {
+    const { entries, liveActivityMsBySessionId } = await collectRunningSessions(provider);
+    const runningActivityBySessionId = new Map<string, string>();
+    const runningHints: RecentSessionRunningHint[] = entries.map((entry) => {
+      const activityMs = Math.max(entry.startedAt, liveActivityMsBySessionId.get(entry.sessionId) ?? 0);
+      const activityAt = new Date(activityMs).toISOString();
+      runningActivityBySessionId.set(entry.sessionId, activityAt);
       return {
-        sessionId: session.session_id,
-        provider: session.provider as LLMProvider,
-        projectId: project?.project_id ?? null,
-        projectDisplayName: resolveProjectDisplayName(projectPath, project?.custom_project_name),
-        sessionTitle: session.custom_name?.trim() || session.session_id,
-        lastActivity: session.updated_at ?? session.created_at ?? null,
-        isProjectStarred: project ? Boolean(project.isStarred) : false,
-        isStarred: Boolean(session.isStarred),
+        sessionId: entry.sessionId,
+        priority: entry.background ? 1 : 0,
+        activityAt,
       };
+    });
+
+    const page = sessionsDb.getRecentSessionsPage(limit, offset, provider, excludeTitlePatterns, runningHints);
+    const conversations = mapSessionsToRecentListItems(page.sessions).map((conversation) => {
+      const liveActivityAt = runningActivityBySessionId.get(conversation.sessionId);
+      if (!liveActivityAt) {
+        return conversation;
+      }
+      if (parseTimestampMillis(liveActivityAt) > parseTimestampMillis(conversation.lastActivity)) {
+        return { ...conversation, lastActivity: liveActivityAt };
+      }
+      return conversation;
     });
 
     return {
@@ -401,6 +557,14 @@ export const sessionsService = {
       total: page.total,
       hasMore: offset + conversations.length < page.total,
     };
+  },
+
+  /**
+   * Lists every active session starred by the user across all providers,
+   * independent of recent-conversation pagination and client filters.
+   */
+  listStarredSessions(): RecentSessionListItem[] {
+    return mapSessionsToRecentListItems(sessionsDb.getStarredSessions());
   },
 
   /** The sidebar's Projects and Conversations views use the same per-user pin list. */
@@ -417,6 +581,8 @@ export const sessionsService = {
         projectDisplayName: resolveProjectDisplayName(session.project_path, session.custom_project_name),
         sessionTitle: session.custom_name?.trim() || session.session_id,
         lastActivity: normalizedTimestamp,
+        isProjectStarred: Boolean(session.is_project_starred),
+        isStarred: Boolean(session.is_starred),
         forkedFromSessionId: session.forked_from_session_id,
         forkAncestors: session.forked_from_session_id ? sessionsDb.getForkAncestors(session.session_id) : [],
       };
