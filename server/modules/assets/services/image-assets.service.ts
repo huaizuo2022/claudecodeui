@@ -1,9 +1,11 @@
 import fsSync, { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import mime from 'mime-types';
 
 import { getGlobalImageAssetsDir, toPosixPath } from '@/shared/image-attachments.js';
+import { resolvePathUnderRoots, resolveReadOnlyRootPath, WORKSPACES_ROOT } from '@/shared/index.js';
 
 /**
  * Image mime types accepted for chat attachment uploads. SVG is allowed for
@@ -15,6 +17,17 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/gif',
   'image/webp',
   'image/svg+xml',
+]);
+
+/**
+ * Image mime types permitted for read-only inline chat image previews served
+ * via `/api/assets/local-image`. Strictly rejects non-image files so this
+ * endpoint cannot be used to read arbitrary source/config files.
+ */
+const ALLOWED_LOCAL_IMAGE_MIME_TYPES = new Set([
+  ...ALLOWED_IMAGE_MIME_TYPES,
+  'image/bmp',
+  'image/avif',
 ]);
 
 // Used only by this service and the assets routes via the barrel file.
@@ -124,4 +137,105 @@ export async function openStoredAttachmentAsset(filename: string) {
     contentType: mime.lookup(resolved) || 'application/octet-stream',
     stream: fsSync.createReadStream(resolved),
   };
+}
+
+function normalizeLocalImageCandidates(rawPath: string): string[] {
+  const trimmed = typeof rawPath === 'string' ? rawPath.trim() : '';
+  if (!trimmed) {
+    return [];
+  }
+
+  const candidates: string[] = [];
+  if (trimmed.startsWith('file://')) {
+    try {
+      candidates.push(fileURLToPath(trimmed));
+    } catch {
+      const stripped = trimmed.replace(/^file:\/\//i, '');
+      if (stripped) {
+        candidates.push(stripped);
+      }
+    }
+  } else {
+    candidates.push(trimmed);
+  }
+
+  // Also try percent-decoded form when markdown links encode spaces or CJK names.
+  for (const current of [...candidates]) {
+    if (!current.includes('%')) {
+      continue;
+    }
+    try {
+      const decoded = decodeURIComponent(current);
+      if (decoded && decoded !== current) {
+        candidates.push(decoded);
+      }
+    } catch {
+      // Ignore malformed escape sequences.
+    }
+  }
+
+  return [...new Set(candidates)];
+}
+
+/**
+ * Opens one read-only local image referenced in an agent reply (for example an
+ * Antigravity `brain/` screenshot, `/tmp` preview, or workspace image) for the
+ * `/api/assets/local-image` route. Strictly restricted to image MIME types and
+ * files whose resolved realpath lives under a read-only root, the global assets
+ * folder, or `WORKSPACES_ROOT`.
+ */
+export async function openReadableLocalImage(rawPath: string) {
+  const candidates = normalizeLocalImageCandidates(rawPath);
+  const absoluteCandidates = candidates.filter((candidate) => path.isAbsolute(candidate));
+  if (absoluteCandidates.length === 0) {
+    return { status: 'invalid' as const };
+  }
+
+  const imageCandidates = absoluteCandidates.filter((candidate) => {
+    const contentType = mime.lookup(candidate);
+    return typeof contentType === 'string' && ALLOWED_LOCAL_IMAGE_MIME_TYPES.has(contentType);
+  });
+  if (imageCandidates.length === 0) {
+    return { status: 'invalid' as const };
+  }
+
+  const extraRoots = [...new Set([getGlobalImageAssetsDir(), WORKSPACES_ROOT])];
+  for (const candidate of imageCandidates) {
+    const resolved = (await resolveReadOnlyRootPath(candidate))
+      ?? (await resolvePathUnderRoots(candidate, extraRoots));
+    if (!resolved) {
+      continue;
+    }
+
+    const contentType = mime.lookup(resolved);
+    if (typeof contentType !== 'string' || !ALLOWED_LOCAL_IMAGE_MIME_TYPES.has(contentType)) {
+      return { status: 'invalid' as const };
+    }
+
+    try {
+      const stat = await fs.stat(resolved);
+      if (!stat.isFile()) {
+        return { status: 'invalid' as const };
+      }
+    } catch {
+      return { status: 'missing' as const };
+    }
+
+    return {
+      status: 'found' as const,
+      contentType,
+      stream: fsSync.createReadStream(resolved),
+    };
+  }
+
+  for (const candidate of imageCandidates) {
+    try {
+      await fs.access(candidate);
+      return { status: 'forbidden' as const };
+    } catch {
+      // Try next candidate; if none exist, report missing.
+    }
+  }
+
+  return { status: 'missing' as const };
 }

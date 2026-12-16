@@ -38,3 +38,6 @@ export type { SessionForkAncestor } from './types.js';
 // Providers uses Bedrock catalog types and geography formatting for model discovery.
 export { formatBedrockGeography } from './utils.js';
 export type { BedrockFoundationModel, BedrockInferenceProfile, BedrockTarget } from './types.js';
+
+// Assets uses read-only root and workspace containment checks when serving local inline images.
+export { resolvePathUnderRoots, resolveReadOnlyRootPath, WORKSPACES_ROOT } from './utils.js';

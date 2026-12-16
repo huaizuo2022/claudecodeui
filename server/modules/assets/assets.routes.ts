@@ -7,6 +7,7 @@ import {
   buildStoredImageRecords,
   ensureImageAssetsDir,
   isAllowedImageMimeType,
+  openReadableLocalImage,
   openStoredAttachmentAsset,
 } from '@/modules/assets/services/image-assets.service.js';
 
@@ -133,6 +134,44 @@ router.get('/files/:filename', async (req, res) => {
     console.error('Error streaming attachment asset:', error);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Error reading asset' });
+    }
+  });
+});
+
+/**
+ * Serves one read-only local image referenced in agent output (such as an
+ * Antigravity `brain/` screenshot, `/tmp` preview, or workspace image) without
+ * requiring an active project id. Restricted strictly to image MIME types
+ * inside approved read-only roots or `WORKSPACES_ROOT`.
+ */
+router.get('/local-image', async (req, res) => {
+  const rawPath = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!rawPath.trim()) {
+    return res.status(400).json({ error: 'Image path is required' });
+  }
+
+  const asset = await openReadableLocalImage(rawPath);
+  if (asset.status === 'invalid') {
+    return res.status(400).json({ error: 'Invalid image path or unsupported image type' });
+  }
+  if (asset.status === 'forbidden') {
+    return res.status(403).json({ error: 'Access denied: image path outside allowed roots' });
+  }
+  if (asset.status === 'missing') {
+    return res.status(404).json({ error: 'Image not found' });
+  }
+
+  res.setHeader('Content-Type', asset.contentType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=300');
+  if (asset.contentType === 'image/svg+xml') {
+    res.setHeader('Content-Disposition', 'attachment');
+  }
+  asset.stream.pipe(res);
+  asset.stream.on('error', (error) => {
+    console.error('Error streaming local image asset:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Error reading image' });
     }
   });
 });

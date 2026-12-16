@@ -9,6 +9,12 @@ import { readObjectRecord, readOptionalString, stripAnsiSequences } from '@/shar
 /** Default timeout for short ACP control RPC calls (`initialize`, `session/new`, `session/set_config_option`). */
 const DEFAULT_CONTROL_TIMEOUT_MS = 60_000;
 
+/**
+ * Longer timeout for `session/load`, which replays full Antigravity brain
+ * transcripts (including large image/tool histories) before acknowledging.
+ */
+const DEFAULT_LOAD_SESSION_TIMEOUT_MS = 180_000;
+
 /** Grace period after SIGTERM before forcing SIGKILL on an ACP subprocess. */
 const CLOSE_KILL_GRACE_MS = 3_000;
 
@@ -207,7 +213,7 @@ export class AntigravityAcpClient {
   async loadSession(
     sessionId: string,
     cwd: string,
-    timeoutMs = DEFAULT_CONTROL_TIMEOUT_MS,
+    timeoutMs = DEFAULT_LOAD_SESSION_TIMEOUT_MS,
   ): Promise<AcpSessionInfo> {
     const result = await this.sendRequest(
       'session/load',

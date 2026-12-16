@@ -276,13 +276,17 @@ export const FORBIDDEN_WORKSPACE_PATHS = [
  * against the project root alone, so nothing under these can be changed
  * through the file API. Whether one may become a workspace is decided
  * separately by `validateWorkspacePath` — the temp directories are on
- * `FORBIDDEN_WORKSPACE_PATHS`; the Claude projects directory is not, it is
- * simply wherever `WORKSPACES_ROOT` puts it.
+ * `FORBIDDEN_WORKSPACE_PATHS`; the provider session/artifact directories
+ * (`~/.claude/projects`, Antigravity `brain/`, `~/.codex`) hold transcripts,
+ * generated images, and verification screenshots that agent replies link to
+ * directly even when they live outside the active project folder.
  */
 const READ_ONLY_ROOTS = [...new Set([
   '/tmp',
   os.tmpdir(),
   path.join(os.homedir(), '.claude', 'projects'),
+  ...getAntigravityHomeDirs().map((dir) => path.join(dir, 'brain')),
+  path.join(os.homedir(), '.codex'),
 ])];
 
 /**

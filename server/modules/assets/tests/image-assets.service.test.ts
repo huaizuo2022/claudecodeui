@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 import {
   buildStoredAttachmentRecords,
   buildStoredImageRecords,
   isAllowedImageMimeType,
+  openReadableLocalImage,
   resolveAttachmentAssetFile,
   resolveImageAssetFile,
 } from '@/modules/assets/services/image-assets.service.js';
@@ -71,4 +74,40 @@ test('resolveAttachmentAssetFile uses the same direct-child boundary', () => {
     path.join(path.resolve(ASSETS_DIR), '123-notes.txt'),
   );
   assert.equal(resolveAttachmentAssetFile('../notes.txt'), null);
+});
+
+test('openReadableLocalImage serves images under read-only roots and supports file:// URIs', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'airhelm-local-img-'));
+  const imgPath = path.join(dir, 'shot 01.png');
+  const txtPath = path.join(dir, 'secret.txt');
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  await fs.writeFile(imgPath, pngBytes);
+  await fs.writeFile(txtPath, 'not an image');
+
+  try {
+    const direct = await openReadableLocalImage(imgPath);
+    assert.equal(direct.status, 'found');
+    assert.equal(direct.contentType, 'image/png');
+    direct.stream.destroy();
+
+    const fileUri = await openReadableLocalImage(pathToFileURL(imgPath).href);
+    assert.equal(fileUri.status, 'found');
+    assert.equal(fileUri.contentType, 'image/png');
+    fileUri.stream.destroy();
+
+    const encoded = await openReadableLocalImage(imgPath.replace('shot 01.png', 'shot%2001.png'));
+    assert.equal(encoded.status, 'found');
+    encoded.stream.destroy();
+
+    const rejectedType = await openReadableLocalImage(txtPath);
+    assert.equal(rejectedType.status, 'invalid');
+
+    const rejectedRelative = await openReadableLocalImage('relative/shot.png');
+    assert.equal(rejectedRelative.status, 'invalid');
+
+    const missing = await openReadableLocalImage(path.join(dir, 'does-not-exist.png'));
+    assert.equal(missing.status, 'missing');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
