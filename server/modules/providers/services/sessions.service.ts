@@ -5,6 +5,7 @@ import path from 'node:path';
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { listBusyAntigravitySessions } from '@/modules/providers/services/antigravity-liveness.service.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
@@ -29,8 +30,7 @@ import { AppError, buildCloudCliSessionName, createNormalizedMessage, sliceTailP
  * abort — a task is stopped by id through `chat.stop-task` instead. `tasks`
  * rides along on both kinds whenever the session has any.
  *
- * A turn driven outside CloudCLI — the Claude CLI in the Shell view, or a
- * terminal the user opened themselves — is listed the same way, with
+ * A turn driven outside CloudCLI by the Claude CLI or Antigravity is listed with
  * `canInterrupt: false` because there is no run here to abort, and a
  * `statusText` saying where the work is happening.
  */
@@ -331,25 +331,26 @@ export const sessionsService = {
       }
     }
 
-    // The chat-run registry only knows about turns CloudCLI drives itself, so
-    // without this a session working under the Claude CLI — including one
-    // CloudCLI spawned for its own Shell view — looks idle. A session already
-    // listed above keeps its richer entry.
-    for (const live of await listBusyClaudeCliSessions()) {
-      const session = sessionsDb.getSessionByProviderSessionId(live.providerSessionId);
-      if (!session || runningById.has(session.session_id)) {
+    // An external client can report a turn already managed by the bridge.
+    // Keep its interruptible entry and use the sidebar's app-facing id for all other turns.
+    const external = [
+      ...(await listBusyClaudeCliSessions()).map((live) => ({ ...live, provider: 'claude' as const })),
+      ...listBusyAntigravitySessions().map((live) => ({ ...live, provider: 'antigravity' as const })),
+    ];
+    for (const live of external) {
+      const session = sessionsDb.getSessionByProviderSessionId(live.providerSessionId)
+        ?? sessionsDb.getSessionById(live.providerSessionId);
+      if (session?.provider !== live.provider || runningById.has(session.session_id)) {
         continue;
       }
 
       entries.push({
         sessionId: session.session_id,
-        provider: session.provider as LLMProvider,
+        provider: live.provider,
         startedAt: live.startedAt,
         lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
-        // There is no run here to abort: the turn belongs to a CLI process
-        // CloudCLI does not own, so it can be reported but not interrupted.
         canInterrupt: false,
-        statusText: 'Running in the Claude CLI',
+        statusText: live.provider === 'antigravity' ? 'Running in Antigravity' : 'Running in the Claude CLI',
       });
       runningById.set(session.session_id, entries[entries.length - 1]);
     }
