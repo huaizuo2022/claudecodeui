@@ -1,8 +1,14 @@
 import fsSync from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
+import {
+  isImageAttachmentDescriptor,
+  parseFilesInputTag,
+  parseImagesInputTag,
+  toPosixPath,
+} from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type {
   AnyRecord,
@@ -24,6 +30,156 @@ import {
 const PROVIDER = 'antigravity';
 
 const DEFAULT_CONTEXT_WINDOW = 1_048_576;
+
+type AntigravityMediaAttachment = {
+  path?: string;
+  data?: string;
+  name?: string;
+};
+
+function normalizeMediaPath(rawUri: string): string {
+  const trimmed = rawUri.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      return toPosixPath(fileURLToPath(trimmed));
+    } catch {
+      return toPosixPath(trimmed.replace(/^file:\/\//i, ''));
+    }
+  }
+  return toPosixPath(trimmed);
+}
+
+function isImageMediaItem(mimeType: string | null | undefined, itemPath: string): boolean {
+  if (mimeType && mimeType.toLowerCase().startsWith('image/')) {
+    return true;
+  }
+  if (!itemPath) {
+    return false;
+  }
+  return isImageAttachmentDescriptor({ path: itemPath });
+}
+
+function mergeUniqueAttachments(
+  ...lists: Array<AntigravityMediaAttachment[] | undefined>
+): AntigravityMediaAttachment[] | undefined {
+  const merged: AntigravityMediaAttachment[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const list of lists) {
+    if (!list) {
+      continue;
+    }
+    for (const item of list) {
+      const key = item.path ? `p:${item.path}` : item.data ? `d:${item.data}` : '';
+      if (!key || seenKeys.has(key)) {
+        continue;
+      }
+      seenKeys.add(key);
+      merged.push(item);
+    }
+  }
+
+  return merged.length > 0 ? merged : undefined;
+}
+
+/**
+ * Extracts image paths Antigravity lists inside `<ADDITIONAL_METADATA>` under
+ * `The user has uploaded N image(s):` when `entry.media` is omitted.
+ */
+function extractUploadedImagesFromMetadata(rawContent: string): Array<{ path: string; name?: string }> {
+  const match = rawContent.match(/<ADDITIONAL_METADATA>([\s\S]*?)<\/ADDITIONAL_METADATA>/);
+  if (!match) {
+    return [];
+  }
+
+  const block = match[1];
+  const headerIndex = block.indexOf('The user has uploaded');
+  if (headerIndex < 0) {
+    return [];
+  }
+
+  const results: Array<{ path: string; name?: string }> = [];
+  const lines = block.slice(headerIndex).split('\n').slice(1);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      break;
+    }
+    const bullet = line.match(/^[-*]\s+(.+)$/);
+    if (!bullet) {
+      break;
+    }
+    const normalizedPath = normalizeMediaPath(bullet[1]);
+    if (normalizedPath && isImageMediaItem(null, normalizedPath)) {
+      results.push({
+        path: normalizedPath,
+        name: path.basename(normalizedPath) || undefined,
+      });
+    }
+  }
+  return results;
+}
+
+/**
+ * Parses Antigravity's `USER_INPUT.media` array (`[{ mime_type, uri }]`) into
+ * CloudCLI `images` and non-image `files` attachments.
+ */
+function extractAntigravityMediaAttachments(rawMedia: unknown): {
+  images?: AntigravityMediaAttachment[];
+  files?: AntigravityMediaAttachment[];
+} {
+  if (!Array.isArray(rawMedia)) {
+    return {};
+  }
+
+  const images: AntigravityMediaAttachment[] = [];
+  const files: AntigravityMediaAttachment[] = [];
+
+  for (const entry of rawMedia) {
+    const record = readObjectRecord(entry);
+    if (!record) {
+      continue;
+    }
+    const mimeType = readOptionalString(record.mime_type) ?? readOptionalString(record.mimeType);
+    const rawUri = readOptionalString(record.uri)
+      ?? readOptionalString(record.path)
+      ?? readOptionalString(record.file_path);
+    const rawData = readOptionalString(record.data);
+    const rawName = readOptionalString(record.name);
+
+    if (rawData && rawData.startsWith('data:image/')) {
+      images.push({ data: rawData, ...(rawName ? { name: rawName } : {}) });
+      continue;
+    }
+    if (!rawUri) {
+      continue;
+    }
+
+    const normalizedPath = normalizeMediaPath(rawUri);
+    if (!normalizedPath) {
+      continue;
+    }
+    const name = rawName ?? (path.basename(normalizedPath) || undefined);
+    const attachment: AntigravityMediaAttachment = {
+      path: normalizedPath,
+      ...(name ? { name } : {}),
+    };
+
+    if (isImageMediaItem(mimeType, normalizedPath)) {
+      images.push(attachment);
+    } else {
+      files.push(attachment);
+    }
+  }
+
+  return {
+    images: images.length > 0 ? images : undefined,
+    files: files.length > 0 ? files : undefined,
+  };
+}
 
 /**
  * Extracts user-written prompt text from Antigravity's `<USER_REQUEST>...</USER_REQUEST>`
@@ -53,9 +209,13 @@ export function unwrapAntigravityUserPrompt(rawContent: string): {
 
   const parsedImages = parseImagesInputTag(inner);
   const parsedFiles = parseFilesInputTag(parsedImages.text);
+  const metadataImages = extractUploadedImagesFromMetadata(rawContent);
+  const images = mergeUniqueAttachments(parsedImages.attachments, metadataImages) as
+    | Array<{ path: string; name?: string }>
+    | undefined;
   return {
     text: parsedFiles.text,
-    images: parsedImages.attachments.length > 0 ? parsedImages.attachments : undefined,
+    images,
     files: parsedFiles.attachments.length > 0 ? parsedFiles.attachments : undefined,
   };
 }
@@ -467,7 +627,10 @@ export class AntigravitySessionsProvider implements IProviderSessions {
         pendingToolCalls.length = 0;
         const content = typeof entry.content === 'string' ? entry.content : '';
         const unwrapped = unwrapAntigravityUserPrompt(content);
-        if (!unwrapped.text && !unwrapped.images && !unwrapped.files) {
+        const media = extractAntigravityMediaAttachments(entry.media);
+        const images = mergeUniqueAttachments(media.images, unwrapped.images);
+        const files = mergeUniqueAttachments(media.files, unwrapped.files);
+        if (!unwrapped.text && !images && !files) {
           continue;
         }
         messages.push(createNormalizedMessage({
@@ -478,8 +641,8 @@ export class AntigravitySessionsProvider implements IProviderSessions {
           kind: 'text',
           role: 'user',
           content: unwrapped.text,
-          ...(unwrapped.images ? { images: unwrapped.images } : {}),
-          ...(unwrapped.files ? { files: unwrapped.files } : {}),
+          ...(images ? { images } : {}),
+          ...(files ? { files } : {}),
         }));
         continue;
       }
