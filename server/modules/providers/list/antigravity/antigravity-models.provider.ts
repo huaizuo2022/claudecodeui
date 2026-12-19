@@ -24,9 +24,10 @@ import {
 const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 type EffortLevel = (typeof EFFORT_ORDER)[number];
 
-const EFFORT_SUFFIX_PATTERN = /-(low|medium|high|xhigh|max)$/i;
+const EFFORT_SUFFIX_PATTERN = /[-:](low|medium|high|xhigh|max)$/i;
 const EFFORT_LABEL_SUFFIX_PATTERN = /\s*\((Low|Medium|High|XHigh|Extra|Max)\)\s*$/i;
-const MODEL_LINE_PATTERN = /^([a-z0-9][a-z0-9._-]+)\s+(.+)$/i;
+// Gateways such as Magpie list provider/model:effort alongside native slugs.
+const MODEL_LINE_PATTERN = /^([a-z0-9][a-z0-9._-]*(?:[/:][a-z0-9][a-z0-9._-]*)*)\s+(.+)$/i;
 
 const MODELS_TIMEOUT_MS = 20_000;
 const MODELS_CACHE_TTL_MS = 5 * 60_000;
@@ -132,8 +133,7 @@ type RawModelRow = {
 };
 
 /**
- * Strips an Antigravity effort suffix (`-low`, `-medium`, `-high`, `-xhigh`, `-max`)
- * from a model slug when present, returning the base model id and effort level.
+ * Splits native (`-high`) and gateway (`:high`) effort suffixes from model IDs.
  *
  * Used by `antigravity-models.provider.ts` and `antigravity-runtime.provider.ts`.
  */
@@ -198,7 +198,8 @@ export function parseAntigravityModelsOutput(stdout: string): ProviderModelsDefi
 
     if (effort && hasEffortLabel) {
       entry.efforts.add(effort);
-      if (!entry.defaultEffort) {
+      // Gateways put their default variant first. Native lists prefer high.
+      if (!entry.defaultEffort || (effort === 'high' && /-high$/i.test(row.slug))) {
         entry.defaultEffort = effort;
       }
     }
@@ -218,7 +219,7 @@ export function parseAntigravityModelsOutput(stdout: string): ProviderModelsDefi
       ...(sortedEfforts.length > 0
         ? {
             effort: {
-              default: sortedEfforts.includes('high') ? 'high' : entry.defaultEffort ?? sortedEfforts[0],
+              default: entry.defaultEffort ?? sortedEfforts[0],
               values: sortedEfforts.map((level) => ({ value: level })),
             },
           }

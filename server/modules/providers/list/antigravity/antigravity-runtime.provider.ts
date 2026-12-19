@@ -5,10 +5,10 @@ import path from 'node:path';
 
 import {
   AntigravityAcpClient,
-  type AcpConfigOption,
   type AcpPermissionOption,
   type AcpPermissionRequestParams,
   type AcpPromptContentBlock,
+  type AcpSessionInfo,
 } from '@/modules/providers/list/antigravity/antigravity-acp.client.js';
 import { splitAntigravityModelSlug } from '@/modules/providers/list/antigravity/antigravity-models.provider.js';
 import { mapAntigravityToolCall } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
@@ -154,7 +154,7 @@ function pickPermissionOption(
 }
 
 function resolveModelAndThoughtLevel(
-  configOptions: AcpConfigOption[] | undefined,
+  { configOptions, models }: AcpSessionInfo,
   requestedModel: string | undefined,
   requestedEffort: string | undefined,
 ): { model?: string; thoughtLevel?: string } {
@@ -170,7 +170,17 @@ function resolveModelAndThoughtLevel(
   let resolvedModel = requestedModel?.trim() || undefined;
   let resolvedThought = normalizedEffort;
 
-  if (resolvedModel && validModels.size > 0 && !validModels.has(resolvedModel)) {
+  if (resolvedModel && !validModels.has(resolvedModel)) {
+    // ACP groups some gateway models under display-derived IDs. Use the advertised
+    // provider/model:effort instead, without validating against the previous model's levels.
+    const variants = models?.availableModels?.filter(({ modelId }) =>
+      modelId.startsWith(`${resolvedModel}:`) && splitAntigravityModelSlug(modelId).baseModel === resolvedModel,
+    );
+    if (variants?.length) {
+      const match = variants.find(({ modelId }) => splitAntigravityModelSlug(modelId).effort === normalizedEffort);
+      return { model: (match ?? variants[0]).modelId };
+    }
+
     const split = splitAntigravityModelSlug(resolvedModel);
     if (validModels.has(split.baseModel)) {
       resolvedModel = split.baseModel;
@@ -573,7 +583,7 @@ export function createAntigravityRuntime(
       }
 
       const { model: targetModel, thoughtLevel: targetThought } = resolveModelAndThoughtLevel(
-        sessionInfo.configOptions,
+        sessionInfo,
         resolvedModel,
         requestedEffort,
       );
