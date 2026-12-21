@@ -15,6 +15,34 @@ const gatewayModels = [
   'other/gpt-6-astra\tGPT-6 Astra · other',
 ].join('\n');
 
+test('first Antigravity read after expiry waits for gateway models and shares discovery', async () => {
+  let now = 0;
+  let reads = 0;
+  const adapter = new AntigravityProviderModels(async () => {
+    reads += 1;
+    return parseAntigravityModelsOutput(reads === 1 ? 'gemini-helium\tGemini Helium' : gatewayModels);
+  }, () => now);
+
+  assert.equal((await adapter.getSupportedModels()).DEFAULT, 'gemini-helium');
+  now += 5 * 60_000;
+  const results = await Promise.all([adapter.getSupportedModels(), adapter.getSupportedModels()]);
+  assert.deepEqual(results.map((result) => result.DEFAULT), ['gateway/gpt-6-astra', 'gateway/gpt-6-astra']);
+  assert.equal(reads, 2);
+});
+
+test('explicit Antigravity refresh bypasses a fresh cache and retains the last catalog on failure', async () => {
+  const native = parseAntigravityModelsOutput('gemini-helium\tGemini Helium');
+  const gateway = parseAntigravityModelsOutput(gatewayModels);
+  const catalogs = [native, gateway, null];
+  const adapter = new AntigravityProviderModels(async () => catalogs.shift() ?? null);
+
+  assert.equal(await adapter.getSupportedModels(), native);
+  assert.equal(await adapter.getSupportedModels(), native);
+  assert.equal(await adapter.refreshSupportedModels(), gateway);
+  assert.equal(await adapter.refreshSupportedModels(), gateway);
+  assert.equal(await adapter.getSupportedModels(), gateway);
+});
+
 test('Antigravity lists gateway models instead of falling back and keeps routes distinct', async () => {
   const adapter = new AntigravityProviderModels(async () => parseAntigravityModelsOutput(gatewayModels));
   const { DEFAULT, OPTIONS } = await adapter.getSupportedModels();

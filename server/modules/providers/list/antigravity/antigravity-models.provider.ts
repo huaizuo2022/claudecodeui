@@ -362,19 +362,16 @@ export class AntigravityProviderModels implements IProviderModels {
     return this.pendingDiscovery;
   }
 
-  private async readDiscoveredModels(): Promise<ProviderModelsDefinition | null> {
-    if (!this.cachedModels) {
-      return this.refreshDiscovery();
+  async getSupportedModels(): Promise<ProviderModelsDefinition> {
+    if (this.cachedModels && this.now() < this.cachedModels.expiresAt) {
+      return this.cachedModels.definition ?? ANTIGRAVITY_PREDEFINED_MODELS;
     }
-    if (this.now() >= this.cachedModels.expiresAt) {
-      void this.refreshDiscovery();
-    }
-    return this.cachedModels.definition;
+    return this.refreshSupportedModels();
   }
 
-  async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    const discovered = await this.readDiscoveredModels();
-    return discovered ?? ANTIGRAVITY_PREDEFINED_MODELS;
+  /** A gateway switch can change the entire catalog before the cache expires. */
+  async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
+    return (await this.refreshDiscovery()) ?? ANTIGRAVITY_PREDEFINED_MODELS;
   }
 
   async getCurrentActiveModel(sessionId?: string): Promise<ProviderCurrentActiveModel> {
