@@ -181,10 +181,13 @@ function broadcastProgress(progress: ProgressUpdate) {
 
 /**
  * Reads all projects from DB and returns normalized session summaries.
+ *
+ * Used by `projects.routes.ts` and `server/modules/projects/index.ts`.
  */
 export async function getProjectsWithSessions(
   options: GetProjectsWithSessionsOptions = {}
 ): Promise<ProjectListItem[]> {
+  const shouldBroadcastProgress = !options.skipSynchronization;
   if (!options.skipSynchronization) {
     await sessionSynchronizerService.synchronizeSessions();
   }
@@ -205,12 +208,14 @@ export async function getProjectsWithSessions(
     const projectId = row.project_id;
     const projectPath = row.project_path;
 
-    broadcastProgress({
-      phase: 'loading',
-      current: processedProjects,
-      total: totalProjects,
-      currentProject: projectPath,
-    });
+    if (shouldBroadcastProgress) {
+      broadcastProgress({
+        phase: 'loading',
+        current: processedProjects,
+        total: totalProjects,
+        currentProject: projectPath,
+      });
+    }
 
     const displayName =
       row.custom_project_name && row.custom_project_name.trim().length > 0
@@ -236,11 +241,13 @@ export async function getProjectsWithSessions(
     });
   }
 
-  broadcastProgress({
-    phase: 'complete',
-    current: totalProjects,
-    total: totalProjects,
-  });
+  if (shouldBroadcastProgress) {
+    broadcastProgress({
+      phase: 'complete',
+      current: totalProjects,
+      total: totalProjects,
+    });
+  }
 
   return projects;
 }

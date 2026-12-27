@@ -7,6 +7,8 @@ import test from 'node:test';
 import { closeConnection, getConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { getProjectSessionsPage, getProjectsWithSessions } from '@/modules/projects/services/projects-with-sessions-fetch.service.js';
 import { sessionsService } from '@/modules/providers/index.js';
+import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
+import type { RealtimeClientConnection } from '@/shared/types.js';
 
 const PROJECT_PATH = '/workspace/fork-tree';
 
@@ -100,5 +102,27 @@ test('ancestor context cannot cross project or provider boundaries and remains f
     seedFork('cycle-b', 'cycle-a');
     assert.deepEqual(sessionsDb.getForkAncestors('cycle-a').map((ancestor) => ancestor.id), ['cycle-b']);
     assert.deepEqual(sessionsDb.getForkAncestors('missing'), []);
+  });
+});
+
+test('skipSynchronization project reads do not flood connected clients with loading_progress frames', async () => {
+  await withDatabase(async () => {
+    sessionsDb.createAppSession('s-fast', 'claude', PROJECT_PATH, 'Fast read');
+    const sentFrames: string[] = [];
+    const fakeClient = {
+      readyState: WS_OPEN_STATE,
+      send: (payload: string) => {
+        sentFrames.push(payload);
+      },
+    } as unknown as RealtimeClientConnection;
+
+    connectedClients.add(fakeClient);
+    try {
+      const projects = await getProjectsWithSessions({ skipSynchronization: true });
+      assert.equal(projects.length, 1);
+      assert.equal(sentFrames.length, 0);
+    } finally {
+      connectedClients.delete(fakeClient);
+    }
   });
 });
