@@ -3,6 +3,13 @@ import type { ReactNode } from 'react';
 
 import type { ThemeMode } from '@/shared/types';
 import {
+  applyChatFontSizeToDocument,
+  applyUiZoomToDocument,
+  getAirhelmDesktopBridge,
+  normalizeChatFontSize,
+  normalizeUiZoom,
+} from '@/shared/utils';
+import {
   readUserPreference,
   subscribeToUserPreferences,
   writeUserPreference,
@@ -58,17 +65,50 @@ export const ThemeProvider = ({ children }: { children: ReactNode }) => {
 
   // The theme now lives in auth.db, so a change made on another device (or in
   // another tab) arrives through the preference store rather than a re-render.
-  useEffect(() => subscribeToUserPreferences(() => {
-    const storedMode = readStoredThemeMode();
-    setThemeModeState(storedMode);
-    setIsDarkMode(resolveIsDarkMode(storedMode));
-  }), []);
+  useEffect(() => {
+    const syncTypographyAndZoom = () => {
+      applyChatFontSizeToDocument(
+        normalizeChatFontSize(readUserPreference<number | string | null>('chatFontSize', 15)),
+      );
+      applyUiZoomToDocument(
+        normalizeUiZoom(readUserPreference<number | string | null>('uiZoom', 1)),
+      );
+    };
+
+    syncTypographyAndZoom();
+    const unsubscribePrefs = subscribeToUserPreferences(() => {
+      const storedMode = readStoredThemeMode();
+      setThemeModeState(storedMode);
+      setIsDarkMode(resolveIsDarkMode(storedMode));
+      syncTypographyAndZoom();
+    });
+
+    // When the user presses Cmd+=/Cmd+-/Cmd+0 via the Electron menu, persist the
+    // new zoom factor into user preferences so it survives app restarts.
+    const unsubscribeZoom = getAirhelmDesktopBridge()?.onZoomChanged?.((factor) => {
+      const normalized = normalizeUiZoom(factor);
+      document.documentElement.style.setProperty('--airhelm-zoom', String(normalized));
+      writeUserPreference('uiZoom', normalized);
+    });
+
+    return () => {
+      unsubscribePrefs();
+      unsubscribeZoom?.();
+    };
+  }, []);
 
   // Applying the theme to the document and persisting it are deliberately
   // separate. Persisting from here would also fire on mount — before the stored
   // theme had been fetched — writing this device's system default over the
   // theme the user actually chose on another one.
   useEffect(() => {
+    const desktopBridge = (
+      window as Window & {
+        airhelmDesktop?: { syncTheme?: (mode: 'dark' | 'light') => void };
+      }
+    ).airhelmDesktop;
+    desktopBridge?.syncTheme?.(isDarkMode ? 'dark' : 'light');
+
     if (isDarkMode) {
       document.documentElement.classList.add('dark');
 

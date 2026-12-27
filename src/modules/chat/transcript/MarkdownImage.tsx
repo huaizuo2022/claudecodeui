@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ImageOff } from 'lucide-react';
+import { Film, ImageOff, Music } from 'lucide-react';
 
 import { api } from '@/shared/api';
 import { useMarkdownWorkspaceProjectId } from '@/modules/chat/context/MarkdownWorkspaceContext';
@@ -13,8 +13,11 @@ type MarkdownImageProps = {
   title?: string;
 };
 
-// Sources the browser can load on its own. Anything else is a workspace file
-// reference and has to go through the authenticated project files route.
+const VIDEO_EXT_PATTERN = /\.(?:mp4|m4v|webm|mov|mkv|ogv)(?:[?#].*)?$/i;
+const AUDIO_EXT_PATTERN = /\.(?:mp3|wav|m4a|aac|ogg|oga|opus|flac|weba)(?:[?#].*)?$/i;
+
+// Sources the browser can load on its own. Anything else is a workspace or local
+// file reference and has to go through the authenticated file/media routes.
 const isBrowserLoadableSrc = (src: string): boolean => /^(https?:|data:|blob:)/i.test(src);
 
 // Turn the markdown src into the path the file-tree route expects. Relative
@@ -48,10 +51,11 @@ function useMarkdownImageSrc(src: string, projectId: string | null): { src: stri
   // Keyed by what was requested so a src change reads as "loading" until the
   // new fetch settles, without resetting state synchronously in the effect.
   const key = `${projectId ?? ''}:${src}`;
+  // Tracks the latest fetched object URL and failure state for the active key.
   const [loaded, setLoaded] = useState<LoadedImage | null>(null);
 
   useEffect(() => {
-    if (passthrough || !projectId) {
+    if (passthrough || !src) {
       return;
     }
 
@@ -60,7 +64,15 @@ function useMarkdownImageSrc(src: string, projectId: string | null): { src: stri
 
     const load = async () => {
       try {
-        const response = await api.readFileBlob(projectId, toWorkspacePath(src), { signal: controller.signal });
+        let response: Response | null = null;
+        if (projectId) {
+          response = await api.readFileBlob(projectId, toWorkspacePath(src), { signal: controller.signal });
+        }
+        // Fall back to `/api/assets/local-media` for absolute / file:// paths outside
+        // the current workspace (e.g. Antigravity brain screenshots or /tmp captures).
+        if (!response || !response.ok) {
+          response = await api.assets.localMedia(src, { signal: controller.signal });
+        }
         if (!response.ok) {
           setLoaded({ key, url: null, failed: true });
           return;
@@ -89,24 +101,85 @@ function useMarkdownImageSrc(src: string, projectId: string | null): { src: stri
   if (passthrough) {
     return { src, failed: false };
   }
-  if (!projectId) {
-    return { src: null, failed: true };
-  }
   const current = loaded && loaded.key === key ? loaded : null;
   return { src: current?.url ?? null, failed: current?.failed ?? false };
 }
 
+function MarkdownMediaPlayer({ kind, source, label }: { kind: 'video' | 'audio'; source: string; label: string }) {
+  // Tracks decode/network failure so unsupported codecs degrade to a clean file pill.
+  const [mediaFailed, setMediaFailed] = useState(false);
+  const mediaUrl = isBrowserLoadableSrc(source) ? source : api.assets.localMediaUrl(source);
+
+  if (mediaFailed) {
+    return (
+      <span
+        className="my-1 inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/60 bg-muted px-2 py-1 text-xs text-muted-foreground"
+        title={source}
+      >
+        {kind === 'video' ? (
+          <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <Music className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        )}
+        <span className="truncate">{label}</span>
+      </span>
+    );
+  }
+
+  if (kind === 'audio') {
+    return (
+      <div className="my-2 max-w-md rounded-xl border border-border/60 bg-muted/30 p-2.5 shadow-sm">
+        <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-foreground/85">
+          <Music className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+          <span className="truncate" title={source}>{label}</span>
+        </div>
+        <audio
+          src={mediaUrl}
+          controls
+          preload="metadata"
+          className="h-8 w-full"
+          onError={() => setMediaFailed(true)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <figure className="my-2 max-w-xl overflow-hidden rounded-xl border border-border/60 bg-black shadow-sm">
+      <video
+        src={mediaUrl}
+        controls
+        playsInline
+        preload="metadata"
+        className="block max-h-[420px] w-full bg-black object-contain"
+        onLoadedMetadata={(event) => {
+          if (event.currentTarget.videoWidth === 0 || event.currentTarget.videoHeight === 0) {
+            setMediaFailed(true);
+          }
+        }}
+        onError={() => setMediaFailed(true)}
+      />
+      <figcaption className="flex items-center gap-1.5 bg-muted/90 px-3 py-1.5 text-xs text-muted-foreground">
+        <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate" title={source}>{label}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
 /**
- * `img` renderer for chat markdown. Shows images the model references by
- * workspace path (screenshots it took, files it generated) inline, with the
- * same click-to-expand lightbox as user attachments. Used by the shared
- * Markdown component overrides.
+ * `img` renderer for chat markdown. Shows images, videos, and audio the model
+ * references by workspace or local path inline, with click-to-expand lightbox
+ * for images and Range-streamed playback for video/audio. Used by Markdown.
  */
 export function MarkdownImage({ node: _node, src, alt, title }: MarkdownImageProps) {
   const { t } = useTranslation();
   const projectId = useMarkdownWorkspaceProjectId();
   const source = src ?? '';
-  const { src: resolved, failed } = useMarkdownImageSrc(source, projectId);
+  const isVideo = VIDEO_EXT_PATTERN.test(source);
+  const isAudio = !isVideo && AUDIO_EXT_PATTERN.test(source);
+  const { src: resolved, failed } = useMarkdownImageSrc(isVideo || isAudio ? '' : source, projectId);
+  // Controls whether the full-screen image lightbox modal is open.
   const [expanded, setExpanded] = useState(false);
 
   if (!source) {
@@ -114,6 +187,14 @@ export function MarkdownImage({ node: _node, src, alt, title }: MarkdownImagePro
   }
 
   const label = alt || title || source;
+
+  if (isVideo) {
+    return <MarkdownMediaPlayer kind="video" source={source} label={label} />;
+  }
+
+  if (isAudio) {
+    return <MarkdownMediaPlayer kind="audio" source={source} label={label} />;
+  }
 
   if (failed) {
     return (

@@ -62,11 +62,13 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
   } = useQuickSettingsDrag({ isMobile });
 
   const quickSettingsPreferences = useMemo<QuickSettingsPreferences>(() => ({
+    hideToolActivity: preferences.hideToolActivity,
     showRawParameters: preferences.showRawParameters,
     showThinking: preferences.showThinking,
     sendByCtrlEnter: preferences.sendByCtrlEnter,
     voiceEnabled: preferences.voiceEnabled,
   }), [
+    preferences.hideToolActivity,
     preferences.sendByCtrlEnter,
     preferences.showRawParameters,
     preferences.showThinking,

@@ -10,6 +10,8 @@ import { readUserPreference } from '@/shared/userSettings';
 
 /** Toggles the user controls from Quick Settings and the Settings dialog. */
 export type UiPreferences = {
+  /** Collapses consecutive thinking & tool-call steps into one expandable summary row (matches mobile default). */
+  hideToolActivity: boolean;
   showRawParameters: boolean;
   showThinking: boolean;
   sendByCtrlEnter: boolean;
@@ -27,6 +29,7 @@ export type UiPreferencesAction =
   | { type: 'set_many'; value?: Partial<Record<UiPreferenceKey, unknown>> };
 
 const DEFAULTS: UiPreferences = {
+  hideToolActivity: true,
   showRawParameters: false,
   showThinking: true,
   sendByCtrlEnter: false,

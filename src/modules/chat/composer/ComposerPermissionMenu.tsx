@@ -36,34 +36,34 @@ const MODE_APPEARANCE: Record<PermissionMode, ModeAppearance> = {
   default: {
     icon: Hand,
     label: 'Default Mode',
-    trigger: 'border-border/60 bg-muted/50 text-muted-foreground hover:bg-muted',
+    trigger: 'text-foreground/60 hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]',
     item: 'text-foreground',
   },
   auto: {
     icon: Bot,
     label: 'Auto Mode',
     trigger:
-      'border-blue-300/60 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-600/40 dark:bg-blue-900/15 dark:text-blue-300 dark:hover:bg-blue-900/25',
+      'bg-blue-500/10 text-blue-700 hover:bg-blue-500/15 dark:bg-blue-400/15 dark:text-blue-300 dark:hover:bg-blue-400/20',
     item: 'text-blue-700 dark:text-blue-300',
   },
   acceptEdits: {
     icon: Smile,
     label: 'Accept Edits',
     trigger:
-      'border-green-300/60 bg-green-50 text-green-700 hover:bg-green-100 dark:border-green-600/40 dark:bg-green-900/15 dark:text-green-300 dark:hover:bg-green-900/25',
-    item: 'text-green-700 dark:text-green-300',
+      'bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:bg-emerald-400/15 dark:text-emerald-300 dark:hover:bg-emerald-400/20',
+    item: 'text-emerald-700 dark:text-emerald-300',
   },
   bypassPermissions: {
     icon: AlertTriangle,
     label: 'Bypass Permissions',
     trigger:
-      'border-orange-300/60 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-600/40 dark:bg-orange-900/15 dark:text-orange-300 dark:hover:bg-orange-900/25',
-    item: 'text-orange-600 dark:text-orange-400',
+      'bg-red-500/10 text-red-600 hover:bg-red-500/15 dark:bg-red-500/15 dark:text-red-400 dark:hover:bg-red-500/20',
+    item: 'text-red-600 dark:text-red-400',
   },
   plan: {
     icon: ClipboardList,
     label: 'Plan Mode',
-    trigger: 'border-primary/20 bg-primary/5 text-primary hover:bg-primary/10',
+    trigger: 'bg-[var(--k-accent-soft)] text-[var(--k-accent)] hover:bg-primary/15',
     item: 'text-primary',
   },
 };
@@ -124,6 +124,7 @@ function ComposerPermissionMenu({
     defaultValue: 'How should {{provider}} actions be approved?',
   });
 
+  const triggerClass = `flex h-7 min-w-7 max-w-40 shrink-0 items-center justify-center gap-1.5 rounded-full text-[12px] font-medium transition-colors active:scale-[0.97] sm:max-w-48 ${isNameShown ? 'px-2.5' : 'w-7'} ${activeAppearance.trigger}`;
   return (
     <>
       <button
@@ -133,7 +134,7 @@ function ComposerPermissionMenu({
           updateAnchor();
           setIsOpen((current) => !current);
         }}
-        className={`flex h-8 min-w-8 max-w-40 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-xs font-medium transition-colors sm:max-w-48 ${isNameShown ? 'px-2' : 'w-8'} ${activeAppearance.trigger}`}
+        className={triggerClass}
         aria-haspopup="menu"
         aria-expanded={isOpen}
         // The mode name leads the accessible name, so what a screen reader

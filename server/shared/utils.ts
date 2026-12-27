@@ -45,6 +45,15 @@ import type {
 export const IS_PLATFORM = process.env.VITE_IS_PLATFORM === 'true';
 
 /**
+ * Default Airhelm Relay WebSocket endpoint used when `AIRHELM_RELAY_URL` and
+ * `--relay-url` are not specified. Shared by `server/index.ts`,
+ * `server/modules/relay/relay-manager.service.ts`, and
+ * `server/modules/cli/cli.service.ts` so runtime defaults and CLI help text
+ * stay aligned.
+ */
+export const DEFAULT_RELAY_URL = 'wss://relay.airhelm.app';
+
+/**
  * The Claude CLI's user settings file. The CLI reads it from
  * `CLAUDE_CONFIG_DIR` when that holds an absolute path, and from `~/.claude`
  * otherwise. The server forwards its whole environment to every CLI it

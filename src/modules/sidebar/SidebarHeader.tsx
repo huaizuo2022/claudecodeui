@@ -1,9 +1,10 @@
-import { Eye, EyeOff, Filter, FolderPlus, MessageSquarePlus, Plus, RefreshCw, Search, X, PanelLeftClose } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Eye, EyeOff, Filter, FolderPlus, MessageSquarePlus, Plus, RefreshCw, Search, SlidersHorizontal, X, PanelLeftClose } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Button, Input, LLMProviderLogo, Tooltip } from '@/shared/ui';
 import { CLOUDCLI_WORDMARK_FONT_FAMILY } from '@/shared/constants';
-import { IS_PLATFORM,cn } from '@/shared/utils';
+import { IS_PLATFORM, cn, isAirhelmMacDesktop } from '@/shared/utils';
 import type { ConversationTitleFilter, LLMProvider, SidebarSearchMode } from '@/shared/types';
 import GitHubStarBadge from '@/modules/sidebar/GitHubStarBadge';
 import SidebarModeTabs from '@/modules/sidebar/SidebarModeTabs';
@@ -41,18 +42,19 @@ type SidebarHeaderProps = {
 
 /** Module-level, not a nested render function, so the wordmark is not remounted on every SidebarHeader render. */
 function LogoBlock({ t }: { t: TFunction }) {
+  const brandTitle = isAirhelmMacDesktop() ? 'Airhelm' : t('app.title');
   return (
-    <div className="flex min-w-0 items-center gap-2.5">
+    <div className="flex min-w-0 items-center gap-2">
       <img
         src="/logo-64.png"
-        alt={t('app.title')}
-        className="h-7 w-7 flex-shrink-0 rounded-lg shadow-sm object-cover"
+        alt={brandTitle}
+        className="h-5 w-5 flex-shrink-0 rounded-[5px] object-cover shadow-[0_0_0_0.5px_rgba(0,0,0,0.08),0_1px_1px_rgba(0,0,0,0.12)]"
       />
       <h1
-        className="truncate text-sm font-bold tracking-tight text-foreground"
-        style={{ fontFamily: CLOUDCLI_WORDMARK_FONT_FAMILY }}
+        className="truncate text-[13.5px] font-medium tracking-[-0.01em] text-foreground"
+        style={isAirhelmMacDesktop() ? undefined : { fontFamily: CLOUDCLI_WORDMARK_FONT_FAMILY }}
       >
-        {t('app.title')}
+        {brandTitle}
       </h1>
     </div>
   );
@@ -114,15 +116,15 @@ function ProviderFilterBar({
                 aria-label={provider.label}
                 title={provider.label}
                 className={cn(
-                  'flex h-6 w-6 items-center justify-center rounded-md transition-all',
+                  'flex h-6 w-6 items-center justify-center rounded-[6px] transition-colors',
                   isActive
-                    ? 'bg-background shadow-sm text-foreground ring-1 ring-primary/30'
-                    : 'text-muted-foreground/70 hover:bg-accent/60 hover:text-foreground',
+                    ? 'bg-white text-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.06)] dark:bg-white/[0.12]'
+                    : 'text-foreground/45 hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]',
                 )}
               >
                 <LLMProviderLogo
                   provider={provider.id}
-                  className={cn('h-3.5 w-3.5', isActive ? 'opacity-100' : 'opacity-60')}
+                  className={cn('h-3.5 w-3.5 transition-opacity', isActive ? 'opacity-100' : 'opacity-55 grayscale-[30%] hover:opacity-90 hover:grayscale-0')}
                 />
               </button>
             </Tooltip>
@@ -140,10 +142,10 @@ function ProviderFilterBar({
               aria-label={toggleTooltip}
               data-testid="title-filter-toggle"
               className={cn(
-                'flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium tabular-nums transition-all',
+                'flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[11px] font-medium tabular-nums transition-colors',
                 isFilterActive
-                  ? 'bg-background text-foreground shadow-sm ring-1 ring-primary/30'
-                  : 'text-muted-foreground/70 hover:bg-accent/60 hover:text-foreground',
+                  ? 'bg-white text-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.06)] dark:bg-white/[0.12]'
+                  : 'text-foreground/45 hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]',
               )}
             >
               {isFilterActive ? (
@@ -163,10 +165,10 @@ function ProviderFilterBar({
             aria-label={t('titleFilter.configureTooltip', 'Filter conversations by title')}
             data-testid="title-filter-configure"
             className={cn(
-              'flex h-6 w-6 items-center justify-center rounded-md transition-all',
+              'flex h-6 w-6 items-center justify-center rounded-[6px] transition-colors',
               ruleCount > 0
-                ? 'text-foreground/80 hover:bg-accent/60 hover:text-foreground'
-                : 'text-muted-foreground/70 hover:bg-accent/60 hover:text-foreground',
+                ? 'text-foreground/75 hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]'
+                : 'text-foreground/45 hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]',
             )}
           >
             <Filter className="h-3.5 w-3.5" />
@@ -215,46 +217,81 @@ export default function SidebarHeader({
           ? t('search.runningPlaceholder', 'Search running sessions...')
           : t('projects.searchPlaceholder');
 
+  const isMacDesktop = isAirhelmMacDesktop();
+  // Controls the Kettu-style compact filter popover on desktop so provider/title filters don't burn permanent vertical height.
+  const [showFilterPopover, setShowFilterPopover] = useState(false);
+  const filterPopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showFilterPopover) {
+      return;
+    }
+    const handlePointerDown = (event: MouseEvent) => {
+      if (filterPopoverRef.current && !filterPopoverRef.current.contains(event.target as Node)) {
+        setShowFilterPopover(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowFilterPopover(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showFilterPopover]);
+
+  const ruleCount = titleFilter.patterns.length;
+  const isTitleFilterActive = ruleCount > 0 && titleFilter.enabled;
+  const hasActiveFilters = providerFilter !== null || isTitleFilterActive;
+
   return (
     <div className="flex-shrink-0">
       {/* Desktop header */}
-      <div
-        className="hidden px-3 pb-2 pt-3 md:block"
-        style={{}}
-      >
-        <div className="flex items-center justify-between gap-2">
-          {IS_PLATFORM ? (
-            <a
-              href="https://cloudcli.ai/dashboard"
-              className="flex min-w-0 items-center gap-2.5 transition-opacity hover:opacity-80"
-              title={t('tooltips.viewEnvironments')}
-            >
+      <div className={cn('hidden md:block', isMacDesktop ? 'pb-1.5' : 'px-2.5 pb-2 pt-2.5')}>
+        <div
+          className={cn(
+            'flex items-center gap-1',
+            isMacDesktop ? 'airhelm-sidebar-mac-head justify-end' : 'justify-between px-0.5',
+          )}
+        >
+          {!isMacDesktop && (
+            IS_PLATFORM ? (
+              <a
+                href="https://cloudcli.ai/dashboard"
+                className="flex min-w-0 items-center gap-2 transition-opacity hover:opacity-80"
+                title={t('tooltips.viewEnvironments')}
+              >
+                <LogoBlock t={t} />
+              </a>
+            ) : (
               <LogoBlock t={t} />
-            </a>
-          ) : (
-            <LogoBlock t={t} />
+            )
           )}
 
           <div className="flex flex-shrink-0 items-center gap-0.5">
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 w-7 rounded-lg p-0 text-muted-foreground hover:bg-accent/80 hover:text-foreground"
+              className="h-7 w-7 rounded-[8px] p-0 text-foreground/55 transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.07]"
               onClick={onNewSession}
               title={t('sessions.newSession')}
             >
-              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <MessageSquarePlus className="h-[15px] w-[15px]" />
             </Button>
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 w-7 rounded-lg p-0 text-muted-foreground hover:bg-accent/80 hover:text-foreground"
+              className="h-7 w-7 rounded-[8px] p-0 text-foreground/55 transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.07]"
               onClick={onRefresh}
               disabled={isRefreshing}
               title={t('tooltips.refresh')}
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${
+                className={`h-[14px] w-[14px] ${
                   isRefreshing ? 'animate-spin' : ''
                 }`}
               />
@@ -262,29 +299,29 @@ export default function SidebarHeader({
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 w-7 rounded-lg p-0 text-muted-foreground hover:bg-accent/80 hover:text-foreground"
+              className="h-7 w-7 rounded-[8px] p-0 text-foreground/55 transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.07]"
               onClick={onCreateProject}
               title={t('tooltips.createProject')}
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-[15px] w-[15px]" />
             </Button>
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 w-7 rounded-lg p-0 text-muted-foreground hover:bg-accent/80 hover:text-foreground"
+              className="h-7 w-7 rounded-[8px] p-0 text-foreground/55 transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.07]"
               onClick={onCollapseSidebar}
               title={t('tooltips.hideSidebar')}
             >
-              <PanelLeftClose className="h-3.5 w-3.5" />
+              <PanelLeftClose className="h-[15px] w-[15px]" />
             </Button>
           </div>
         </div>
 
-        <GitHubStarBadge />
+        {!isMacDesktop && <GitHubStarBadge />}
 
-        {/* Search bar */}
+        {/* Search bar & compact controls (Kettu 30px crisp surface geometry) */}
         {showSearchTools && (
-          <div className="mt-2.5 space-y-2">
+          <div className={cn('space-y-2', isMacDesktop ? 'mt-2 px-2.5' : 'mt-2')}>
             {/* Search mode toggle */}
             <SidebarModeTabs
               searchMode={searchMode}
@@ -293,49 +330,134 @@ export default function SidebarHeader({
               starredSessionsCount={starredSessionsCount}
               t={t}
             />
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/50" />
-              <Input
-                type="text"
-                placeholder={searchPlaceholder}
-                value={searchFilter}
-                onChange={(event) => onSearchFilterChange(event.target.value)}
-                className="nav-search-input h-9 rounded-xl border-0 pl-9 pr-14 text-sm transition-all duration-200 placeholder:text-muted-foreground/40 focus-visible:ring-0 focus-visible:ring-offset-0"
-              />
-              {searchFilter ? (
+            <div className="relative flex items-center gap-1.5" ref={filterPopoverRef}>
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-[14px] w-[14px] -translate-y-1/2 text-foreground/40" />
+                <Input
+                  type="text"
+                  placeholder={searchPlaceholder}
+                  value={searchFilter}
+                  onChange={(event) => onSearchFilterChange(event.target.value)}
+                  className="h-[30px] rounded-[8px] border-0 bg-white pl-8 pr-11 text-[13px] text-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.09),0_1px_2px_rgba(0,0,0,0.04)] transition-shadow placeholder:text-foreground/40 hover:shadow-[0_0_0_0.5px_rgba(0,0,0,0.16),0_1px_3px_rgba(0,0,0,0.06)] focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:shadow-[0_0_0_1px_rgba(0,0,0,0.18),0_1px_3px_rgba(0,0,0,0.06)] dark:bg-white/[0.06] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.10),0_1px_2px_rgba(0,0,0,0.35)]"
+                />
+                {searchFilter ? (
+                  <button
+                    onClick={onClearSearchFilter}
+                    aria-label={t('tooltips.clearSearch')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-[5px] p-0.5 text-foreground/45 hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                ) : (
+                  <kbd
+                    aria-hidden
+                    title={t('tooltips.openCommandPalette')}
+                    className="pointer-events-none absolute right-1.5 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded-[4px] px-[5px] text-[11px] leading-[18px] text-foreground/40 shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.14)] dark:shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.16)] md:inline-flex"
+                  >
+                    {MOD_KEY}
+                    <span>K</span>
+                  </kbd>
+                )}
+              </div>
+
+              {/* Compact Kettu filter popover trigger */}
+              <Tooltip content={t('search.filterTooltip', 'Filter by client or title')} position="top">
                 <button
-                  onClick={onClearSearchFilter}
-                  aria-label={t('tooltips.clearSearch')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-0.5 hover:bg-accent"
+                  type="button"
+                  onClick={() => setShowFilterPopover((prev) => !prev)}
+                  aria-expanded={showFilterPopover}
+                  aria-haspopup="dialog"
+                  aria-label={t('search.filterTooltip', 'Filter by client or title')}
+                  className={cn(
+                    'relative flex h-[30px] w-[30px] flex-shrink-0 items-center justify-center rounded-[8px] transition-colors',
+                    showFilterPopover || hasActiveFilters
+                      ? 'bg-white text-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.10),0_1px_2px_rgba(0,0,0,0.06)] dark:bg-white/[0.12] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12)]'
+                      : 'text-foreground/50 hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.07]',
+                  )}
                 >
-                  <X className="h-3 w-3 text-muted-foreground" />
+                  {providerFilter ? (
+                    <LLMProviderLogo provider={providerFilter} className="h-3.5 w-3.5" />
+                  ) : (
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                  )}
+                  {hasActiveFilters && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--k-fox)]"
+                    />
+                  )}
                 </button>
-              ) : (
-                <kbd
-                  aria-hidden
-                  title={t('tooltips.openCommandPalette')}
-                  className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground md:inline-flex"
+              </Tooltip>
+
+              {showFilterPopover && (
+                <div
+                  data-testid="sidebar-filter-popover"
+                  className="k-surface-pop absolute left-0 right-0 top-[calc(100%+6px)] z-30 rounded-[11px] p-2.5"
                 >
-                  {MOD_KEY}
-                  <span>K</span>
-                </kbd>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-foreground/45">
+                      {t('search.providerFilterGroup', 'Filter by client')}
+                    </span>
+                    {providerFilter && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleProviderFilter(providerFilter)}
+                        className="text-[11px] text-foreground/50 transition-colors hover:text-foreground"
+                      >
+                        {t('actions.clear', 'Clear')}
+                      </button>
+                    )}
+                  </div>
+                  <ProviderFilterBar
+                    providerFilter={providerFilter}
+                    onToggleProviderFilter={onToggleProviderFilter}
+                    titleFilter={titleFilter}
+                    onToggleTitleFilterEnabled={onToggleTitleFilterEnabled}
+                    onOpenTitleFilterDialog={() => {
+                      setShowFilterPopover(false);
+                      onOpenTitleFilterDialog();
+                    }}
+                    t={t}
+                  />
+                </div>
               )}
             </div>
-            {/* Client filter chips and title exclusion controls */}
-            <ProviderFilterBar
-              providerFilter={providerFilter}
-              onToggleProviderFilter={onToggleProviderFilter}
-              titleFilter={titleFilter}
-              onToggleTitleFilterEnabled={onToggleTitleFilterEnabled}
-              onOpenTitleFilterDialog={onOpenTitleFilterDialog}
-              t={t}
-            />
+
+            {/* Active filter status chips shown only when a filter is engaged */}
+            {hasActiveFilters && (
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                {providerFilter && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleProviderFilter(providerFilter)}
+                    className="inline-flex h-[22px] items-center gap-1 rounded-[6px] bg-black/[0.05] px-1.5 text-[11px] text-foreground/75 transition-colors hover:bg-black/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12]"
+                    title={t('actions.clear', 'Clear')}
+                  >
+                    <LLMProviderLogo provider={providerFilter} className="h-3 w-3" />
+                    <span className="capitalize">{providerFilter}</span>
+                    <X className="h-2.5 w-2.5 opacity-60" />
+                  </button>
+                )}
+                {isTitleFilterActive && (
+                  <button
+                    type="button"
+                    onClick={onToggleTitleFilterEnabled}
+                    data-testid="title-filter-active-chip"
+                    className="inline-flex h-[22px] items-center gap-1 rounded-[6px] bg-black/[0.05] px-1.5 text-[11px] text-foreground/75 transition-colors hover:bg-black/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12]"
+                  >
+                    <EyeOff className="h-3 w-3 opacity-65" />
+                    <span className="tabular-nums">{ruleCount}</span>
+                    <X className="h-2.5 w-2.5 opacity-60" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* Desktop divider */}
-      <div className="nav-divider hidden md:block" />
+      {/* Subtle hairline divider on web; macOS Kettu chrome keeps the list open and airy */}
+      {!isMacDesktop && <div className="nav-divider hidden md:block" />}
 
       {/* Mobile header */}
       <div

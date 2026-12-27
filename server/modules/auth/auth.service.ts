@@ -50,6 +50,73 @@ function isUniqueConstraintError(error: unknown): boolean {
 export function createAuthService(dependencies: AuthDependencies) {
   const pairingCodes = new Map<string, number>();
   const pairFailureTimestamps: number[] = [];
+  const localBootstrapToken = crypto.randomBytes(32).toString('hex');
+
+  function timingSafeEqualString(expected: string, candidate: string): boolean {
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    const candidateBuf = Buffer.from(candidate, 'utf8');
+    return expectedBuf.length === candidateBuf.length
+      && crypto.timingSafeEqual(expectedBuf, candidateBuf);
+  }
+
+  async function issueOwnerSession() {
+    if (dependencies.users.hasUsers()) {
+      const existingUser = dependencies.users.getFirstUser?.();
+      if (!existingUser) {
+        throw new AppError('Unable to locate local owner account', {
+          code: 'AUTH_OWNER_NOT_FOUND',
+          statusCode: 500,
+        });
+      }
+      dependencies.users.updateLastLogin(numericUserId(existingUser.id));
+      return {
+        success: true,
+        user: { id: existingUser.id, username: existingUser.username },
+        token: dependencies.generateToken(existingUser),
+      };
+    }
+
+    const generatedPassword = crypto.randomBytes(24).toString('hex');
+    const passwordHash = await dependencies.hashPassword(generatedPassword);
+
+    dependencies.transaction.begin();
+    try {
+      if (dependencies.users.hasUsers()) {
+        dependencies.transaction.rollback();
+        const existingUser = dependencies.users.getFirstUser?.();
+        if (!existingUser) {
+          throw new AppError('Unable to locate local owner account', {
+            code: 'AUTH_OWNER_NOT_FOUND',
+            statusCode: 500,
+          });
+        }
+        dependencies.users.updateLastLogin(numericUserId(existingUser.id));
+        return {
+          success: true,
+          user: { id: existingUser.id, username: existingUser.username },
+          token: dependencies.generateToken(existingUser),
+        };
+      }
+
+      const user = dependencies.users.createUser('owner', passwordHash);
+      const token = dependencies.generateToken(user);
+      dependencies.transaction.commit();
+      dependencies.users.updateLastLogin(numericUserId(user.id));
+
+      return {
+        success: true,
+        user: { id: user.id, username: user.username },
+        token,
+      };
+    } catch (error) {
+      try {
+        dependencies.transaction.rollback();
+      } catch {
+        // Transaction may already be rolled back above.
+      }
+      throw error;
+    }
+  }
 
   function prunePairingCodes(now: number): void {
     for (const [code, expiresAt] of pairingCodes.entries()) {
@@ -239,62 +306,27 @@ export function createAuthService(dependencies: AuthDependencies) {
         });
       }
 
-      if (dependencies.users.hasUsers()) {
-        const existingUser = dependencies.users.getFirstUser?.();
-        if (!existingUser) {
-          throw new AppError('Unable to locate local owner account', {
-            code: 'AUTH_OWNER_NOT_FOUND',
-            statusCode: 500,
-          });
-        }
-        dependencies.users.updateLastLogin(numericUserId(existingUser.id));
-        return {
-          success: true,
-          user: { id: existingUser.id, username: existingUser.username },
-          token: dependencies.generateToken(existingUser),
-        };
+      return issueOwnerSession();
+    },
+
+    getLocalBootstrapToken(): string {
+      return localBootstrapToken;
+    },
+
+    async exchangeLocalToken(tokenInput: unknown) {
+      const now = Date.now();
+      assertPairRateLimit(now);
+
+      const token = typeof tokenInput === 'string' ? tokenInput.trim() : '';
+      if (!token || !timingSafeEqualString(localBootstrapToken, token)) {
+        recordPairFailure(now);
+        throw new AppError('Invalid local bootstrap token', {
+          code: 'AUTH_LOCAL_TOKEN_INVALID',
+          statusCode: 401,
+        });
       }
 
-      const generatedPassword = crypto.randomBytes(24).toString('hex');
-      const passwordHash = await dependencies.hashPassword(generatedPassword);
-
-      dependencies.transaction.begin();
-      try {
-        if (dependencies.users.hasUsers()) {
-          dependencies.transaction.rollback();
-          const existingUser = dependencies.users.getFirstUser?.();
-          if (!existingUser) {
-            throw new AppError('Unable to locate local owner account', {
-              code: 'AUTH_OWNER_NOT_FOUND',
-              statusCode: 500,
-            });
-          }
-          dependencies.users.updateLastLogin(numericUserId(existingUser.id));
-          return {
-            success: true,
-            user: { id: existingUser.id, username: existingUser.username },
-            token: dependencies.generateToken(existingUser),
-          };
-        }
-
-        const user = dependencies.users.createUser('owner', passwordHash);
-        const token = dependencies.generateToken(user);
-        dependencies.transaction.commit();
-        dependencies.users.updateLastLogin(numericUserId(user.id));
-
-        return {
-          success: true,
-          user: { id: user.id, username: user.username },
-          token,
-        };
-      } catch (error) {
-        try {
-          dependencies.transaction.rollback();
-        } catch {
-          // Transaction may already be rolled back above.
-        }
-        throw error;
-      }
+      return issueOwnerSession();
     },
   };
 }

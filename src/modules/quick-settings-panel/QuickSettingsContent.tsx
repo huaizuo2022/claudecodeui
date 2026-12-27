@@ -1,6 +1,7 @@
 import {
   Brain,
   Eye,
+  EyeOff,
   Languages,
   Mic,
   Moon,
@@ -24,6 +25,11 @@ type PreferenceToggleItem = {
 };
 
 const TOOL_DISPLAY_TOGGLES: PreferenceToggleItem[] = [
+  {
+    key: 'hideToolActivity',
+    labelKey: 'quickSettings.hideToolActivity',
+    icon: EyeOff,
+  },
   {
     key: 'showRawParameters',
     labelKey: 'quickSettings.showRawParameters',

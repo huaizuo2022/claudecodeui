@@ -292,6 +292,47 @@ CREATE TABLE IF NOT EXISTS session_pins (
 CREATE INDEX IF NOT EXISTS idx_session_pins_user_order ON session_pins(user_id, pin_id DESC);
 `;
 
+/** Persistent autonomous Bot profiles (ROLE.md, grants, provider, main session). */
+export const BOTS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS bots (
+    bot_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    avatar_preset TEXT NOT NULL DEFAULT 'fox',
+    avatar_palette TEXT NOT NULL DEFAULT 'fox',
+    provider TEXT NOT NULL DEFAULT 'antigravity',
+    model TEXT,
+    effort TEXT,
+    main_session_id TEXT,
+    grants_json TEXT NOT NULL DEFAULT '[]',
+    limits_json TEXT NOT NULL DEFAULT '{}',
+    paused INTEGER NOT NULL DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_bots_updated ON bots(updated_at DESC);
+`;
+
+/** Tracks worktree-isolated work sessions dispatched by a Bot and their delivery cards. */
+export const BOT_WORK_RUNS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS bot_work_runs (
+    work_id TEXT PRIMARY KEY,
+    bot_id TEXT NOT NULL REFERENCES bots(bot_id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL,
+    project_path TEXT NOT NULL,
+    worktree_path TEXT,
+    branch_name TEXT,
+    grant_level TEXT NOT NULL DEFAULT 'commands',
+    title TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running',
+    delivery_json TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_bot_work_runs_bot_created ON bot_work_runs(bot_id, created_at DESC);
+`;
+
 export const INIT_SCHEMA_SQL = `
 -- Initialize authentication database
 PRAGMA foreign_keys = ON;
@@ -345,4 +386,8 @@ ${USER_PREFERENCES_TABLE_SCHEMA_SQL}
 ${SESSION_DRAFTS_TABLE_SCHEMA_SQL}
 
 ${SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
+
+${BOTS_TABLE_SCHEMA_SQL}
+
+${BOT_WORK_RUNS_TABLE_SCHEMA_SQL}
 `;

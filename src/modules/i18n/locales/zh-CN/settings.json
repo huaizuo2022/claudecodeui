@@ -74,6 +74,7 @@
     },
     "darkMode": "深色模式",
     "showRawParameters": "显示原始参数",
+    "hideToolActivity": "默认隐藏工具调用过程",
     "showThinking": "显示思考过程",
     "sendByCtrlEnter": "使用 Ctrl+Enter 发送",
     "voiceEnabled": "语音（麦克风 + 朗读）",

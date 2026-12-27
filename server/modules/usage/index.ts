@@ -1,17 +1,23 @@
 import { sessionsDb } from '@/modules/database/index.js';
 
 import { createUsageRouter } from './usage.routes.js';
-import { createUsageService } from './usage.service.js';
+import { createUsageService, parseAntigravityQuotaOutput } from './usage.service.js';
 
 export type {
+  AntigravityQuotaBucket,
+  AntigravityQuotaGroup,
+  AntigravityQuotaPayload,
   ProviderUsageSnapshot,
   UsageServiceDependencies,
   UsageSummaryReport,
   UsageWindowMetric,
 } from './usage.service.js';
-export { createUsageRouter, createUsageService };
+export { createUsageRouter, createUsageService, parseAntigravityQuotaOutput };
 
-/** Composes the default authenticated `/api/usage` router. */
+/**
+ * Composes the default authenticated `/api/usage` router.
+ * Used by `server/index.ts`.
+ */
 export function createDefaultUsageRoutes() {
   const service = createUsageService({
     listRecentSessions: () => {
@@ -22,5 +28,6 @@ export function createDefaultUsageRoutes() {
       }));
     },
   });
+  service.warmup();
   return createUsageRouter(service);
 }

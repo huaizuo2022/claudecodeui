@@ -146,17 +146,24 @@ export const sessionSynchronizerService = {
 
   /**
    * Indexes one provider artifact file without running a full provider rescan.
+   * Providers backed by a shared metadata DB (such as Antigravity's
+   * `conversation_summaries.db`) may return multiple updated session ids.
    */
   async synchronizeProviderFile(
     provider: LLMProvider,
     filePath: string
-  ): Promise<{ provider: LLMProvider; indexed: boolean; sessionId: string | null }> {
+  ): Promise<{ provider: LLMProvider; indexed: boolean; sessionId: string | null; sessionIds: string[] }> {
     const resolvedProvider = providerRegistry.resolveProvider(provider);
-    const sessionId = await resolvedProvider.sessionSynchronizer.synchronizeFile(filePath);
+    const synchronizer = resolvedProvider.sessionSynchronizer;
+    const sessionIds = synchronizer.synchronizeFileBatch
+      ? await synchronizer.synchronizeFileBatch(filePath)
+      : await synchronizer.synchronizeFile(filePath).then((id) => (id ? [id] : []));
+    const firstSessionId = sessionIds[0] ?? null;
     return {
       provider,
-      indexed: Boolean(sessionId),
-      sessionId,
+      indexed: sessionIds.length > 0,
+      sessionId: firstSessionId,
+      sessionIds,
     };
   },
 };

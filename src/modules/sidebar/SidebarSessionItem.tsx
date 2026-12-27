@@ -1,5 +1,5 @@
-import { memo, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import { memo, useRef, useState } from 'react';
+import type { KeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { Archive, Check, CheckSquare, Edit2, GitBranch, Loader2, MoreHorizontal, Square, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
@@ -10,9 +10,9 @@ import { useSessionForkingProviders } from '@/shared/hooks/useProviderCapabiliti
 import { PROVIDER_LABELS, createSessionViewModel, formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
+import { SessionDraftPill } from '@/modules/sidebar/SessionDraftPill';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 import SessionPinButton from '@/modules/sidebar/SessionPinButton';
-import { useSessionPins } from '@/modules/sidebar/hooks/useSessionPins';
 
 type SidebarSessionItemProps = {
   project: Project;
@@ -71,7 +71,7 @@ function SidebarSessionItem({
   t,
 }: SidebarSessionItemProps) {
   const isCompact = useCompactSidebar();
-  const pins = useSessionPins();
+  const desktopRowRef = useRef<HTMLDivElement>(null);
   const sessionView = createSessionViewModel(session, currentTime, t);
   const isSelected = selectedSession?.id === session.id;
   const compactSessionAge = formatCompactAge(sessionView.sessionTime, currentTime);
@@ -157,6 +157,24 @@ function SidebarSessionItem({
     saveEditedSession();
     setMobileOptionsOpen(false);
   };
+
+  // Right-click opens the session action menu instead of Electron's generic link menu
+  // (Shift+Right-click preserves native browser context menu for power users).
+  const handleDesktopContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
+    if (isSelecting || isEditing || event.shiftKey) {
+      return;
+    }
+    const trigger = desktopRowRef.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+    if (!trigger) {
+      return;
+    }
+    event.preventDefault();
+    trigger.click();
+  };
+
+  const desktopTitleTooltip = sessionView.messageCount > 0
+    ? `${sessionView.sessionName} (${sessionView.messageCount})`
+    : sessionView.sessionName;
 
   return (
     <div className="group relative">
@@ -425,27 +443,25 @@ function SidebarSessionItem({
       )}
 
       {!isCompact && (
-      <div>
+      <div ref={desktopRowRef} className="airhelm-sb-row group relative">
         <a
           href={`/session/${session.id}`}
+          data-glide-item="true"
           role={isSelecting ? 'checkbox' : undefined}
           aria-checked={isSelecting ? isChecked : undefined}
           aria-disabled={isSelecting && !isSelectable ? true : undefined}
           className={cn(
             buttonVariants({ variant: 'ghost' }),
-            'h-auto w-full justify-start rounded-md border bg-card p-2 text-left font-normal transition-all duration-150',
-            isSelecting ? 'pr-2' : pins ? 'pr-[4.5rem]' : 'pr-11',
-            isSelected ? 'border-primary/20 bg-primary/5' : 'border-border/30',
-            !isSelected && isProcessing
-              ? 'border-border/60 bg-muted/20 hover:bg-muted/25'
-              : !isSelected && sessionView.isActive
-                ? 'border-green-500/30 bg-green-50/5 hover:bg-green-50/10 dark:bg-green-900/5 dark:hover:bg-green-900/10'
-                : 'hover:bg-accent/50',
-            isChecked && 'border-primary/40 bg-primary/10',
+            'h-[30px] min-h-[30px] w-full justify-start rounded-[8px] border-0 px-2 py-0 text-left font-normal transition-colors',
+            isSelected
+              ? 'bg-black/[0.06] text-foreground hover:bg-black/[0.06] dark:bg-white/[0.09] dark:hover:bg-white/[0.09]'
+              : 'text-foreground/80 hover:bg-transparent hover:text-foreground',
+            !isSelected && isProcessing && 'bg-black/[0.025] dark:bg-white/[0.03]',
+            isChecked && 'bg-primary/10 ring-1 ring-primary/30',
           )}
-          // Left-click keeps in-app navigation; Ctrl/Cmd/middle-click and the
-          // native right-click menu use the href to open a new tab/window.
-          // While selecting, every click ticks the row instead.
+          // Left-click keeps in-app navigation; Ctrl/Cmd/middle-click opens a new
+          // tab/window; right-click opens SessionOptions directly (Shift+right-click
+          // keeps the native menu). While selecting, every click ticks the row.
           onClick={(event) => {
             if (isSelecting) {
               event.preventDefault();
@@ -459,66 +475,61 @@ function SidebarSessionItem({
             if (event.detail > 1) return;
             onSessionSelect(session, project.projectId);
           }}
+          onContextMenu={handleDesktopContextMenu}
           onKeyDown={isSelecting ? handleSelectionKeyDown : undefined}
         >
-          <div className="flex w-full min-w-0 items-center gap-2">
+          <div className="airhelm-sb-row-body flex w-full min-w-0 items-center gap-2">
             {selectionIcon}
-            <div
-              className={cn(
-                'flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md',
-                isSelected ? 'bg-primary/10' : 'bg-muted/50',
-              )}
-            >
-              <LLMProviderLogo provider={session.__provider} className="h-3 w-3" />
+            <div className="flex h-4 w-4 flex-shrink-0 items-center justify-center">
+              <LLMProviderLogo provider={session.__provider} className="h-[14px] w-[14px]" />
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <div
-                  className="min-w-0 flex-1 truncate text-sm font-normal text-foreground"
-                  title={sessionView.sessionName}
-                  onDoubleClick={(event) => {
-                    if (isSelecting || isEditing || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onStartEditingSession(project.projectId, session.id, sessionView.sessionName);
-                  }}
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <div
+                className="min-w-0 flex-1 truncate text-[13px] font-normal leading-[18px] tracking-[-0.003em]"
+                title={desktopTitleTooltip}
+                onDoubleClick={(event) => {
+                  if (isSelecting || isEditing || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onStartEditingSession(project.projectId, session.id, sessionView.sessionName);
+                }}
+              >
+                {sessionView.sessionName}
+              </div>
+              <SessionDraftPill sessionId={session.id} />
+              {isProcessing ? (
+                <span
+                  className={cn(
+                    'ml-auto flex-shrink-0 transition-opacity duration-150',
+                    isEditing ? 'opacity-0' : !isSelecting && 'group-hover:opacity-0',
+                  )}
                 >
-                  {sessionView.sessionName}
-                </div>
-                {isProcessing ? (
-                  <span
-                    className={cn(
-                      'ml-auto flex-shrink-0 transition-opacity duration-200',
-                      isEditing ? 'opacity-0' : !isSelecting && 'group-hover:opacity-0',
-                    )}
-                  >
-                    <Tooltip content={t('tooltips.processingSessionIndicator', 'Processing session')} position="top">
-                      <span className="flex h-5 w-5 items-center justify-center rounded-md text-muted-foreground">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      </span>
-                    </Tooltip>
-                  </span>
-                ) : compactSessionAge && (
-                  <span
-                    className={cn(
-                      'ml-auto flex-shrink-0 text-[11px] text-muted-foreground transition-opacity duration-200',
-                      isEditing ? 'opacity-0' : !isSelecting && 'group-hover:opacity-0',
-                    )}
-                  >
-                    {compactSessionAge}
-                  </span>
-                )}
-              </div>
-              <div className="mt-0.5 flex items-center">
-                {sessionView.messageCount > 0 && <Badge variant="secondary" className="px-1 py-0 text-xs">{sessionView.messageCount}</Badge>}
-              </div>
+                  <Tooltip content={t('tooltips.processingSessionIndicator', 'Processing session')} position="top">
+                    <span className="flex h-4 w-4 items-center justify-center text-foreground/50">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    </span>
+                  </Tooltip>
+                </span>
+              ) : compactSessionAge && (
+                <span
+                  className={cn(
+                    'ml-auto flex-shrink-0 text-[11.5px] tabular-nums text-foreground/40 transition-opacity duration-150',
+                    isEditing ? 'opacity-0' : !isSelecting && 'group-hover:opacity-0',
+                  )}
+                >
+                  {compactSessionAge}
+                </span>
+              )}
             </div>
           </div>
         </a>
 
         {!isSelecting && (
           <SessionOptions
-            className="absolute right-2 top-1/2 -translate-y-1/2 transform transition-all duration-200"
+            className={cn(
+              'airhelm-sb-row-tools absolute right-1.5 top-1/2 -translate-y-1/2 transform',
+              isEditing && '!opacity-100',
+            )}
             sessionId={session.id}
             sessionName={sessionView.sessionName}
             provider={session.__provider}

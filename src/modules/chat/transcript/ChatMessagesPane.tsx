@@ -19,6 +19,7 @@ import ProviderSelectionEmptyState from '@/modules/chat/transcript/ProviderSelec
 import ToolGroupContainer from '@/modules/chat/transcript/ToolGroupContainer';
 import LoadAllMessagesOverlay from '@/modules/chat/transcript/LoadAllMessagesOverlay';
 import ChatExportMenu from '@/modules/chat/transcript/ChatExportMenu';
+import { ConversationOutline } from '@/modules/chat/transcript/ConversationOutline';
 import { BackgroundTasksStrip } from '@/modules/chat/transcript/BackgroundTasksStrip';
 import QuoteSelectionMenu from '@/modules/chat/transcript/QuoteSelectionMenu';
 
@@ -76,6 +77,8 @@ type ChatMessagesPaneProps = {
   onGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
   showRawParameters?: boolean;
   showThinking?: boolean;
+  /** Collapses consecutive tool calls and thinking blocks into one expandable summary row. */
+  hideToolActivity?: boolean;
   selectedProject: Project;
   /** Loads an already-sent message back into the composer; absent when the provider cannot re-run from a point. */
   onEditMessage?: (message: ChatMessage) => void;
@@ -155,13 +158,14 @@ function ChatMessagesPane({
   onGrantToolPermission,
   showRawParameters,
   showThinking,
+  hideToolActivity = false,
   selectedProject,
 }: ChatMessagesPaneProps) {
   const { t } = useTranslation('chat');
   const lazyRows = useLazyRowObserver(scrollContainerRef);
   const groupedVisibleMessages = useMemo(
-    () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
-    [visibleMessages, showThinking],
+    () => groupConsecutiveTools(visibleMessages, Boolean(showThinking), Boolean(hideToolActivity)),
+    [visibleMessages, showThinking, hideToolActivity],
   );
 
   // Stable, deterministic keys for the messages rendered this pass.
@@ -199,12 +203,18 @@ function ChatMessagesPane({
   return (
     <div
       ref={scrollContainerRef}
+      data-slot="message-scroller-viewport"
       onWheel={onWheel}
       onTouchMove={onTouchMove}
-      className={`chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-3 sm:pt-4 ${
+      className={`chat-messages-pane k-scroll-fade-y relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-3 sm:pt-4 ${
         hasActivityIndicator ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
       }`}
     >
+      <ConversationOutline
+        messages={chatMessages}
+        scrollContainerRef={scrollContainerRef}
+        onRevealMessage={revealMessage}
+      />
       {chatMessages.length > 0 && (
         <div className="pointer-events-none sticky right-4 top-3 z-10 mb-2 flex items-start justify-between gap-2 sm:px-4">
           {/* Running background work stays in view while the transcript scrolls under it. */}

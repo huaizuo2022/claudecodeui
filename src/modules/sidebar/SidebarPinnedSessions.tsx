@@ -12,9 +12,9 @@ export default function SidebarPinnedSessions(props: Pick<ComponentProps<typeof 
   const pins = useSessionPins();
   if (!pins || (!pins.hasError && (!showSessions || pins.sessions.length === 0))) return null;
   return (
-    <div className="mx-1 mb-2 border-b border-border/60 pb-2" data-testid="pinned-sessions-section">
+    <div className="mb-1.5 border-b border-black/[0.06] pb-2 dark:border-white/[0.07]" data-testid="pinned-sessions-section">
       {pins.hasError && (
-        <div role="alert" className="px-2 py-2 text-xs text-muted-foreground">
+        <div role="alert" className="px-3 py-2 text-xs text-muted-foreground">
           <p>{props.t('pinned.error', 'Could not load or save session pins. Please try again.')}</p>
           <Button variant="ghost" size="sm" className="mt-1 h-7 text-xs" onClick={() => void pins.refresh()}>
             {props.t('buttons.retry', { ns: 'common', defaultValue: 'Try again' })}
@@ -22,18 +22,23 @@ export default function SidebarPinnedSessions(props: Pick<ComponentProps<typeof 
         </div>
       )}
       {showSessions && pins.sessions.length > 0 && (
-        <SidebarRecentConversations
-          {...props}
-          listKind="pinned"
-          conversations={pins.sessions}
-          total={pins.sessions.length}
-          hasMore={false}
-          isLoading={false}
-          isLoadingMore={false}
-          hasError={false}
-          onLoadMore={() => {}}
-          onRetry={() => void pins.refresh()}
-        />
+        <>
+          <div className="px-3.5 pb-1 pt-0.5 text-[12px] font-medium leading-4 text-foreground/45">
+            {props.t('pinned.title', 'Pinned')}
+          </div>
+          <SidebarRecentConversations
+            {...props}
+            listKind="pinned"
+            conversations={pins.sessions}
+            total={pins.sessions.length}
+            hasMore={false}
+            isLoading={false}
+            isLoadingMore={false}
+            hasError={false}
+            onLoadMore={() => {}}
+            onRetry={() => void pins.refresh()}
+          />
+        </>
       )}
     </div>
   );

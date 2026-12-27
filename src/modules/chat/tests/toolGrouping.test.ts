@@ -273,3 +273,37 @@ test('a run that grew, changed rows, or changed showThinking is rebuilt', () => 
   assert.ok(isToolGroupItem(rehidden));
   assert.notEqual(rehidden, initial);
 });
+
+test('hideToolActivity collapses mixed thinking and tool calls into one summary group', () => {
+  const user = { type: 'user' as const, content: 'check files', timestamp: '2026-01-01T00:00:00Z' };
+  const thought = thinkingMessage();
+  const read = toolMessage('Read', { file_path: '/a.ts' });
+  const bash = toolMessage('Bash', { command: 'ls' });
+  const reply = { type: 'assistant' as const, content: 'Done!', timestamp: '2026-01-01T00:00:05Z' };
+
+  const items = groupConsecutiveTools([user, thought, read, bash, reply], true, true);
+  assert.equal(items.length, 3);
+  assert.equal(items[0], user);
+  assert.equal(items[2], reply);
+
+  const summary = items[1];
+  assert.ok(isToolGroupItem(summary));
+  assert.equal(summary.isActivitySummary, true);
+  assert.equal(summary.messages.length, 3);
+  assert.match(summary.preview, /^已隐藏 3 步过程/);
+  assert.equal(summary.lastThoughtTitle, 'deliberating');
+  assert.equal(summary.hasRunning, false);
+});
+
+test('running activity group computes Kettu-style live activePreview', () => {
+  const doneRead = { ...toolMessage('Read', { file_path: '/a.ts' }), toolResult: { content: 'ok' }, toolStatus: 'completed' as const };
+  const runningBash = { ...toolMessage('Bash', { command: 'npm test' }), toolStatus: 'running' as const };
+
+  const items = groupConsecutiveTools([doneRead, runningBash], true, true);
+  assert.equal(items.length, 1);
+  const [group] = items;
+  assert.ok(isToolGroupItem(group));
+  assert.equal(group.hasRunning, true);
+  assert.match(group.activePreview ?? '', /npm test/);
+  assert.match(group.activePreview ?? '', /已完成 1 步/);
+});

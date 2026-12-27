@@ -74,6 +74,7 @@ export default function GitPanel({
     stageFiles,
     unstageFiles,
     fetchCommitDiff,
+    generateCommitMessage,
     commitChanges,
     createInitialCommit,
     initRepository,
@@ -163,7 +164,7 @@ export default function GitPanel({
         <>
           <GitViewTabs
             activeView={activeView}
-            isHidden={hasExpandedFiles}
+            isHidden={isMobile && hasExpandedFiles}
             changeCount={changeCount}
             onChange={setActiveView}
           />
@@ -185,6 +186,7 @@ export default function GitPanel({
               onDeleteFile={deleteUntrackedFile}
               onStageFiles={stageFiles}
               onUnstageFiles={unstageFiles}
+              onGenerateCommitMessage={generateCommitMessage}
               onCommitChanges={commitChanges}
               onRequestConfirmation={setConfirmAction}
               onExpandedFilesChange={setHasExpandedFiles}

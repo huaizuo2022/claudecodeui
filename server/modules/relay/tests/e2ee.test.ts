@@ -80,14 +80,14 @@ test('e2ee key store persists keys with 0600 permissions and supports revocation
 test('buildPairingUri includes kid and k when E2EE key material is provided', () => {
   const k = generateE2eeKeyMaterial();
   const uri = buildPairingUri({
-    serverUrl: 'https://relay.huaizuo2029.cn/t/abc12345/',
+    serverUrl: 'https://relay.airhelm.app/t/abc12345/',
     code: 'deadbeef',
     hostName: 'MacBook-Pro',
     e2eeKeyId: k.keyId,
     e2eeKey: k.keyBase64Url,
   });
   const parsed = new URL(uri);
-  assert.equal(parsed.searchParams.get('u'), 'https://relay.huaizuo2029.cn/t/abc12345');
+  assert.equal(parsed.searchParams.get('u'), 'https://relay.airhelm.app/t/abc12345');
   assert.equal(parsed.searchParams.get('c'), 'deadbeef');
   assert.equal(parsed.searchParams.get('kid'), k.keyId);
   assert.equal(parsed.searchParams.get('k'), k.keyBase64Url);

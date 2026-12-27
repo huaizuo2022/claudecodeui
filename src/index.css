@@ -44,6 +44,38 @@
     --ring: 221.2 83.2% 53.3%;
     --radius: 0.5rem;
 
+    /* Kettu visual grammar tokens (0.5px hairline shadows, stepped opacities, motion curves) */
+    --k-surface-sidebar: #f8f8f8;
+    --k-surface-app: #ffffff;
+    --k-surface-card: #ffffff;
+    --k-surface-tray: #f5f5f5;
+    --k-surface-subtle: #f4f4f5;
+    --k-surface-code: #f5f5f7;
+    --k-ink-strong: #000000;
+    --k-ink: rgba(0, 0, 0, 0.88);
+    --k-ink-text: rgba(0, 0, 0, 0.61);
+    --k-ink-muted: rgba(0, 0, 0, 0.45);
+    --k-ink-faint: rgba(0, 0, 0, 0.27);
+    --k-ink-hint: rgba(0, 0, 0, 0.36);
+    --k-line: rgba(0, 0, 0, 0.06);
+    --k-line-strong: rgba(0, 0, 0, 0.11);
+    --k-hover: rgba(0, 0, 0, 0.035);
+    --k-select: rgba(0, 0, 0, 0.06);
+    --k-chip: rgba(0, 0, 0, 0.045);
+    --k-chip-hover: rgba(0, 0, 0, 0.075);
+    --k-edge-active: rgba(0, 0, 0, 0.16);
+    --k-accent: #0060e2;
+    --k-accent-soft: rgba(0, 96, 226, 0.09);
+    --k-fox: #f2581b;
+    --k-card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.07), 0 1px 1px -1px rgba(0, 0, 0, 0.10), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+    --k-card-shadow-hover: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 2px 6px -1px rgba(0, 0, 0, 0.08), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+    --k-pop-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.09), 0 12px 28px -10px rgba(0, 0, 0, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+    --k-composer-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px 0 rgba(0, 0, 0, 0.04), 0 8px 24px -14px rgba(0, 0, 0, 0.09);
+    --k-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --k-ease-glide: cubic-bezier(0.25, 1, 0.3, 1);
+    --k-ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    --airhelm-chat-column: 760px;
+
     /* Nav design tokens */
     --nav-glass-bg: 0 0% 100% / 0.7;
     --nav-glass-blur: 20px;
@@ -105,6 +137,34 @@
     --input: 0 0% 23%;
     --ring: 217.2 91.2% 59.8%;
 
+    /* Kettu visual grammar tokens — dark overrides */
+    --k-surface-sidebar: #0e0e10;
+    --k-surface-app: #141416;
+    --k-surface-card: #1c1c1e;
+    --k-surface-tray: #161618;
+    --k-surface-subtle: #232326;
+    --k-surface-code: #1b1b1f;
+    --k-ink-strong: #ffffff;
+    --k-ink: rgba(255, 255, 255, 0.90);
+    --k-ink-text: rgba(255, 255, 255, 0.62);
+    --k-ink-muted: rgba(255, 255, 255, 0.46);
+    --k-ink-faint: rgba(255, 255, 255, 0.28);
+    --k-ink-hint: rgba(255, 255, 255, 0.36);
+    --k-line: rgba(255, 255, 255, 0.08);
+    --k-line-strong: rgba(255, 255, 255, 0.14);
+    --k-hover: rgba(255, 255, 255, 0.045);
+    --k-select: rgba(255, 255, 255, 0.08);
+    --k-chip: rgba(255, 255, 255, 0.06);
+    --k-chip-hover: rgba(255, 255, 255, 0.10);
+    --k-edge-active: rgba(255, 255, 255, 0.20);
+    --k-accent: #5b9aff;
+    --k-accent-soft: rgba(91, 154, 255, 0.16);
+    --k-fox: #f2581b;
+    --k-card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.10), 0 1px 2px 0 rgba(0, 0, 0, 0.40);
+    --k-card-shadow-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 2px 8px -1px rgba(0, 0, 0, 0.48);
+    --k-pop-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 12px 28px -10px rgba(0, 0, 0, 0.62), 0 1px 2px 0 rgba(0, 0, 0, 0.40);
+    --k-composer-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.10), 0 2px 6px rgba(0, 0, 0, 0.36);
+
     /* Nav design tokens — dark overrides */
     --nav-glass-bg: 0 0% 12% / 0.55;
     --nav-glass-blur: 24px;
@@ -129,7 +189,8 @@
   body {
     @apply bg-background text-foreground;
 
-    font-family: "Encode Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: "Inter Variable", "Inter", "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+    font-optical-sizing: auto;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     margin: 0;
@@ -194,15 +255,10 @@
     transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1);
   }
   
-  /* Color transitions for theme switching - exclude interactive elements */
-  body, div, section, article, aside, header, footer, nav, main,
-  h1, h2, h3, h4, h5, h6, p, span, blockquote,
-  ul, ol, li, dl, dt, dd,
-  table, thead, tbody, tfoot, tr, td, th,
-  form, fieldset, legend, label {
-    transition: background-color 200ms ease-in-out, 
-                border-color 200ms ease-in-out,
-                color 200ms ease-in-out;
+  /* Keep theme transitions scoped to root containers rather than every div/span/p
+     so streaming markdown and scroll-heavy views never pay global transition costs. */
+  body, aside, header, main {
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
   }
   
   /* Transform transitions */
@@ -486,46 +542,46 @@
     -webkit-text-fill-color: rgb(243 244 246) !important;
   }
   
-  /* Fix placeholder text color to be properly gray */
+  /* Fix placeholder text color with Kettu contrast (0.36 opacity light/dark) */
   textarea::placeholder {
-    color: rgb(156 163 175) !important; /* gray-400 */
+    color: var(--k-ink-hint) !important;
     opacity: 1 !important;
   }
-  
+
   .dark textarea::placeholder {
-    color: rgb(75 85 99) !important; /* gray-600 - darker gray */
+    color: var(--k-ink-hint) !important;
     opacity: 1 !important;
   }
-  
+
   /* More specific selector for chat input textarea */
   .dark .bg-gray-800 textarea::placeholder,
   .dark textarea.bg-transparent::placeholder {
-    color: rgb(75 85 99) !important; /* gray-600 - darker gray */
+    color: var(--k-ink-hint) !important;
     opacity: 1 !important;
-    -webkit-text-fill-color: rgb(75 85 99) !important;
+    -webkit-text-fill-color: var(--k-ink-hint) !important;
   }
-  
+
   /* Custom class for chat input placeholder */
   .chat-input-placeholder::placeholder {
-    color: rgb(156 163 175) !important;
+    color: var(--k-ink-hint) !important;
     opacity: 1 !important;
   }
 
   .dark .chat-input-placeholder::placeholder {
-    color: rgb(75 85 99) !important;
+    color: var(--k-ink-hint) !important;
     opacity: 1 !important;
-    -webkit-text-fill-color: rgb(75 85 99) !important;
+    -webkit-text-fill-color: var(--k-ink-hint) !important;
   }
 
   .chat-input-placeholder::-webkit-input-placeholder {
-    color: rgb(156 163 175) !important;
+    color: var(--k-ink-hint) !important;
     opacity: 1 !important;
   }
 
   .dark .chat-input-placeholder::-webkit-input-placeholder {
-    color: rgb(75 85 99) !important;
+    color: var(--k-ink-hint) !important;
     opacity: 1 !important;
-    -webkit-text-fill-color: rgb(75 85 99) !important;
+    -webkit-text-fill-color: var(--k-ink-hint) !important;
   }
   
   /* WebKit specific placeholder styles */
@@ -765,15 +821,11 @@
     }
   }
 
-  /* Transcript, composer, and status banners share this width cap. It never drops
-     below the old 54.25rem column, so phones and narrow panes keep using the full
-     width; on wide panes it grows to 80% of the pane to leave room at the sides.
-     The percentage resolves against the containing block, so every element using
-     this class must sit in a box of the same width (see the activity tab wrapper
-     in ChatComposer). */
+  /* Kettu-aligned editorial reading measure: centered 760px column (configurable via
+     --airhelm-chat-column) shared across transcript, composer, and status banners. */
   .chat-content-width {
     min-width: 0;
-    max-width: max(54.25rem, 80%);
+    max-width: min(100%, var(--airhelm-chat-column, 760px));
   }
 
   /* On narrow screens, let chat content use the full width instead of leaving large side margins. */
@@ -787,15 +839,19 @@
   .chat-message {
     word-wrap: break-word;
     overflow-wrap: break-word;
-    hyphens: auto;
   }
 
-  /* Force wrap long URLs and code */
+  /* Wrap long inline code cleanly without destroying fenced <pre> code blocks. */
+  .chat-message :not(pre) > code {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
   .chat-message pre,
-  .chat-message code {
-    white-space: pre-wrap !important;
-    word-break: break-all;
-    overflow-wrap: break-word;
+  .chat-message pre code {
+    white-space: pre;
+    word-break: normal;
+    overflow-wrap: normal;
   }
 
   /* Prevent horizontal scroll in chat area */
@@ -1044,4 +1100,750 @@
       background-color: transparent;
     }
   }
+}
+
+/* ---------------------------------------------------------------------------
+ * Kettu-inspired macOS native desktop chrome (Electron only)
+ * Scoped strictly to `html[data-airhelm-desktop="mac"]` so web UI stays intact.
+ * --------------------------------------------------------------------------- */
+html[data-airhelm-desktop="mac"] {
+  --background: 0 0% 100%;
+  --foreground: 0 0% 15%;
+  --card: 0 0% 100%;
+  --card-foreground: 0 0% 15%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 0 0% 15%;
+  --secondary: 240 5% 96%;
+  --secondary-foreground: 0 0% 22%;
+  --muted: 240 5% 96%;
+  --muted-foreground: 0 0% 42%;
+  --accent: 240 5% 94%;
+  --accent-foreground: 0 0% 15%;
+  --border: 240 6% 90%;
+  --input: 240 6% 90%;
+  background: transparent !important;
+  -webkit-font-smoothing: antialiased;
+}
+
+html[data-airhelm-desktop="mac"].dark {
+  --background: 240 5% 8.5%;
+  --foreground: 0 0% 93%;
+  --card: 240 5% 13.5%;
+  --card-foreground: 0 0% 93%;
+  --popover: 240 5% 13.5%;
+  --popover-foreground: 0 0% 93%;
+  --secondary: 240 4% 17%;
+  --secondary-foreground: 0 0% 90%;
+  --muted: 240 4% 17%;
+  --muted-foreground: 0 0% 58%;
+  --accent: 240 4% 18%;
+  --accent-foreground: 0 0% 93%;
+  --border: 240 5% 20%;
+  --input: 240 5% 22%;
+  background: transparent !important;
+}
+
+html[data-airhelm-desktop="mac"] body,
+html[data-airhelm-desktop="mac"] #root,
+html[data-airhelm-desktop="mac"] .airhelm-workspace-shell {
+  background: transparent !important;
+}
+
+/* Native macOS translucent sidebar (Kettu-style top chrome merges actions with traffic-light row) */
+html[data-airhelm-desktop="mac"] .airhelm-sidebar-region {
+  border-right: none !important;
+  background: rgba(248, 248, 248, 0.76);
+}
+
+html[data-airhelm-desktop="mac"].dark .airhelm-sidebar-region {
+  background: rgba(18, 18, 20, 0.72);
+}
+
+html[data-airhelm-desktop="mac"] .airhelm-sidebar-mac-head {
+  -webkit-app-region: drag;
+  height: 39px;
+  padding: 9px 10px 0 76px;
+}
+
+/* Native macOS fullscreen hides traffic lights — drop the 76px left inset cleanly. */
+html[data-airhelm-desktop="mac"][data-airhelm-fullscreen="true"] .airhelm-sidebar-mac-head {
+  padding-left: 10px;
+}
+
+html[data-airhelm-desktop="mac"][data-airhelm-fullscreen="true"] .airhelm-mac-traffic-inset {
+  padding-left: 0 !important;
+}
+
+/* When sidebar is collapsed on macOS, shrink the region to the 8px inset gap so the
+   floating main frame stays symmetric and traffic lights sit cleanly over the header inset. */
+html[data-airhelm-desktop="mac"] .airhelm-sidebar-region[data-collapsed="true"] {
+  width: 8px !important;
+  min-width: 8px !important;
+  overflow: visible;
+}
+
+/* Kettu-style hover Peek drawer when sidebar is collapsed */
+.airhelm-sidebar-peek {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 48;
+  width: 272px;
+  border-radius: 0 12px 12px 0;
+  background: var(--k-surface-sidebar);
+  box-shadow: 0 0 0 0.5px var(--k-line-strong), 0 20px 44px -12px rgba(0, 0, 0, 0.28);
+  animation: airhelm-peek-in 200ms var(--k-ease) backwards;
+}
+
+@keyframes airhelm-peek-in {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Kettu hairline split resizer: 12px hit strip, subtle faded 1px line on hover */
+.k-resizer {
+  position: relative;
+  flex-shrink: 0;
+  width: 12px;
+  margin-inline: -6px;
+  z-index: 15;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.k-resizer::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 6px;
+  width: 1px;
+  background: linear-gradient(to bottom, transparent, var(--k-edge-active) 20%, var(--k-edge-active) 80%, transparent);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.k-resizer:hover::after {
+  opacity: 1;
+  transition-delay: 80ms;
+}
+
+.k-resizer:focus-visible::after,
+.k-resizer[data-dragging="true"]::after {
+  opacity: 1;
+  transition-delay: 0ms;
+}
+
+/* Horizontal dock resizer (Kettu .kp-dock-resizer) */
+.k-dock-resizer {
+  position: relative;
+  flex-shrink: 0;
+  height: 9px;
+  margin-top: -4px;
+  margin-bottom: -4px;
+  z-index: 15;
+  cursor: ns-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  outline: none;
+}
+
+.k-dock-resizer::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 4px;
+  height: 1px;
+  background: var(--k-line);
+  transition: background-color 150ms ease;
+}
+
+.k-dock-resizer__grip {
+  position: relative;
+  z-index: 1;
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--k-ink-faint);
+  opacity: 0;
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+
+.k-dock-resizer:hover .k-dock-resizer__grip,
+.k-dock-resizer:focus-visible .k-dock-resizer__grip {
+  opacity: 0.75;
+}
+
+.k-dock-resizer[data-dragging="true"] .k-dock-resizer__grip {
+  opacity: 1;
+  background: var(--k-accent);
+}
+
+/* Kettu Gliding Hover Highlight Pill (.kettu-glide-fill) */
+.k-glide-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 8px;
+  background: var(--k-hover);
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    transform 180ms var(--k-ease-glide),
+    width 180ms var(--k-ease-glide),
+    height 180ms var(--k-ease-glide),
+    opacity 150ms ease-out;
+}
+
+.k-glide-fill[data-glide="false"] {
+  transition: opacity 150ms ease-out;
+}
+
+/* Pure CSS Scroll-Driven vertical edge fade (Kettu .scroll-fade-y) */
+@supports (animation-timeline: scroll(self y)) {
+  @property --k-fade-t {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @property --k-fade-b {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @keyframes k-scroll-fade-t {
+    from { --k-fade-t: 0px; }
+    to { --k-fade-t: 22px; }
+  }
+
+  @keyframes k-scroll-fade-b {
+    from { --k-fade-b: 22px; }
+    to { --k-fade-b: 0px; }
+  }
+
+  .k-scroll-fade-y {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--k-fade-t), #000 calc(100% - var(--k-fade-b)), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--k-fade-t), #000 calc(100% - var(--k-fade-b)), transparent 100%);
+    animation-name: k-scroll-fade-t, k-scroll-fade-b;
+    animation-duration: 1ms, 1ms;
+    animation-timing-function: linear, linear;
+    animation-fill-mode: both, both;
+    animation-timeline: scroll(self y), scroll(self y);
+    animation-range: 0 36px, calc(100% - 36px) 100%;
+  }
+}
+
+/* Kettu 0.5px hairline elevation utilities */
+.k-surface-card {
+  background: var(--k-surface-card);
+  box-shadow: var(--k-card-shadow);
+}
+
+.k-surface-pop {
+  background: var(--k-surface-card);
+  box-shadow: var(--k-pop-shadow);
+}
+
+/* Kettu Nested Composer (.ui-ccc__body + .ui-ccc__write + .kettu-prompt-grip) */
+.k-composer-tray {
+  position: relative;
+  border-radius: 16px;
+  background: var(--k-surface-tray);
+  box-shadow: var(--k-composer-shadow);
+}
+
+.k-composer-card {
+  position: relative;
+  z-index: 2;
+  border-radius: 16px;
+  background: var(--k-surface-card);
+  box-shadow: 0 0 0 0.5px var(--k-line), 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+  transition: box-shadow 180ms var(--k-ease);
+}
+
+.k-composer-card:focus-within {
+  box-shadow: 0 0 0 0.5px var(--k-line-strong), 0 2px 8px -2px rgba(0, 0, 0, 0.08);
+}
+
+.dark .k-composer-card:focus-within {
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.k-prompt-grip {
+  position: absolute;
+  top: -12px;
+  left: 16px;
+  right: 16px;
+  height: 16px;
+  z-index: 4;
+  cursor: ns-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.k-prompt-grip::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 32px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: var(--k-ink-faint);
+  opacity: 0;
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+
+.k-prompt-grip:hover::after,
+.k-prompt-grip:focus-visible::after,
+.k-prompt-grip[data-dragging="true"]::after {
+  opacity: 1;
+}
+
+.k-prompt-grip[data-dragging="true"]::after {
+  background: var(--k-ink-muted);
+}
+
+/* Kettu Tool Call Clean (.ui-tcc) grid fold & running shimmer glint */
+.k-tcc-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 300ms var(--k-ease), opacity 200ms ease;
+}
+
+.k-tcc-body[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.k-tcc-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes k-step-glint {
+  0% { background-position: 140% 0; }
+  100% { background-position: -40% 0; }
+}
+
+.k-text-glint {
+  background-image: linear-gradient(
+    90deg,
+    var(--k-ink-text) 0%,
+    var(--k-ink-text) 38%,
+    var(--k-ink-strong) 50%,
+    var(--k-ink-text) 62%,
+    var(--k-ink-text) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: k-step-glint 1.5s linear infinite;
+}
+
+/* Kettu 6x6px fox-orange streaming caret */
+@keyframes k-stream-caret-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.25; }
+}
+
+.k-stream-caret,
+.k-streaming-prose > :last-child:not(pre):not(table)::after,
+.k-streaming-prose > :last-child > :last-child:not(pre):not(table)::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  vertical-align: 0.12em;
+  border-radius: 1.5px;
+  background: var(--k-fox);
+  animation: k-stream-caret-blink 1s ease-in-out infinite;
+}
+
+.k-streaming-prose > :last-child:has(> :last-child:not(pre):not(table))::after {
+  content: none;
+}
+
+/* Kettu right side panel glide entrance */
+@keyframes k-side-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.k-side-panel-enter {
+  animation: k-side-panel-in 240ms var(--k-ease) both;
+}
+
+/* Kettu 3x3 animated dot matrix inside smart scroll-to-bottom button & turn phase indicator */
+@keyframes k-jump-dot-pulse {
+  0%, 100% { opacity: 0.24; transform: scale(0.82); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+
+.k-jump-dot,
+.k-turn-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: k-jump-dot-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes k-jump-beat {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.42); }
+}
+
+@keyframes k-jump-nudge {
+  0%, 100% { transform: none; }
+  45% { transform: translateY(2.5px); }
+}
+
+@keyframes k-jump-shake {
+  0%, 100% { transform: none; }
+  20% { transform: translateX(-3px); }
+  40% { transform: translateX(3px); }
+  60% { transform: translateX(-2px); }
+  80% { transform: translateX(1.5px); }
+}
+
+.k-jump-waiting {
+  animation: k-jump-beat 1.4s steps(28, end) infinite;
+}
+
+.k-smart-jump {
+  width: 34px;
+  height: 34px;
+}
+
+.k-smart-jump[data-mark="running"] .k-smart-jump__arrow,
+.k-smart-jump[data-mark="waiting"] .k-smart-jump__arrow {
+  opacity: 0;
+  transform: scale(0.8);
+}
+
+.k-smart-jump[data-mark="ended"] .k-smart-jump__arrow {
+  animation: k-jump-nudge 420ms cubic-bezier(0.3, 0, 0.3, 1) 400ms both;
+}
+
+.k-smart-jump[data-mark="failed"] {
+  animation: k-jump-shake 420ms cubic-bezier(0.36, 0.07, 0.19, 0.97) 260ms both;
+}
+
+@media (hover: hover) {
+  .k-smart-jump[data-mark="running"]:is(:hover, :focus-visible) .k-smart-jump__dots,
+  .k-smart-jump[data-mark="waiting"]:is(:hover, :focus-visible) .k-smart-jump__dots {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+
+  .k-smart-jump[data-mark="running"]:is(:hover, :focus-visible) .k-smart-jump__arrow,
+  .k-smart-jump[data-mark="waiting"]:is(:hover, :focus-visible) .k-smart-jump__arrow {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Kettu timeline rail + step dots inside ToolGroupContainer */
+.k-step-rail::before {
+  content: "";
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 3px;
+  width: 1.5px;
+  border-radius: 999px;
+  background: var(--k-line-strong);
+  pointer-events: none;
+}
+
+.k-step-dot {
+  position: absolute;
+  top: 13px;
+  left: -15.25px;
+  z-index: 2;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--k-ink-faint);
+  box-shadow: 0 0 0 2px hsl(var(--background));
+  pointer-events: none;
+}
+
+.k-step-item[data-step-state="running"] > .k-step-dot {
+  background: var(--k-fox);
+  box-shadow: 0 0 0 2px hsl(var(--background)), 0 0 0 5px rgba(242, 88, 27, 0.22);
+}
+
+.k-step-item[data-step-state="error"] > .k-step-dot {
+  background: hsl(var(--destructive));
+}
+
+/* Kettu disclosure rows: desktop height + hover-only wash (prevents sticky hover on phones) */
+.k-thought-card,
+.k-tcc-group {
+  container-type: inline-size;
+}
+
+.k-disclosure-head {
+  min-height: 32px;
+}
+
+.k-disclosure-chevron {
+  opacity: 0.35;
+}
+
+@media (hover: hover) {
+  .k-hover-wash:hover {
+    background: var(--k-hover);
+    color: var(--k-ink);
+  }
+
+  .k-disclosure-head:hover .k-disclosure-chevron {
+    opacity: 0.9;
+  }
+}
+
+/* Touch / coarse pointer ergonomics (mirrors Kettu's @media (pointer: coarse) & (hover: none)) */
+@media (hover: none), (pointer: coarse) {
+  .k-disclosure-chevron {
+    opacity: 0.72 !important;
+  }
+
+  .k-touch-visible {
+    opacity: 0.85 !important;
+  }
+
+  .k-smart-jump {
+    width: 42px;
+    height: 42px;
+  }
+}
+
+@media (pointer: coarse) {
+  .k-disclosure-head {
+    min-height: 46px;
+  }
+
+  .k-disclosure-foot-btn {
+    min-height: 40px;
+  }
+
+  .k-step-dot {
+    top: 20px;
+  }
+}
+
+@container (max-width: 360px) {
+  .k-disclosure-head {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+}
+
+/* Mobile narrow viewport polish (<=719px): hide desktop kbd hints & prevent iOS input focus zoom */
+@media (max-width: 719px) {
+  .k-kbd-hide-mobile,
+  kbd {
+    display: none !important;
+  }
+
+  textarea[data-slot="prompt-input-textarea"],
+  .chat-composer-shell input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  .chat-composer-shell select {
+    font-size: 16px !important;
+  }
+}
+
+/* Kettu data-keyboard-tight: reclaim viewport space when mobile soft keyboard leaves <280px */
+:root[data-keyboard-tight] .airhelm-workspace-header {
+  display: none !important;
+}
+
+:root[data-keyboard-tight] .k-composer-tray-foot {
+  display: none !important;
+}
+
+:root[data-keyboard-tight] .chat-composer-shell {
+  padding-bottom: 4px !important;
+}
+
+/* Battery & GPU guard: pause shimmer and dot animations when collapsed or page is hidden */
+.k-tcc-body[data-open="false"] :is(.k-text-glint, .k-turn-dot, .k-jump-dot),
+:root[data-page-hidden] :is(.k-text-glint, .k-turn-dot, .k-jump-dot, .k-jump-waiting, .k-stream-caret) {
+  animation-play-state: paused !important;
+}
+
+.k-text-glint {
+  contain: paint style;
+  isolation: isolate;
+}
+
+html[data-airhelm-desktop="mac"] .airhelm-sidebar-mac-head button,
+html[data-airhelm-desktop="mac"] .airhelm-sidebar-mac-head a {
+  -webkit-app-region: no-drag;
+}
+
+html[data-airhelm-desktop="mac"] .airhelm-sidebar-region > div {
+  background: transparent !important;
+}
+
+/* Kettu hides sidebar scrollbar chrome while preserving smooth wheel/trackpad scrolling */
+html[data-airhelm-desktop="mac"] .airhelm-sidebar-scroll,
+html[data-airhelm-desktop="mac"] .airhelm-sidebar-scroll [data-radix-scroll-area-viewport],
+html[data-airhelm-desktop="mac"] .airhelm-sidebar-scroll > div {
+  scrollbar-width: none;
+}
+
+html[data-airhelm-desktop="mac"] .airhelm-sidebar-scroll::-webkit-scrollbar,
+html[data-airhelm-desktop="mac"] .airhelm-sidebar-scroll *::-webkit-scrollbar {
+  display: none;
+}
+
+/* Kettu-style smooth right-edge mask when hover reveals row action icons */
+.airhelm-sb-row:is(:hover, :focus-within) .airhelm-sb-row-body {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 62px), transparent calc(100% - 46px));
+  mask-image: linear-gradient(90deg, #000 calc(100% - 62px), transparent calc(100% - 46px));
+}
+
+.airhelm-sb-row .airhelm-sb-row-tools {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.airhelm-sb-row:is(:hover, :focus-within, :has([aria-expanded="true"])) .airhelm-sb-row-tools {
+  opacity: 1;
+}
+
+/* Floating rounded workbench card (exact Kettu frame geometry) */
+html[data-airhelm-desktop="mac"] .airhelm-main-frame {
+  margin: 8px 8px 8px 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background-color: hsl(var(--background));
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.09),
+    0 1px 2px rgba(0, 0, 0, 0.05),
+    0 8px 24px -12px rgba(0, 0, 0, 0.10);
+  animation: airhelm-mac-arrive 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+html[data-airhelm-desktop="mac"].dark .airhelm-main-frame {
+  box-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.11),
+    0 2px 6px rgba(0, 0, 0, 0.35),
+    0 12px 28px -12px rgba(0, 0, 0, 0.55);
+}
+
+@keyframes airhelm-mac-arrive {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Draggable workspace header bar inside the floating card */
+html[data-airhelm-desktop="mac"] .airhelm-workspace-header {
+  -webkit-app-region: drag;
+  min-height: 42px;
+  background-color: hsl(var(--background) / 0.92);
+}
+
+html[data-airhelm-desktop="mac"] .airhelm-workspace-header button,
+html[data-airhelm-desktop="mac"] .airhelm-workspace-header a,
+html[data-airhelm-desktop="mac"] .airhelm-workspace-header input,
+html[data-airhelm-desktop="mac"] .airhelm-workspace-header [role="button"],
+html[data-airhelm-desktop="mac"] .airhelm-workspace-header [role="tab"],
+html[data-airhelm-desktop="mac"] .airhelm-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Kettu editorial typography & crisp reading rhythm */
+body {
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  letter-spacing: -0.003em;
+  text-rendering: optimizeLegibility;
+}
+
+.chat-message .prose,
+.chat-message .prose.prose-sm {
+  font-size: var(--airhelm-chat-font-size, 15px);
+  line-height: 1.66;
+  letter-spacing: 0;
+}
+
+.chat-message .prose :is(p, li, td, th, blockquote) {
+  font-size: inherit;
+}
+
+.chat-message .prose table {
+  font-size: calc(var(--airhelm-chat-font-size, 15px) - 0.5px);
+}
+
+.chat-message.user .text-base,
+.chat-message.user .text-sm,
+.chat-message.error .whitespace-pre-wrap,
+textarea[data-slot="prompt-input-textarea"] {
+  font-size: var(--airhelm-chat-font-size, 15px);
+}
+
+.chat-message .prose p {
+  margin-top: 0;
+  margin-bottom: 0.72em;
+}
+
+.chat-message .prose p:last-child {
+  margin-bottom: 0;
+}
+
+/* Refined thin macOS overlay scrollbars inside desktop app */
+html[data-airhelm-desktop="mac"] ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+html[data-airhelm-desktop="mac"] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html[data-airhelm-desktop="mac"] ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.14);
+  border-radius: 999px;
+}
+
+html[data-airhelm-desktop="mac"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.24);
+}
+
+html[data-airhelm-desktop="mac"].dark ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+html[data-airhelm-desktop="mac"].dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
 }

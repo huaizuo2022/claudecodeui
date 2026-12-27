@@ -1,12 +1,23 @@
-import { memo, useMemo, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, ChevronUp } from 'lucide-react';
 
-import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider,DiffLine,DiffStats,Project,ToolGroupItem } from '@/shared/types';
+import type {
+  ChatMessage,
+  ClaudePermissionSuggestion,
+  DiffLine,
+  DiffStats,
+  LLMProvider,
+  PermissionGrantResult,
+  Project,
+  ToolGroupItem,
+} from '@/shared/types';
 import { getToolConfig } from '@/modules/chat/tools';
 import MessageComponent from '@/modules/chat/transcript/MessageComponent';
 import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 import { DiffStatsBadge } from '@/modules/chat/tools/DiffStatsBadge';
 import { parseToolPayload, summarizeDiff } from '@/modules/chat/utils/messageTransforms';
+import { preserveCollapseScrollAnchor } from '@/modules/chat/utils/reasoningPresentation';
+import { useStickyDisclosure } from '@/modules/chat/hooks/useStickyDisclosure';
 
 type ToolGroupContainerProps = {
   group: ToolGroupItem;
@@ -69,9 +80,21 @@ function getToolGroupIcon(icon: string | undefined, toolName: string): string {
   return icon || toolName.slice(0, 1).toUpperCase();
 }
 
+function getStepDotState(message: ChatMessage): 'running' | 'error' | 'done' {
+  if (message.toolResult?.isError || message.toolStatus === 'error') {
+    return 'error';
+  }
+  if (message.isStreaming || message.toolStatus === 'running' || message.taskStatus?.status === 'running') {
+    return 'running';
+  }
+  return 'done';
+}
+
 /**
  * Rendered by chat's ChatMessagesPane to collapse a run of consecutive tool
- * calls into a single expandable group in the transcript.
+ * calls (or mixed thinking + tool steps) into a single Kettu-style expandable
+ * timeline group with live running progress, dynamic sticky header, and
+ * scroll-anchor preservation on collapse.
  */
 function ToolGroupContainer({
   group,
@@ -87,19 +110,88 @@ function ToolGroupContainer({
   provider,
 }: ToolGroupContainerProps) {
   const isExporting = useIsExportingTranscript();
-  // Collapsed on screen, always open in an export: the whole point of the
-  // group row is to hide detail the reader can ask for, and an exported file
-  // has no way to ask.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLButtonElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const cancelAnchorRef = useRef<(() => void) | null>(null);
+
+  // Collapsed on screen, always open in an export so hidden details remain readable in saved transcripts.
   const [isExpanded, setIsExpanded] = useState(false);
+  // Lazy-mount latch so collapsed tool groups never mount child DOM until opened.
+  const [hasOpened, setHasOpened] = useState(false);
   const showChildren = isExpanded || isExporting;
+  if (showChildren && !hasOpened) {
+    setHasOpened(true);
+  }
+
+  useEffect(() => () => {
+    cancelAnchorRef.current?.();
+  }, []);
+
+  const collapseWithAnchor = useCallback(() => {
+    cancelAnchorRef.current?.();
+    cancelAnchorRef.current = preserveCollapseScrollAnchor(rootRef.current);
+    setIsExpanded(false);
+  }, []);
+
+  const handleToggle = useCallback(() => {
+    if (isExpanded) {
+      collapseWithAnchor();
+    } else {
+      cancelAnchorRef.current?.();
+      cancelAnchorRef.current = null;
+      setHasOpened(true);
+      setIsExpanded(true);
+    }
+  }, [collapseWithAnchor, isExpanded]);
+
+  const { sticky, stuck } = useStickyDisclosure({
+    kind: 'group',
+    open: showChildren && !isExporting,
+    rootRef,
+    headerRef,
+    contentRef,
+  });
+
+  const isActivitySummary = Boolean(group.isActivitySummary);
   const config = getToolConfig(group.toolName).input;
   const label = config.label || group.toolName;
-  const borderClass = config.colorScheme?.border || 'border-border';
   const iconClass = config.colorScheme?.icon || 'text-muted-foreground';
   const icon = getToolGroupIcon(config.icon, group.toolName);
 
-  const preview = group.preview;
-  const groupDiffStats = useGroupDiffStats(group.toolName, group.messages, createDiff);
+  const hasRunningChild = useMemo(
+    () => group.hasRunning ?? group.messages.some((msg) => msg.toolStatus === 'running' || msg.isStreaming),
+    [group.hasRunning, group.messages],
+  );
+
+  const collapsedSummary = hasRunningChild && group.activePreview
+    ? group.activePreview
+    : group.preview;
+
+  const groupDiffStats = useGroupDiffStats(
+    isActivitySummary ? '' : group.toolName,
+    group.messages,
+    createDiff,
+  );
+
+  // Build up to 3 stacked mini tool icons (Kettu `.ui-tcc-group__stack`) for activity summary rows.
+  const stackedIcons = useMemo(() => {
+    const seen = new Set<string>();
+    const result: Array<{ key: string; glyph: string }> = [];
+    for (const msg of group.messages) {
+      const name = msg.isThinking ? 'Thinking' : (msg.toolName || 'Tool');
+      if (seen.has(name)) continue;
+      seen.add(name);
+      if (msg.isThinking) {
+        result.push({ key: name, glyph: '✦' });
+      } else {
+        const cfg = getToolConfig(name).input;
+        result.push({ key: name, glyph: getToolGroupIcon(cfg.icon, name) });
+      }
+      if (result.length >= 3) break;
+    }
+    return result;
+  }, [group.messages]);
 
   // Keys only have to be unique among this group's own rows, so repeats of the
   // same key are disambiguated here by occurrence.
@@ -113,53 +205,163 @@ function ToolGroupContainer({
     });
   }, [group.messages, getMessageKey]);
 
-  return (
-    <div className="chat-message tool px-3 sm:px-0" data-message-timestamp={group.timestamp || undefined}>
-      <button
-        type="button"
-        className={`group flex w-full items-center gap-2 border-l-2 ${borderClass} rounded-r-md bg-muted/25 px-3 py-2 text-left transition-colors hover:bg-muted/40 dark:bg-muted/10 dark:hover:bg-muted/20`}
-        onClick={() => setIsExpanded((current) => !current)}
-        aria-expanded={isExpanded}
-      >
-        <ChevronRight
-          className={`h-3.5 w-3.5 flex-shrink-0 text-muted-foreground transition-transform ${isExpanded ? 'rotate-90' : ''}`}
-          aria-hidden
-        />
-        <span className={`${iconClass} flex h-5 w-5 flex-shrink-0 items-center justify-center rounded bg-background/80 text-xs font-medium`}>
-          {icon}
-        </span>
-        <span className="min-w-0 flex-shrink-0 text-xs font-medium text-foreground">{label}</span>
-        <span className="flex-shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-          x{group.messages.length}
-        </span>
-        {preview && (
-          <>
-            <span className="text-[10px] text-muted-foreground/40">/</span>
-            <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{preview}</span>
-          </>
-        )}
-        {groupDiffStats && <DiffStatsBadge stats={groupDiffStats} className="ml-auto pl-2" />}
-      </button>
+  const showBottomFooter = !isExporting && (sticky || group.messages.length >= 4);
 
-      {showChildren && (
-        <div className="mt-2 space-y-3 sm:space-y-4">
-          {group.messages.map((message, index) => (
-            <MessageComponent
-              key={messageKeys[index]}
-              message={message}
-              prevMessage={index > 0 ? group.messages[index - 1] : prevMessage}
-              createDiff={createDiff}
-              onFileOpen={onFileOpen}
-              onShowSettings={onShowSettings}
-              onGrantToolPermission={onGrantToolPermission}
-              showRawParameters={showRawParameters}
-              showThinking={showThinking}
-              selectedProject={selectedProject}
-              provider={provider}
+  return (
+    <div
+      ref={rootRef}
+      data-open={showChildren ? 'true' : 'false'}
+      data-sticky={sticky ? 'true' : undefined}
+      data-running={hasRunningChild ? 'true' : undefined}
+      className="k-tcc-group chat-message tool px-3 sm:px-0"
+      data-message-timestamp={group.timestamp || undefined}
+    >
+      {/* Direct button child preserves `.chat-message.tool > button[aria-expanded]`, sticking only when tall */}
+      {isActivitySummary ? (
+        <button
+          ref={headerRef}
+          type="button"
+          data-sticky-header={sticky ? 'true' : undefined}
+          data-stuck={stuck ? 'true' : undefined}
+          className={`group/grp k-disclosure-head k-hover-wash inline-flex w-full max-w-full items-center gap-2 rounded-[9px] px-2 -ml-2 text-left text-[13px] text-foreground/65 transition-colors sm:w-auto ${
+            sticky
+              ? `sticky top-0 z-10 w-full rounded-none bg-background/95 backdrop-blur-sm sm:w-full ${
+                  stuck ? 'shadow-[inset_0_-0.5px_0_var(--k-line-strong)]' : ''
+                }`
+              : ''
+          }`}
+          onClick={handleToggle}
+          aria-expanded={isExpanded}
+        >
+          <span className="flex flex-shrink-0 items-center -space-x-1">
+            {stackedIcons.map((item) => (
+              <span
+                key={item.key}
+                className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] bg-[var(--k-surface-card)] text-[10px] font-medium text-foreground/65 shadow-[var(--k-card-shadow)]"
+              >
+                {item.glyph}
+              </span>
+            ))}
+          </span>
+          {hasRunningChild && (
+            <span
+              className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-[var(--k-fox)] shadow-[0_0_0_3px_rgba(242,88,27,0.18)]"
+              aria-hidden
             />
-          ))}
-        </div>
+          )}
+          <span className={`min-w-0 flex-1 truncate font-normal ${hasRunningChild ? 'k-text-glint' : ''}`}>
+            {collapsedSummary}
+          </span>
+          {!hasRunningChild && group.lastThoughtTitle && (
+            <span
+              dir="auto"
+              title={group.lastThoughtTitle}
+              className="hidden min-w-0 max-w-[38%] truncate text-[12px] text-foreground/40 sm:inline"
+            >
+              · {group.lastThoughtTitle}
+            </span>
+          )}
+          <ChevronRight
+            className={`k-disclosure-chevron ml-auto h-3.5 w-3.5 flex-shrink-0 text-foreground/40 transition-transform duration-200 sm:ml-0 ${
+              isExpanded ? 'rotate-90 opacity-85' : ''
+            }`}
+            aria-hidden
+          />
+        </button>
+      ) : (
+        <button
+          ref={headerRef}
+          type="button"
+          data-sticky-header={sticky ? 'true' : undefined}
+          data-stuck={stuck ? 'true' : undefined}
+          className={`group/grp k-disclosure-head k-hover-wash inline-flex w-full max-w-full items-center gap-2 rounded-[9px] px-2 -ml-2 text-left text-[13px] text-foreground/65 transition-colors sm:w-auto ${
+            sticky
+              ? `sticky top-0 z-10 w-full rounded-none bg-background/95 backdrop-blur-sm sm:w-full ${
+                  stuck ? 'shadow-[inset_0_-0.5px_0_var(--k-line-strong)]' : ''
+                }`
+              : ''
+          }`}
+          onClick={handleToggle}
+          aria-expanded={isExpanded}
+        >
+          <span className={`${iconClass} flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded-[5px] bg-[var(--k-surface-card)] text-[10.5px] font-medium shadow-[var(--k-card-shadow)]`}>
+            {icon}
+          </span>
+          <span className={`min-w-0 flex-shrink-0 font-normal text-foreground/85 ${hasRunningChild ? 'k-text-glint' : ''}`}>
+            {label}
+          </span>
+          <span className="flex-shrink-0 rounded-full bg-black/[0.055] px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-foreground/55 dark:bg-white/[0.09]">
+            {group.messages.length}
+          </span>
+          {collapsedSummary && (
+            <span className={`min-w-0 flex-1 truncate font-mono text-[12px] text-foreground/45 ${hasRunningChild ? 'k-text-glint' : ''}`}>
+              {collapsedSummary}
+            </span>
+          )}
+          {groupDiffStats && <DiffStatsBadge stats={groupDiffStats} className="ml-auto pl-1.5" />}
+          <ChevronRight
+            className={`k-disclosure-chevron h-3.5 w-3.5 flex-shrink-0 text-foreground/40 transition-transform duration-200 ${
+              isExpanded ? 'rotate-90 opacity-85' : ''
+            }`}
+            aria-hidden
+          />
+        </button>
       )}
+
+      <div
+        data-open={showChildren ? 'true' : 'false'}
+        aria-hidden={!showChildren || undefined}
+        className="k-tcc-body"
+      >
+        <div className="k-tcc-clip">
+          {hasOpened && (
+            <div
+              ref={contentRef}
+              className="k-step-rail relative ml-2 mt-1 space-y-1.5 pl-4 sm:space-y-2"
+            >
+              {group.messages.map((message, index) => {
+                const dotState = getStepDotState(message);
+                return (
+                  <div
+                    key={messageKeys[index]}
+                    data-step-state={dotState}
+                    className="k-step-item relative min-w-0"
+                  >
+                    <span className="k-step-dot" aria-hidden="true" />
+                    <MessageComponent
+                      message={message}
+                      prevMessage={index > 0 ? group.messages[index - 1] : prevMessage}
+                      createDiff={createDiff}
+                      onFileOpen={onFileOpen}
+                      onShowSettings={onShowSettings}
+                      onGrantToolPermission={onGrantToolPermission}
+                      showRawParameters={showRawParameters}
+                      showThinking={isActivitySummary ? true : showThinking}
+                      selectedProject={selectedProject}
+                      provider={provider}
+                      inRail
+                    />
+                  </div>
+                );
+              })}
+
+              {/* Kettu .ui-tcc-group__foot: collapse long groups from the bottom with anchor preservation */}
+              {showBottomFooter && (
+                <div className="border-t border-black/[0.06] pt-1.5 dark:border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={collapseWithAnchor}
+                    className="k-disclosure-foot-btn k-hover-wash inline-flex min-h-[32px] items-center gap-1.5 rounded-[7px] px-2 -ml-1.5 text-[12px] font-medium text-foreground/50 transition-colors hover:text-foreground"
+                  >
+                    <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+                    <span>收起 {group.messages.length} 步</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -167,11 +369,8 @@ function ToolGroupContainer({
 /**
  * Memoized for the transcript re-renders that are not message changes — the
  * pane re-renders when isProcessing or the activity indicator flips, and on
- * every 100ms stream tick, and the group is unchanged then.
- *
- * Bailing out depends on two identities the pane keeps stable on its side:
- * `group`, which groupConsecutiveTools reuses while the run's rows are
- * unchanged, and `getMessageKey`, a module-level function. Adding a prop
- * rebuilt per render here would cost every group on screen a render per tick.
+ * every stream tick. `group` keeps its identity across ticks while this run's
+ * rows are unchanged (see toolGrouping's cache), and `prevMessage` only
+ * changes for the group whose predecessor changed.
  */
 export default memo(ToolGroupContainer);

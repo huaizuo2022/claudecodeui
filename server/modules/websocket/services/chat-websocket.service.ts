@@ -233,6 +233,42 @@ function readVerifiedAttachments(clientOptions: AnyRecord): ChatAttachmentDescri
 }
 
 /**
+ * Hook registered by higher-level modules (such as Bots) to enrich runtime
+ * options — injecting systemPromptAppend, scoped HTTP MCP servers, or defaults
+ * — right before a turn executes, without creating a circular module import.
+ *
+ * Consumed by `server/index.ts` and `server/modules/bots`.
+ */
+export type RuntimeOptionsEnricher = (context: {
+  sessionId: string;
+  provider: LLMProvider;
+  providerSessionId: string | null;
+  command: string;
+  runtimeOptions: AnyRecord;
+}) => Promise<{
+  command?: string;
+  runtimeOptions?: AnyRecord;
+} | void> | {
+  command?: string;
+  runtimeOptions?: AnyRecord;
+} | void;
+
+const runtimeOptionsEnrichers: RuntimeOptionsEnricher[] = [];
+
+/**
+ * Registers a turn-level runtime options enricher.
+ *
+ * Consumed by `server/index.ts` to connect `botsService.enrichRuntimeOptions`.
+ */
+export function registerRuntimeOptionsEnricher(enricher: RuntimeOptionsEnricher): () => void {
+  runtimeOptionsEnrichers.push(enricher);
+  return () => {
+    const idx = runtimeOptionsEnrichers.indexOf(enricher);
+    if (idx >= 0) runtimeOptionsEnrichers.splice(idx, 1);
+  };
+}
+
+/**
  * Registers the run and hands the turn to the provider runtime.
  *
  * `extraRuntimeOptions` is how an edited message asks the provider to resume
@@ -281,7 +317,8 @@ async function dispatchRun(
   // Brand-new sessions have no provider id yet, so the runtime starts fresh
   // and announces one, which the gateway writer captures and maps back to the
   // app session id.
-  const runtimeOptions: AnyRecord = {
+  let effectiveCommand = command;
+  let effectiveRuntimeOptions: AnyRecord = {
     ...clientOptions,
     ...extraRuntimeOptions,
     // Attachments are re-validated server-side: only direct children of the
@@ -293,6 +330,26 @@ async function dispatchRun(
     cwd: clientOptions.cwd ?? session.project_path ?? undefined,
     projectPath: session.project_path ?? clientOptions.projectPath,
   };
+
+  for (const enricher of runtimeOptionsEnrichers) {
+    try {
+      const patched = await enricher({
+        sessionId,
+        provider,
+        providerSessionId: session.provider_session_id,
+        command: effectiveCommand,
+        runtimeOptions: effectiveRuntimeOptions,
+      });
+      if (patched?.command !== undefined) {
+        effectiveCommand = patched.command;
+      }
+      if (patched?.runtimeOptions) {
+        effectiveRuntimeOptions = { ...effectiveRuntimeOptions, ...patched.runtimeOptions };
+      }
+    } catch (enrichError) {
+      console.warn('[Chat] Runtime options enricher failed:', enrichError);
+    }
+  }
 
   let failure: string | null = null;
   try {
@@ -315,7 +372,7 @@ async function dispatchRun(
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
-    await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
+    await dependencies.runtime.run(provider, effectiveCommand, effectiveRuntimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
     console.error(`[Chat] Provider runtime "${provider}" failed`, { sessionId, error: failure });

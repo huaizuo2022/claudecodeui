@@ -26,7 +26,7 @@ export function ComposerMenuSurface({
       ref={menuRef}
       role="menu"
       aria-label={ariaLabel}
-      className="fixed z-[100] min-w-48 overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-xl"
+      className="k-surface-pop fixed z-[100] min-w-52 overflow-y-auto overscroll-contain rounded-[12px] p-1 text-popover-foreground"
       style={{
         right: anchor.right,
         bottom: anchor.bottom,
@@ -48,7 +48,7 @@ export function ComposerMenuHeading({ children }: { children: ReactNode }) {
 
 /** Used by chat's ComposerModelMenu to divide its model and effort sections. */
 export function ComposerMenuSeparator() {
-  return <div className="my-1 h-px bg-border" aria-hidden />;
+  return <div className="my-1 h-[0.5px] bg-black/[0.07] dark:bg-white/[0.09]" aria-hidden />;
 }
 
 /**

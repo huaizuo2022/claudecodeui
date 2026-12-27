@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
 import { useProjectsState } from '@/modules/project-workspace/hooks/useProjectsState';
-import type { IsSessionProcessing,ServerEvent } from '@/shared/types';
+import type { GetSessionActivity, IsSessionProcessing, ServerEvent } from '@/shared/types';
 
 type ProjectsState = ReturnType<typeof useProjectsState>;
 
@@ -54,6 +54,7 @@ type ProjectsStateProviderProps = {
   subscribe: (listener: (event: ServerEvent) => void) => () => void;
   isMobile: boolean;
   isSessionProcessing: IsSessionProcessing;
+  getSessionActivity?: GetSessionActivity;
 };
 
 const ProjectSidebarContext = createContext<ProjectSidebarState | null>(null);
@@ -70,6 +71,7 @@ export function ProjectsStateProvider({
   subscribe,
   isMobile,
   isSessionProcessing,
+  getSessionActivity,
 }: ProjectsStateProviderProps) {
   const state = useProjectsState({
     sessionId,
@@ -77,6 +79,7 @@ export function ProjectsStateProvider({
     subscribe,
     isMobile,
     isSessionProcessing,
+    getSessionActivity,
   });
 
   const sidebarState = useMemo<ProjectSidebarState>(

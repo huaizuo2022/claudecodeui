@@ -6,7 +6,6 @@ import type { ConfirmationRequest, FileStatusCode, GitDiffMap, GitStatusResponse
 import { getAllChangedFiles, hasChangedFiles } from '@/modules/git-panel/utils/gitPanelUtils';
 import CommitComposer from '@/modules/git-panel/changes/CommitComposer';
 import FileChangeList from '@/modules/git-panel/changes/FileChangeList';
-import FileStatusLegend from '@/modules/git-panel/changes/FileStatusLegend';
 
 type ChangesViewProps = {
   isMobile: boolean;
@@ -23,6 +22,7 @@ type ChangesViewProps = {
   onDeleteFile: (filePath: string) => Promise<void>;
   onStageFiles: (files: string[]) => Promise<boolean>;
   onUnstageFiles: (files: string[]) => Promise<boolean>;
+  onGenerateCommitMessage?: (files: string[]) => Promise<string | null>;
   onCommitChanges: (message: string, files: string[]) => Promise<boolean>;
   onRequestConfirmation: (request: ConfirmationRequest) => void;
   onExpandedFilesChange: (hasExpandedFiles: boolean) => void;
@@ -44,6 +44,7 @@ export default function ChangesView({
   onDeleteFile,
   onStageFiles,
   onUnstageFiles,
+  onGenerateCommitMessage,
   onCommitChanges,
   onRequestConfirmation,
   onExpandedFilesChange,
@@ -164,20 +165,31 @@ export default function ChangesView({
     [changedFiles, selectedFiles],
   );
 
+  const generateTargetFiles = useMemo(
+    () => (selectedFiles.size > 0 ? Array.from(selectedFiles) : changedFiles),
+    [changedFiles, selectedFiles],
+  );
+
+  const handleGenerateMessage = useCallback(async () => {
+    if (!onGenerateCommitMessage || generateTargetFiles.length === 0) {
+      return null;
+    }
+    return onGenerateCommitMessage(generateTargetFiles);
+  }, [generateTargetFiles, onGenerateCommitMessage]);
+
   return (
     <>
       <CommitComposer
         isMobile={isMobile}
         projectPath={projectPath}
         selectedFileCount={selectedFiles.size}
-        isHidden={hasExpandedFiles}
+        totalChangedFileCount={changedFiles.length}
+        isHidden={isMobile && hasExpandedFiles}
         onCommit={commitSelectedFiles}
-        onRequestConfirmation={onRequestConfirmation}
+        onGenerateMessage={onGenerateCommitMessage ? handleGenerateMessage : undefined}
       />
 
-      {!gitStatus?.error && <FileStatusLegend isMobile={isMobile} />}
-
-      <div className="flex-1 overflow-y-auto">
+      <div className="k-scroll-fade-y flex-1 overflow-y-auto">
         {isLoading ? (
           <div className="flex h-32 items-center justify-center">
             <RefreshCw className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -217,8 +229,8 @@ export default function ChangesView({
         ) : (
           <div className={isMobile ? 'pb-4' : ''}>
             {/* STAGED section */}
-            <div className="flex items-center justify-between border-b border-border/60 bg-muted/30 px-3 py-1.5">
-              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <div className="sticky top-0 z-[1] flex items-center justify-between border-b border-black/[0.06] bg-background/95 px-3 py-1.5 backdrop-blur-sm dark:border-white/[0.08]">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-foreground/50">
                 {t('git:changes.stagedCount', { n: selectedFiles.size })}
               </span>
               {selectedFiles.size > 0 && (
@@ -228,14 +240,14 @@ export default function ChangesView({
                     setSelectedFiles(new Set());
                     enqueueStageOp(() => onUnstageFiles(filesToUnstage));
                   }}
-                  className="text-xs text-primary transition-colors hover:text-primary/80"
+                  className="rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium text-foreground/60 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
                 >
                   {t('git:changes.unstageAll')}
                 </button>
               )}
             </div>
             {selectedFiles.size === 0 ? (
-              <div className="px-3 py-2 text-xs italic text-muted-foreground">{t('git:changes.noStagedFiles')}</div>
+              <div className="px-3 py-2 text-[12px] text-foreground/40">{t('git:changes.noStagedFiles')}</div>
             ) : (
               <FileChangeList
                 gitStatus={gitStatus}
@@ -254,8 +266,8 @@ export default function ChangesView({
             )}
 
             {/* CHANGES section */}
-            <div className="flex items-center justify-between border-b border-border/60 bg-muted/30 px-3 py-1.5">
-              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <div className="sticky top-0 z-[1] flex items-center justify-between border-y border-black/[0.06] bg-background/95 px-3 py-1.5 backdrop-blur-sm dark:border-white/[0.08]">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-foreground/50">
                 {t('git:changes.changesCount', { n: unstagedFiles.size })}
               </span>
               {unstagedFiles.size > 0 && (
@@ -265,14 +277,14 @@ export default function ChangesView({
                     setSelectedFiles(new Set(changedFiles));
                     enqueueStageOp(() => onStageFiles(filesToStage));
                   }}
-                  className="text-xs text-primary transition-colors hover:text-primary/80"
+                  className="rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium text-foreground/60 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
                 >
                   {t('git:changes.stageAll')}
                 </button>
               )}
             </div>
             {unstagedFiles.size === 0 ? (
-              <div className="px-3 py-2 text-xs italic text-muted-foreground">{t('git:changes.allStaged')}</div>
+              <div className="px-3 py-2 text-[12px] text-foreground/40">{t('git:changes.allStaged')}</div>
             ) : (
               <FileChangeList
                 gitStatus={gitStatus}

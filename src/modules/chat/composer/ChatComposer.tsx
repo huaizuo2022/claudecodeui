@@ -15,7 +15,7 @@ import { EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIco
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
-import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, PendingSteer, QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption } from '@/shared/types';
+import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, PendingSteer, QueuedDraft, ScheduledMessage, SlashCommand, SessionActivity, PendingPermissionRequest, PermissionMode, ProviderModelOption, TurnPhaseSnapshot } from '@/shared/types';
 import {
   PromptInput,
   PromptInputHeader,
@@ -41,6 +41,11 @@ import { ScheduledMessageList } from '@/modules/chat/composer/ScheduledMessageLi
 import ComposerModelMenu from '@/modules/chat/composer/ComposerModelMenu';
 import ComposerPermissionMenu from '@/modules/chat/composer/ComposerPermissionMenu';
 import ComposerSendMenu from '@/modules/chat/composer/ComposerSendMenu';
+import PromptStashPopover from '@/modules/chat/composer/PromptStashPopover';
+
+const MIN_MANUAL_TEXTAREA_HEIGHT = 76;
+const MAX_MANUAL_TEXTAREA_HEIGHT = 480;
+const KEYBOARD_GRIP_STEP = 28;
 
 type MentionableFile = {
   name: string;
@@ -59,6 +64,8 @@ type ChatComposerProps = {
   ) => void;
   handleGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
   activity: SessionActivity | null;
+  /** Semantic turn phase snapshot for Kettu-style 3x3 phase dots & thinking token readout. */
+  turnPhase?: TurnPhaseSnapshot;
   isLoading: boolean;
   onAbortSession: () => void;
   /** Whether the viewed session can currently be interrupted; threaded to the send menu's Stop row, which otherwise looks actionable while `onAbortSession` already no-ops. Defaults to true so existing callers and tests, which never had a non-interruptible turn, keep working. */
@@ -138,6 +145,8 @@ type ChatComposerProps = {
   placeholder: string;
   isTextareaExpanded: boolean;
   sendByCtrlEnter?: boolean;
+  /** Optional direct setter used by Prompt Stash to stash or swap drafts cleanly. */
+  onReplaceInput?: (nextText: string) => void;
 };
 
 /**
@@ -150,6 +159,7 @@ export default function ChatComposer({
   handlePermissionDecision,
   handleGrantToolPermission,
   activity,
+  turnPhase,
   isLoading,
   onAbortSession,
   canAbortSession = true,
@@ -220,10 +230,65 @@ export default function ChatComposer({
   placeholder,
   isTextareaExpanded,
   sendByCtrlEnter,
+  onReplaceInput,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
   const fileDropdownRef = useRef<HTMLDivElement | null>(null);
   const selectedFileRef = useRef<HTMLDivElement | null>(null);
+  // Holds optional user-dragged composer textarea height (null falls back to auto-grow).
+  const [manualHeight, setManualHeight] = useState<number | null>(null);
+  // Highlights Kettu's top composer resize grip pill while pointer drag is active.
+  const [isGripDragging, setIsGripDragging] = useState(false);
+
+  const handleGripPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const startY = event.clientY;
+    const startHeight = manualHeight ?? (textareaRef.current?.offsetHeight || 88);
+    setIsGripDragging(true);
+    document.body.style.userSelect = 'none';
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const next = Math.round(
+        Math.min(MAX_MANUAL_TEXTAREA_HEIGHT, Math.max(MIN_MANUAL_TEXTAREA_HEIGHT, startHeight + (startY - moveEvent.clientY))),
+      );
+      setManualHeight(next);
+    };
+
+    const onUp = () => {
+      setIsGripDragging(false);
+      document.body.style.userSelect = '';
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
+      if (target.hasPointerCapture(event.pointerId)) {
+        target.releasePointerCapture(event.pointerId);
+      }
+    };
+
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
+  }, [manualHeight, textareaRef]);
+
+  const handleGripKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setManualHeight(null);
+      return;
+    }
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const current = manualHeight ?? (textareaRef.current?.offsetHeight || 88);
+    const step = (event.shiftKey ? 3 : 1) * KEYBOARD_GRIP_STEP;
+    const next = Math.min(
+      MAX_MANUAL_TEXTAREA_HEIGHT,
+      Math.max(MIN_MANUAL_TEXTAREA_HEIGHT, current + (event.key === 'ArrowUp' ? step : -step)),
+    );
+    setManualHeight(next);
+  }, [manualHeight, textareaRef]);
   const commandMenuPosition = useMemo(() => {
     if (!isCommandMenuOpen) {
       return { top: 0, left: 16, bottom: 90 };
@@ -309,7 +374,12 @@ export default function ChatComposer({
         // content box, so the tabs line up with the input's edges at every pane width.
         <div className="pointer-events-none absolute inset-x-2 bottom-full z-10 translate-y-px bg-transparent sm:inset-x-4">
           <div className="chat-content-width mx-auto">
-            <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
+            <ActivityIndicator
+              activity={activity}
+              turnPhase={turnPhase}
+              onAbort={onAbortSession}
+              isInputFocused={isInputFocused}
+            />
           </div>
         </div>
       )}
@@ -382,16 +452,16 @@ export default function ChatComposer({
         {showFileDropdown && filteredFiles.length > 0 && (
           <div
             ref={fileDropdownRef}
-            className="absolute bottom-full left-0 right-0 z-50 mb-2 max-h-48 overflow-y-auto rounded-xl border border-border/50 bg-card/95 shadow-lg backdrop-blur-md"
+            className="k-surface-pop k-scroll-fade-y absolute bottom-full left-0 right-0 z-50 mb-2 max-h-56 overflow-y-auto rounded-[12px] p-1"
           >
             {filteredFiles.map((file, index) => (
               <div
                 key={file.path}
                 ref={index === selectedFileIndex ? selectedFileRef : undefined}
-                className={`cursor-pointer touch-manipulation border-b border-border/30 px-4 py-3 last:border-b-0 ${
+                className={`flex cursor-pointer touch-manipulation items-baseline justify-between gap-3 rounded-[7px] px-2.5 py-1.5 transition-colors ${
                   index === selectedFileIndex
-                    ? 'bg-primary/8 text-primary'
-                    : 'text-foreground hover:bg-accent/50'
+                    ? 'bg-black/[0.06] text-foreground dark:bg-white/[0.10]'
+                    : 'text-foreground/85 hover:bg-black/[0.035] dark:hover:bg-white/[0.05]'
                 }`}
                 onMouseDown={(event) => {
                   event.preventDefault();
@@ -403,8 +473,8 @@ export default function ChatComposer({
                   onSelectFile(file);
                 }}
               >
-                <div className="text-sm font-medium">{file.name}</div>
-                <div className="font-mono text-xs text-muted-foreground">{file.path}</div>
+                <span className="truncate text-[13px] font-medium">{file.name}</span>
+                <span className="truncate font-mono text-[11px] text-foreground/45">{file.path}</span>
               </div>
             ))}
           </div>
@@ -420,227 +490,250 @@ export default function ChatComposer({
           frequentCommands={frequentCommands}
         />
 
-        <PromptInput
-          onSubmit={onSubmit as (event: FormEvent<HTMLFormElement>) => void}
-          status={isLoading ? 'streaming' : 'ready'}
-          className={[
-            isTextareaExpanded ? 'chat-input-expanded' : '',
-            hasActivityIndicator ? 'rounded-t-none' : '',
-          ].filter(Boolean).join(' ')}
-          {...getRootProps()}
-        >
-          {isDragActive && (
-            <div className="absolute inset-0 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/50 bg-primary/15">
-              <div className="rounded-xl border border-border/30 bg-card p-4 shadow-lg">
-                <svg className="mx-auto mb-2 h-8 w-8 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-                  />
-                </svg>
-                <p className="text-sm font-medium">Drop files here</p>
-              </div>
-            </div>
-          )}
-
-          {(attachmentRejections.length > 0 || attachedFiles.length > 0) && (
-            <PromptInputHeader className="flex flex-col gap-2">
-              <AttachmentRejectionNotice
-                rejections={attachmentRejections}
-                onDismiss={onDismissAttachmentRejections}
-              />
-              {attachedFiles.length > 0 && (
-                <div className="rounded-xl bg-muted/40 p-2">
-                  <div className="flex flex-wrap gap-2">
-                    {attachedFiles.map((file, index) => (
-                      <ComposerAttachment
-                        key={`${file.name}-${file.lastModified}-${index}`}
-                        file={file}
-                        onRemove={() => onRemoveAttachment(index)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-            </PromptInputHeader>
-          )}
-
-          <input {...getInputProps()} />
-
-          <PromptInputBody>
-            <div ref={inputHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
-              <div className="chat-input-placeholder block w-full whitespace-pre-wrap break-words px-4 py-2 text-sm leading-6 text-transparent">
-                {renderInputWithMentions(input)}
-              </div>
-            </div>
-
-            <PromptInputTextarea
-              ref={textareaRef}
-              dir="auto"
-              value={input}
-              onChange={onInputChange}
-              onClick={onTextareaClick}
-              onKeyDown={onTextareaKeyDown}
-              onPaste={onTextareaPaste}
-              onScroll={(event) => onTextareaScrollSync(event.target as HTMLTextAreaElement)}
-              onFocus={() => onInputFocusChange?.(true)}
-              onBlur={() => onInputFocusChange?.(false)}
-              onInput={onTextareaInput}
-              placeholder={placeholder}
-            />
-        </PromptInputBody>
-
-        <PromptInputFooter className="flex-wrap gap-y-1">
-          <PromptInputTools className="min-w-0">
-            <PromptInputButton
-              tooltip={{ content: t('input.attachFiles') }}
-              onClick={openAttachmentPicker}
-              aria-label={t('input.attachFiles')}
-            >
-              <PaperclipIcon />
-            </PromptInputButton>
-
-            {onVoiceTranscript && voiceAvailable && (
-              <VoiceInputButton state={voiceState} onToggle={voiceToggle} errorMsg={voiceError} />
-            )}
-
-            <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
-
-            {onClearContext && (
-              <PromptInputButton
-                tooltip={{ content: t('misc.clearContext') }}
-                onClick={onClearContext}
-                // A running turn is still writing to the context being cleared.
-                disabled={isLoading}
-                aria-label={t('misc.clearContext')}
-              >
-                <EraserIcon />
-              </PromptInputButton>
-            )}
-
-            <PromptInputButton
-              tooltip={{ content: t('input.showAllCommands') }}
-              onClick={onToggleCommandMenu}
-              className="relative"
-            >
-              <MessageSquareIcon />
-              {slashCommandsCount > 0 && (
-                <span
-                  className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground"
-                >
-                  {slashCommandsCount}
-                </span>
-              )}
-            </PromptInputButton>
-
-            {hasInput && (
-              <PromptInputButton
-                tooltip={{ content: t('input.clearInput', { defaultValue: 'Clear input' }) }}
-                onClick={onClearInput}
-                className="hidden sm:flex"
-              >
-                <XIcon />
-              </PromptInputButton>
-            )}
-
-          </PromptInputTools>
-
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <ScheduleMessagePopover
-              disabled={!input.trim()}
-              onSchedule={onScheduleMessage}
-            />
-
-            <ComposerModelMenu
-              effort={effort}
-              effortOptions={availableEffortOptions}
-              onSelectEffort={onSelectEffort}
-              model={model}
-              modelOptions={availableModelOptions}
-              onSelectModel={onSelectModel}
-              modelsLoading={modelsLoading}
-            />
-
-            <ComposerPermissionMenu
-              permissionMode={permissionMode}
-              permissionModes={availablePermissionModes}
-              onSelectPermissionMode={onSelectPermissionMode}
-              providerLabel={providerLabel}
-            />
-
-            {(isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
-              // The caret-trigger menu only replaces the plain button when there is
-              // something to send: an empty composer during a turn keeps the
-              // one-tap ■ Stop below, and an empty composer during background
-              // work keeps the plain disabled ↑, exactly as on `main`.
-              <ComposerSendMenu
-                state={isLoading ? 'responding' : 'background'}
-                hasInput={hasAnyInput}
-                hasText={Boolean(input.trim())}
-                canAbortSession={canAbortSession}
-                supportsSideQuestions={supportsSideQuestions}
-                supportsSteering={supportsSteering}
-                sendByCtrlEnter={sendByCtrlEnter}
-                onSelect={(choice) => {
-                  if (choice === 'stop') {
-                    onAbortSession();
-                    return;
-                  }
-                  onSendMenuChoice?.(choice);
-                }}
-              />
-            ) : (
-              <PromptInputSubmit
-                onClick={
-                  isTranscribing
-                    ? undefined
-                    : isLoading && !isRecording
-                      ? onAbortSession
-                      : isRecording
-                        ? (e: MouseEvent<HTMLButtonElement>) => {
-                            e.preventDefault();
-                            voiceStop({ send: true });
-                          }
-                        : undefined
-                }
-                disabled={
-                  // Transcribing shows the same spinner as a running turn, but it
-                  // is not a turn: disable the button so a tap cannot reach
-                  // `onAbortSession` and end an unrelated in-flight turn.
-                  isTranscribing
-                    ? true
-                    : isLoading
-                      // With an empty composer this button is the one-tap Stop
-                      // (see `onClick` above), so it disables on `canAbortSession`
-                      // exactly like the send menu's Stop row does. Recording
-                      // keeps its own voice-stop behavior either way.
-                      ? !isRecording && !canAbortSession
-                      : isRecording
-                        ? false
-                        : !hasAnyInput
-                }
-                aria-label={submitAriaLabel}
-                title={submitAriaLabel}
-                className="h-10 w-10 sm:h-10 sm:w-10"
-              >
-                {isTranscribing ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : undefined}
-              </PromptInputSubmit>
-            )}
-          </div>
-
+        {/* Kettu two-layer nested composer: outer soft-gray tray wrapping the crisp writing card */}
+        <div className={`k-composer-tray ${hasActivityIndicator ? 'rounded-t-none' : ''}`}>
+          {/* Hidden top drag handle to manually resize composer height (double-click resets) */}
           <div
-            className={`order-last hidden basis-full px-2 text-center text-xs leading-4 text-muted-foreground/50 transition-opacity duration-200 lg:block ${
-              input.trim() && !canQueueDraft ? 'opacity-0' : 'opacity-100'
-            }`}
+            role="separator"
+            tabIndex={0}
+            aria-orientation="horizontal"
+            aria-label="调整输入框高度"
+            aria-valuenow={manualHeight ?? undefined}
+            title="向上拖动调高输入框 · 双击重置"
+            data-dragging={isGripDragging ? 'true' : undefined}
+            className="k-prompt-grip"
+            onPointerDown={handleGripPointerDown}
+            onDoubleClick={() => setManualHeight(null)}
+            onKeyDown={handleGripKeyDown}
+          />
+
+          <PromptInput
+            onSubmit={onSubmit as (event: FormEvent<HTMLFormElement>) => void}
+            status={isLoading ? 'streaming' : 'ready'}
+            className={[
+              isTextareaExpanded ? 'chat-input-expanded' : '',
+              hasActivityIndicator ? 'rounded-t-none' : '',
+            ].filter(Boolean).join(' ')}
+            {...getRootProps()}
           >
-            {submitHint}
+            {isDragActive && (
+              <div className="absolute inset-0 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/50 bg-primary/15">
+                <div className="k-surface-pop rounded-xl p-4">
+                  <svg className="mx-auto mb-2 h-8 w-8 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
+                    />
+                  </svg>
+                  <p className="text-sm font-medium">Drop files here</p>
+                </div>
+              </div>
+            )}
+
+            {(attachmentRejections.length > 0 || attachedFiles.length > 0) && (
+              <PromptInputHeader className="flex flex-col gap-2">
+                <AttachmentRejectionNotice
+                  rejections={attachmentRejections}
+                  onDismiss={onDismissAttachmentRejections}
+                />
+                {attachedFiles.length > 0 && (
+                  <div className="rounded-xl bg-black/[0.03] p-2 dark:bg-white/[0.04]">
+                    <div className="flex flex-wrap gap-2">
+                      {attachedFiles.map((file, index) => (
+                        <ComposerAttachment
+                          key={`${file.name}-${file.lastModified}-${index}`}
+                          file={file}
+                          onRemove={() => onRemoveAttachment(index)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </PromptInputHeader>
+            )}
+
+            <input {...getInputProps()} />
+
+            <PromptInputBody>
+              {/* Exact padding, font-size, and line-height match PromptInputTextarea so @mentions align pixel-perfectly */}
+              <div ref={inputHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
+                <div className="chat-input-placeholder block w-full whitespace-pre-wrap break-words px-4 pb-2 pt-3.5 text-[length:var(--airhelm-chat-font-size,15px)] leading-[1.58] text-transparent">
+                  {renderInputWithMentions(input)}
+                </div>
+              </div>
+
+              <PromptInputTextarea
+                ref={textareaRef}
+                dir="auto"
+                value={input}
+                style={manualHeight !== null ? { height: manualHeight, maxHeight: MAX_MANUAL_TEXTAREA_HEIGHT } : undefined}
+                onChange={onInputChange}
+                onClick={onTextareaClick}
+                onKeyDown={onTextareaKeyDown}
+                onPaste={onTextareaPaste}
+                onScroll={(event) => onTextareaScrollSync(event.target as HTMLTextAreaElement)}
+                onFocus={() => onInputFocusChange?.(true)}
+                onBlur={() => onInputFocusChange?.(false)}
+                onInput={onTextareaInput}
+                placeholder={placeholder}
+              />
+            </PromptInputBody>
+
+            <PromptInputFooter className="flex-wrap gap-y-1">
+              <PromptInputTools className="min-w-0">
+                <PromptInputButton
+                  tooltip={{ content: t('input.attachFiles') }}
+                  onClick={openAttachmentPicker}
+                  aria-label={t('input.attachFiles')}
+                >
+                  <PaperclipIcon />
+                </PromptInputButton>
+
+                {onVoiceTranscript && voiceAvailable && (
+                  <VoiceInputButton state={voiceState} onToggle={voiceToggle} errorMsg={voiceError} />
+                )}
+
+                <PromptInputButton
+                  tooltip={{ content: t('input.showAllCommands') }}
+                  onClick={onToggleCommandMenu}
+                  className="relative"
+                >
+                  <MessageSquareIcon />
+                  {slashCommandsCount > 0 && (
+                    <span
+                      className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-foreground/80 px-0.5 text-[9px] font-medium text-background"
+                    >
+                      {slashCommandsCount}
+                    </span>
+                  )}
+                </PromptInputButton>
+
+                {hasInput && (
+                  <PromptInputButton
+                    tooltip={{ content: t('input.clearInput', { defaultValue: 'Clear input' }) }}
+                    onClick={onClearInput}
+                    className="hidden sm:flex"
+                  >
+                    <XIcon />
+                  </PromptInputButton>
+                )}
+              </PromptInputTools>
+
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                <ScheduleMessagePopover
+                  disabled={!input.trim()}
+                  onSchedule={onScheduleMessage}
+                />
+
+                <ComposerModelMenu
+                  effort={effort}
+                  effortOptions={availableEffortOptions}
+                  onSelectEffort={onSelectEffort}
+                  model={model}
+                  modelOptions={availableModelOptions}
+                  onSelectModel={onSelectModel}
+                  modelsLoading={modelsLoading}
+                />
+
+                <ComposerPermissionMenu
+                  permissionMode={permissionMode}
+                  permissionModes={availablePermissionModes}
+                  onSelectPermissionMode={onSelectPermissionMode}
+                  providerLabel={providerLabel}
+                />
+
+                {(isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
+                  // The caret-trigger menu only replaces the plain button when there is
+                  // something to send: an empty composer during a turn keeps the
+                  // one-tap ■ Stop below, and an empty composer during background
+                  // work keeps the plain disabled ↑, exactly as on `main`.
+                  <ComposerSendMenu
+                    state={isLoading ? 'responding' : 'background'}
+                    hasInput={hasAnyInput}
+                    hasText={Boolean(input.trim())}
+                    canAbortSession={canAbortSession}
+                    supportsSideQuestions={supportsSideQuestions}
+                    supportsSteering={supportsSteering}
+                    sendByCtrlEnter={sendByCtrlEnter}
+                    onSelect={(choice) => {
+                      if (choice === 'stop') {
+                        onAbortSession();
+                        return;
+                      }
+                      onSendMenuChoice?.(choice);
+                    }}
+                  />
+                ) : (
+                  <PromptInputSubmit
+                    onClick={
+                      isTranscribing
+                        ? undefined
+                        : isLoading && !isRecording
+                          ? onAbortSession
+                          : isRecording
+                            ? (e: MouseEvent<HTMLButtonElement>) => {
+                                e.preventDefault();
+                                voiceStop({ send: true });
+                              }
+                            : undefined
+                    }
+                    disabled={
+                      // Transcribing shows the same spinner as a running turn, but it
+                      // is not a turn: disable the button so a tap cannot reach
+                      // `onAbortSession` and end an unrelated in-flight turn.
+                      isTranscribing
+                        ? true
+                        : isLoading
+                          // With an empty composer this button is the one-tap Stop
+                          // (see `onClick` above), so it disables on `canAbortSession`
+                          // exactly like the send menu's Stop row does. Recording
+                          // keeps its own voice-stop behavior either way.
+                          ? !isRecording && !canAbortSession
+                          : isRecording
+                            ? false
+                            : !hasAnyInput
+                    }
+                    aria-label={submitAriaLabel}
+                    title={submitAriaLabel}
+                  >
+                    {isTranscribing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : undefined}
+                  </PromptInputSubmit>
+                )}
+              </div>
+            </PromptInputFooter>
+          </PromptInput>
+
+          {/* Kettu bottom gray tray: context usage meter, clear context, send hint & Prompt Stash */}
+          <div className="k-composer-tray-foot flex h-8 items-center justify-between gap-2 px-2.5 text-[11.5px] text-foreground/45">
+            <div className="flex min-w-0 items-center gap-1">
+              <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
+              {onClearContext && (
+                <button
+                  type="button"
+                  onClick={onClearContext}
+                  disabled={isLoading}
+                  aria-label={t('misc.clearContext')}
+                  title={t('misc.clearContext')}
+                  className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] text-foreground/45 transition-colors hover:bg-black/[0.045] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.07]"
+                >
+                  <EraserIcon className="h-3 w-3" />
+                  <span className="hidden sm:inline">清空上下文</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-shrink-0 items-center gap-1.5">
+              <span className="hidden truncate text-[11px] text-foreground/35 lg:inline">
+                {submitHint}
+              </span>
+              <PromptStashPopover currentInput={input} onReplaceInput={onReplaceInput} />
+            </div>
           </div>
-        </PromptInputFooter>
-      </PromptInput>
+        </div>
       </div>}
     </div>
   );

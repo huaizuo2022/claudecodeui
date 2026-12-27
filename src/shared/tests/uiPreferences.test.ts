@@ -32,6 +32,7 @@ const baseline = (): UiPreferences => readStoredUiPreferences();
 
 test('a fresh install gets the documented defaults', () => {
   assert.deepEqual(readStoredUiPreferences(), {
+    hideToolActivity: true,
     showRawParameters: false,
     showThinking: true,
     sendByCtrlEnter: false,

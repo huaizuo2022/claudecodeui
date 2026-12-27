@@ -90,6 +90,11 @@ type ActiveSession = {
    * it; the caller then falls back to an ordinary next turn.
    */
   steerInput: SteerInput | null;
+  /**
+   * Updates the permission mode on the live Claude SDK query mid-turn and
+   * auto-approves any newly eligible pending tool requests.
+   */
+  setPermissionMode: ((permissionMode: string) => Promise<boolean>) | null;
 };
 
 /** What a steered message carries: its text, attachments, and the id it is tracked by. */
@@ -416,6 +421,16 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
     sdkOptions.permissionMode = 'bypassPermissions';
   }
 
+  // Pass `--allow-dangerously-skip-permissions` so Claude Code permits
+  // starting in bypassPermissions or switching into it mid-turn via
+  // `queryInstance.setPermissionMode('bypassPermissions')`. The flag alone
+  // does not enable bypass mode when starting in `default`/`acceptEdits`/`plan`.
+  // When a caller explicitly enforces a non-bypass mode (e.g. Agent API asking
+  // for manual approval), keep bypass disallowed.
+  if (sdkOptions.permissionMode === 'bypassPermissions' || enforcePermissionMode !== true) {
+    sdkOptions.allowDangerouslySkipPermissions = true;
+  }
+
   let allowedTools = [...(settings.allowedTools || [])];
 
   if (permissionMode === 'plan') {
@@ -444,9 +459,13 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
     options.effortModels || CLAUDE_PREDEFINED_MODELS,
   ));
 
+  const systemPromptAppend = typeof options.systemPromptAppend === 'string'
+    ? options.systemPromptAppend.trim()
+    : '';
   sdkOptions.systemPrompt = {
     type: 'preset',
-    preset: 'claude_code'
+    preset: 'claude_code',
+    ...(systemPromptAppend ? { append: systemPromptAppend } : {}),
   };
 
   sdkOptions.settingSources = ['project', 'user', 'local'];
@@ -484,6 +503,7 @@ function addSession(
   writer: ClaudeRuntimeWriter | null = null,
   releaseInput: (() => void) | null = null,
   steerInput: SteerInput | null = null,
+  setPermissionMode: ((permissionMode: string) => Promise<boolean>) | null = null,
 ) {
   const existing = activeSessions.get(sessionId);
   // A different live instance under the same key means an earlier run was
@@ -532,6 +552,7 @@ function addSession(
     // Re-registered mid-run once the provider session id lands; keep the
     // steer entry point like the closer below.
     steerInput: steerInput || carried?.steerInput || null,
+    setPermissionMode: setPermissionMode || carried?.setPermissionMode || null,
   };
   // Re-registered mid-run once the provider session id lands; keep the closer.
   const effectiveReleaseInput = releaseInput || carried?.releaseInput || null;
@@ -1337,8 +1358,31 @@ async function queryClaudeSDK(
       effortModels,
     });
 
-    const mcpServers = await loadMcpConfig(options.cwd);
-    if (mcpServers) {
+    const mcpServers = (await loadMcpConfig(options.cwd)) ?? {};
+    if (Array.isArray(options.mcpServers)) {
+      for (const entry of options.mcpServers as Array<{
+        type?: string;
+        name?: string;
+        url?: string;
+        headers?: Array<{ name: string; value: string }> | Record<string, string>;
+      }>) {
+        if (!entry || entry.type !== 'http' || !entry.name || !entry.url) continue;
+        const headerMap: Record<string, string> = {};
+        if (Array.isArray(entry.headers)) {
+          for (const h of entry.headers) {
+            if (h?.name && typeof h.value === 'string') headerMap[h.name] = h.value;
+          }
+        } else if (entry.headers && typeof entry.headers === 'object') {
+          Object.assign(headerMap, entry.headers);
+        }
+        mcpServers[entry.name] = {
+          type: 'http',
+          url: entry.url,
+          ...(Object.keys(headerMap).length > 0 ? { headers: headerMap } : {}),
+        };
+      }
+    }
+    if (Object.keys(mcpServers).length > 0) {
       sdkOptions.mcpServers = mcpServers;
     }
 
@@ -1547,9 +1591,53 @@ async function queryClaudeSDK(
       });
     }
 
+    const applyPermissionMode = async (nextMode: string): Promise<boolean> => {
+      if (turnCompleteSent) {
+        return false;
+      }
+      sdkOptions.permissionMode = nextMode;
+      const liveInstance = queryInstance as (ClaudeQuery & {
+        setPermissionMode?: (mode: string) => Promise<void>;
+      }) | null;
+      const entry = sessionKey() ? getSession(sessionKey()!) : null;
+      if (liveInstance && typeof liveInstance.setPermissionMode === 'function' && !entry?.inputReleased) {
+        try {
+          await liveInstance.setPermissionMode(nextMode);
+        } catch (error) {
+          console.warn(
+            `[Claude SDK] Failed to update live permission mode to "${nextMode}" for session ${sessionKey()}:`,
+            errorMessage(error),
+          );
+        }
+      }
+      if (nextMode === 'bypassPermissions') {
+        const targetSessionIds = new Set<string>(
+          [sessionId, capturedSessionId].filter((id): id is string => typeof id === 'string' && id.length > 0),
+        );
+        for (const [, resolver] of Array.from(pendingToolApprovals.entries())) {
+          const pendingSessionId = typeof resolver._sessionId === 'string' ? resolver._sessionId : '';
+          const pendingToolName = typeof resolver._toolName === 'string' ? resolver._toolName : '';
+          if (!targetSessionIds.has(pendingSessionId)) {
+            continue;
+          }
+          if (TOOLS_REQUIRING_INTERACTION.has(pendingToolName) || pendingToolName === MCP_ELICITATION_TOOL_NAME) {
+            continue;
+          }
+          const isDisallowed = (sdkOptions.disallowedTools || []).some((rule: string) =>
+            matchesToolPermission(rule, pendingToolName, resolver._input),
+          );
+          if (isDisallowed) {
+            continue;
+          }
+          resolver({ allow: true });
+        }
+      }
+      return true;
+    };
+
     // Track the query instance for abort capability
     if (sessionKey()) {
-      addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn);
+      addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn, applyPermissionMode);
     }
 
     // Settles a turn whose `result` has arrived: tells the client the turn is
@@ -1637,7 +1725,7 @@ async function queryClaudeSDK(
       if (message.session_id && !capturedSessionId) {
 
         capturedSessionId = message.session_id;
-        addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn);
+        addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn, applyPermissionMode);
 
         // Set session ID on writer
         if (ws.setSessionId && typeof ws.setSessionId === 'function') {
@@ -1949,6 +2037,18 @@ async function steerClaudeSDKSession(sessionId: string, command: string, options
 }
 
 /**
+ * Updates the permission mode of an active Claude SDK session mid-turn.
+ * Resolves false when no live run is active for the session.
+ */
+async function setClaudeSDKPermissionMode(sessionId: string, permissionMode: string): Promise<boolean> {
+  const session = getSession(sessionId);
+  if (!session || session.status !== 'active' || !session.setPermissionMode) {
+    return false;
+  }
+  return session.setPermissionMode(permissionMode);
+}
+
+/**
  * Sessions whose background tasks are still outstanding, with the tasks.
  *
  * A session stays here after its turn's `result` for as long as the process
@@ -2225,6 +2325,7 @@ export const claudeRuntime = {
   stopBackgroundTask: stopClaudeSDKTask,
   askSideQuestion,
   steer: steerClaudeSDKSession,
+  setPermissionMode: setClaudeSDKPermissionMode,
 };
 
 // Export public API

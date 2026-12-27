@@ -138,89 +138,91 @@ export default function GitPanelHeader({
 
   return (
     <>
-      {/* Branch row + action buttons */}
-      <div className={`flex items-center justify-between border-b border-border/60 ${isMobile ? 'px-3 py-2' : 'px-4 py-3'}`}>
+      {/* Branch row + Kettu hairline action buttons */}
+      <div className={`flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] ${isMobile ? 'px-3 py-2' : 'h-10 px-3'}`}>
         {/* Branch selector */}
-        <div className="relative" ref={dropdownRef}>
+        <div className="relative min-w-0" ref={dropdownRef}>
           <button
             onClick={() => setShowBranchDropdown((prev) => !prev)}
-            className={`flex items-center rounded-lg transition-colors hover:bg-accent ${isMobile ? 'space-x-1 px-2 py-1' : 'space-x-2 px-3 py-1.5'}`}
+            className={`flex max-w-full items-center rounded-[7px] transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.07] ${isMobile ? 'gap-1 px-2 py-1' : 'h-7 gap-1.5 px-2'}`}
           >
-            <GitBranch className={`text-muted-foreground ${isMobile ? 'h-3 w-3' : 'h-4 w-4'}`} />
-            <span className="flex items-center gap-1">
-              <span className={`font-medium ${isMobile ? 'text-xs' : 'text-sm'}`}>{currentBranch}</span>
+            <GitBranch className={`flex-shrink-0 text-foreground/50 ${isMobile ? 'h-3 w-3' : 'h-3.5 w-3.5'}`} />
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className={`truncate font-medium text-foreground ${isMobile ? 'text-xs' : 'text-[12.5px]'}`}>{currentBranch}</span>
               {remoteStatus?.hasRemote && (
-                <span className="flex items-center gap-0.5 text-xs">
+                <span className="flex flex-shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
                   {aheadCount > 0 && (
-                    <span className="text-green-600 dark:text-green-400" title={t('git:header.aheadTitle', { n: aheadCount })}>
+                    <span className="text-emerald-600 dark:text-emerald-400" title={t('git:header.aheadTitle', { n: aheadCount })}>
                       ↑{aheadCount}
                     </span>
                   )}
                   {behindCount > 0 && (
-                    <span className="text-primary" title={t('git:header.behindTitle', { n: behindCount })}>
+                    <span className="text-amber-600 dark:text-amber-400" title={t('git:header.behindTitle', { n: behindCount })}>
                       ↓{behindCount}
                     </span>
                   )}
                   {remoteStatus.isUpToDate && (
-                    <span className="text-muted-foreground" title={t('git:header.upToDate')}>✓</span>
+                    <span className="text-foreground/35" title={t('git:header.upToDate')}>✓</span>
                   )}
                 </span>
               )}
             </span>
-            <ChevronDown className={`h-3 w-3 text-muted-foreground transition-transform ${showBranchDropdown ? 'rotate-180' : ''}`} />
+            <ChevronDown className={`h-3 w-3 flex-shrink-0 text-foreground/45 transition-transform ${showBranchDropdown ? 'rotate-180' : ''}`} />
           </button>
 
           {showBranchDropdown && (
-            <div className="absolute left-0 top-full z-50 mt-1 w-64 overflow-hidden rounded-xl border border-border bg-card shadow-lg">
-              <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-                <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <div className="k-surface-pop absolute left-0 top-full z-50 mt-1.5 w-64 overflow-hidden rounded-[11px] p-1">
+              <div className="flex items-center gap-1.5 border-b border-black/[0.06] px-2 pb-1.5 pt-1 dark:border-white/[0.08]">
+                <Search className="h-3.5 w-3.5 shrink-0 text-foreground/40" />
                 <input
                   ref={branchSearchInputRef}
                   type="text"
                   value={branchSearchQuery}
                   onChange={(event) => setBranchSearchQuery(event.target.value)}
                   placeholder={t('git:header.searchBranches')}
-                  className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                  className="w-full bg-transparent text-[12.5px] text-foreground placeholder:text-foreground/40 focus:outline-none"
                 />
                 {branchSearchQuery && (
                   <button
                     onClick={() => setBranchSearchQuery('')}
-                    className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+                    className="shrink-0 text-foreground/45 transition-colors hover:text-foreground"
                     title={t('git:header.clearSearch')}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
-              <div className="max-h-64 overflow-y-auto py-1">
+              <div className="k-scroll-fade-y max-h-60 overflow-y-auto py-1">
                 {filteredBranches.length === 0 ? (
-                  <div className="px-4 py-3 text-center text-sm text-muted-foreground">{t('git:header.noMatchingBranches')}</div>
+                  <div className="px-3 py-3 text-center text-[12px] text-foreground/45">{t('git:header.noMatchingBranches')}</div>
                 ) : (
                   filteredBranches.map((branch) => (
                     <button
                       key={branch}
                       onClick={() => void handleSwitchBranch(branch)}
-                      className={`w-full px-4 py-2 text-left text-sm transition-colors hover:bg-accent ${
-                        branch === currentBranch ? 'bg-accent/50 text-foreground' : 'text-muted-foreground'
+                      className={`flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                        branch === currentBranch
+                          ? 'bg-black/[0.06] font-medium text-foreground dark:bg-white/[0.09]'
+                          : 'text-foreground/75 hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]'
                       }`}
                     >
-                      <span className="flex items-center space-x-2">
-                        {branch === currentBranch && <Check className="h-3 w-3 text-primary" />}
-                        <span className={branch === currentBranch ? 'font-medium' : ''}>{branch}</span>
+                      <span className="flex w-3.5 flex-shrink-0 items-center justify-center">
+                        {branch === currentBranch && <Check className="h-3 w-3 text-foreground" />}
                       </span>
+                      <span className="truncate">{branch}</span>
                     </button>
                   ))
                 )}
               </div>
-              <div className="border-t border-border py-1">
+              <div className="border-t border-black/[0.06] pt-1 dark:border-white/[0.08]">
                 <button
                   onClick={() => {
                     setShowNewBranchModal(true);
                     setShowBranchDropdown(false);
                   }}
-                  className="flex w-full items-center space-x-2 px-4 py-2 text-left text-sm transition-colors hover:bg-accent"
+                  className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12.5px] text-foreground/75 transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]"
                 >
-                  <Plus className="h-3 w-3" />
+                  <Plus className="h-3.5 w-3.5 text-foreground/50" />
                   <span>{t('git:header.createNewBranch')}</span>
                 </button>
               </div>
@@ -228,15 +230,15 @@ export default function GitPanelHeader({
           )}
         </div>
 
-        {/* Action buttons */}
-        <div className={`flex items-center ${isMobile ? 'gap-1' : 'gap-2'}`}>
+        {/* Kettu hairline action pills */}
+        <div className="flex flex-shrink-0 items-center gap-1">
           {remoteStatus?.hasRemote && (
             <>
               {!remoteStatus.hasUpstream ? (
                 <button
                   onClick={requestPublishConfirmation}
                   disabled={anyPending}
-                  className="flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                  className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-foreground px-2 text-[12px] font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-45"
                   title={t('git:header.publishTitle', { branch: currentBranch, remote: remoteName })}
                 >
                   <Upload className={`h-3 w-3 ${isPublishing ? 'animate-pulse' : ''}`} />
@@ -244,11 +246,10 @@ export default function GitPanelHeader({
                 </button>
               ) : (
                 <>
-                  {/* Fetch — always visible when remote exists */}
                   <button
                     onClick={() => void onFetch()}
                     disabled={anyPending}
-                    className="flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                    className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-black/[0.04] px-2 text-[12px] font-medium text-foreground/75 shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.08)] transition-colors hover:bg-black/[0.07] hover:text-foreground disabled:opacity-45 dark:bg-white/[0.06] dark:shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.10)] dark:hover:bg-white/[0.11]"
                     title={t('git:header.fetchTitle', { remote: remoteName })}
                   >
                     <RefreshCw className={`h-3 w-3 ${isFetching ? 'animate-spin' : ''}`} />
@@ -259,11 +260,11 @@ export default function GitPanelHeader({
                     <button
                       onClick={requestPullConfirmation}
                       disabled={anyPending}
-                      className="flex items-center gap-1 rounded-lg bg-green-600 px-2.5 py-1 text-sm text-white transition-colors hover:bg-green-700 disabled:opacity-50"
+                      className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-emerald-500/12 px-2 text-[12px] font-medium text-emerald-700 shadow-[inset_0_0_0_0.5px_rgba(16,185,129,0.28)] transition-colors hover:bg-emerald-500/20 disabled:opacity-45 dark:text-emerald-300"
                       title={t('git:header.pullTitle', { n: behindCount, remote: remoteName })}
                     >
                       <Download className={`h-3 w-3 ${isPulling ? 'animate-pulse' : ''}`} />
-                      {!isMobile && <span>{isPulling ? t('git:header.pulling') : t('git:header.pullCount', { n: behindCount })}</span>}
+                      {!isMobile && <span className="tabular-nums">{isPulling ? t('git:header.pulling') : t('git:header.pullCount', { n: behindCount })}</span>}
                     </button>
                   )}
 
@@ -271,11 +272,11 @@ export default function GitPanelHeader({
                     <button
                       onClick={requestPushConfirmation}
                       disabled={anyPending}
-                      className="flex items-center gap-1 rounded-lg bg-orange-600 px-2.5 py-1 text-sm text-white transition-colors hover:bg-orange-700 disabled:opacity-50"
+                      className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--k-fox)]/12 px-2 text-[12px] font-medium text-[var(--k-fox)] shadow-[inset_0_0_0_0.5px_rgba(232,121,60,0.32)] transition-colors hover:bg-[var(--k-fox)]/20 disabled:opacity-45"
                       title={t('git:header.pushTitle', { n: aheadCount, remote: remoteName })}
                     >
                       <Upload className={`h-3 w-3 ${isPushing ? 'animate-pulse' : ''}`} />
-                      {!isMobile && <span>{isPushing ? t('git:header.pushing') : t('git:header.pushCount', { n: aheadCount })}</span>}
+                      {!isMobile && <span className="tabular-nums">{isPushing ? t('git:header.pushing') : t('git:header.pushCount', { n: aheadCount })}</span>}
                     </button>
                   )}
                 </>
@@ -286,21 +287,19 @@ export default function GitPanelHeader({
           <button
             onClick={requestRevertLocalCommitConfirmation}
             disabled={isRevertingLocalCommit}
-            className={`rounded-lg transition-colors hover:bg-accent disabled:opacity-50 ${isMobile ? 'p-1' : 'p-1.5'}`}
+            className="flex h-7 w-7 items-center justify-center rounded-[7px] text-foreground/50 transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:opacity-45 dark:hover:bg-white/[0.08]"
             title={t('git:header.revertTitle')}
           >
-            <RotateCcw
-              className={`text-muted-foreground ${isRevertingLocalCommit ? 'animate-pulse' : ''} ${isMobile ? 'h-3 w-3' : 'h-4 w-4'}`}
-            />
+            <RotateCcw className={`h-3.5 w-3.5 ${isRevertingLocalCommit ? 'animate-pulse' : ''}`} />
           </button>
 
           <button
             onClick={onRefresh}
             disabled={isLoading}
-            className={`rounded-lg transition-colors hover:bg-accent ${isMobile ? 'p-1' : 'p-1.5'}`}
+            className="flex h-7 w-7 items-center justify-center rounded-[7px] text-foreground/50 transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:opacity-45 dark:hover:bg-white/[0.08]"
             title={t('git:header.refreshTitle')}
           >
-            <RefreshCw className={`text-muted-foreground ${isLoading ? 'animate-spin' : ''} ${isMobile ? 'h-3 w-3' : 'h-4 w-4'}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>

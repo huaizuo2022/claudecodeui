@@ -171,6 +171,8 @@ type OpenCodeTurn = {
   abortFinished: Promise<void> | null;
   /** Wakes a turn that is waiting for OpenCode to finish. */
   finish(): void;
+  /** Updates the live permission mode for this turn and settles newly auto-approved prompts. */
+  setPermissionMode: ((permissionMode: string) => boolean) | null;
 };
 
 /** A permission or question the turn is waiting on the chat to answer. */
@@ -842,6 +844,7 @@ async function runOpenCodeTurn(
   const turnFinished = new Promise<void>((resolve) => {
     turnDone = resolve;
   });
+  let currentPermissionMode: unknown = permissionMode;
   const turn: OpenCodeTurn = {
     key: appSessionId ?? resumeSessionId ?? `opencode-${Date.now()}`,
     abortController: new AbortController(),
@@ -851,6 +854,7 @@ async function runOpenCodeTurn(
     aborted: false,
     abortFinished: null,
     finish: () => turnDone(),
+    setPermissionMode: null,
   };
   activeTurns.set(turn.key, turn);
   installExitHook();
@@ -883,6 +887,23 @@ async function runOpenCodeTurn(
   let sawBusy = false;
   let turnEnded = false;
   let turnError: string | null = null;
+
+  turn.setPermissionMode = (nextMode: string) => {
+    if (turn.aborted || turnEnded) {
+      return false;
+    }
+    currentPermissionMode = nextMode;
+    for (const promptId of Array.from(turnPromptIds)) {
+      const pending = pendingPrompts.get(promptId);
+      if (!pending || pending.toolName === 'AskUserQuestion') {
+        continue;
+      }
+      if (resolveAutomaticPermissionReply(currentPermissionMode, pending.toolName)) {
+        pending.answer({ allow: true });
+      }
+    }
+    return true;
+  };
 
   const failTurn = (message: string) => {
     sendError(message);
@@ -1008,7 +1029,7 @@ async function runOpenCodeTurn(
     if (turn.aborted || turnEnded) {
       return;
     }
-    const automaticReply = resolveAutomaticPermissionReply(permissionMode, request.permission)
+    const automaticReply = resolveAutomaticPermissionReply(currentPermissionMode, request.permission)
       ?? (isCoveredByApprovals(rememberedApprovals.get(approvalsKey()), request.permission, request.patterns) ? 'once' : null);
     if (automaticReply) {
       void replyToPermission(request.id, automaticReply);
@@ -1746,6 +1767,14 @@ async function askOpenCodeSideQuestion(
   }
 }
 
+function setOpenCodePermissionMode(sessionId: string, permissionMode: string): boolean {
+  const turn = activeTurns.get(sessionId);
+  if (!turn || turn.aborted || !turn.setPermissionMode) {
+    return false;
+  }
+  return turn.setPermissionMode(permissionMode);
+}
+
 /**
  * The OpenCode runtime facet. Used by the OpenCode provider wrapper, through
  * which providerRuntimeService runs chat turns, scheduled messages and
@@ -1755,6 +1784,7 @@ export const opencodeRuntime = {
   run: runOpenCodeTurn,
   abort: abortOpenCodeSession,
   askSideQuestion: askOpenCodeSideQuestion,
+  setPermissionMode: setOpenCodePermissionMode,
   permissions: {
     resolve: resolveOpenCodePrompt,
     listPending: getPendingOpenCodePrompts,

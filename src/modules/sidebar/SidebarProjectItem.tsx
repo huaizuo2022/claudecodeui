@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef } from 'react';
-import { Check, ChevronDown, ChevronRight, Edit3, Star, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Edit3, Plus, Star, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Button } from '@/shared/ui';
@@ -160,7 +160,7 @@ function SidebarProjectItem({
 
   return (
     <div className={cn('md:space-y-1', isDeleting && 'opacity-50 pointer-events-none')}>
-      <div className="sticky top-0 z-10 md:group group">
+      <div className="sticky top-0 z-10 md:group group md:bg-[var(--k-surface-sidebar)]/95 md:backdrop-blur-md">
         {isCompact && (
         <div className="bg-background">
           <div
@@ -308,25 +308,20 @@ function SidebarProjectItem({
         <Button
           variant="ghost"
           className={cn(
-            'sticky top-0 z-10 flex w-full justify-between p-2 h-auto font-normal hover:bg-accent/50',
+            'flex h-auto w-full justify-between rounded-[8px] px-2 py-1.5 font-normal transition-colors',
             isSelected
-              ? 'bg-accent text-accent-foreground'
-              : isStarred
-                ? 'bg-background hover:bg-accent/50'
-                : 'bg-background',
-            isStarred &&
-              !isSelected &&
-              'bg-yellow-50/50 dark:bg-yellow-900/10 hover:bg-yellow-100/50 dark:hover:bg-yellow-900/20',
+              ? 'bg-black/[0.06] text-foreground hover:bg-black/[0.06] dark:bg-white/[0.09] dark:hover:bg-white/[0.09]'
+              : 'bg-transparent text-foreground/80 hover:bg-black/[0.035] hover:text-foreground dark:hover:bg-white/[0.05]',
           )}
           onClick={selectAndToggleProject}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <div
               className={cn(
-                'w-6 h-6 flex items-center justify-center rounded cursor-pointer transition-all duration-200',
+                'flex h-5 w-5 flex-shrink-0 cursor-pointer items-center justify-center rounded-[5px] transition-opacity',
                 isStarred
-                  ? 'hover:bg-yellow-50 dark:hover:bg-yellow-900/20'
-                  : 'opacity-40 hover:opacity-100 hover:bg-accent',
+                  ? 'opacity-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                  : 'opacity-35 hover:bg-black/[0.05] hover:opacity-100 dark:hover:bg-white/[0.08]',
               )}
               onClick={(event) => {
                 event.stopPropagation();
@@ -336,10 +331,10 @@ function SidebarProjectItem({
             >
               <Star
                 className={cn(
-                  'w-3 h-3 transition-colors',
+                  'h-3 w-3 transition-colors',
                   isStarred
-                    ? 'text-yellow-600 dark:text-yellow-400 fill-current'
-                    : 'text-muted-foreground',
+                    ? 'fill-amber-400 text-amber-500'
+                    : 'text-foreground/50',
                 )}
               />
             </div>
@@ -350,7 +345,7 @@ function SidebarProjectItem({
                     type="text"
                     value={renameDraft}
                     onChange={(event) => onRenameDraftChange(event.target.value)}
-                    className="w-full rounded border border-border bg-background px-2 py-1 text-sm text-foreground focus:ring-2 focus:ring-primary/20"
+                    className="w-full rounded-[6px] border border-border bg-background px-2 py-0.5 text-[13px] text-foreground focus:outline-none focus:ring-1 focus:ring-foreground/25"
                     placeholder={t('projects.projectNamePlaceholder')}
                     autoFocus
                     onKeyDown={(event) => {
@@ -364,20 +359,20 @@ function SidebarProjectItem({
                       }
                     }}
                   />
-                  <div className="truncate text-xs text-muted-foreground" title={project.fullPath}>
+                  <div className="truncate text-[11px] text-foreground/45" title={project.fullPath}>
                     {project.fullPath}
                   </div>
                 </div>
               ) : (
                 <div>
-                  <div className="truncate text-sm font-normal text-foreground" title={project.displayName}>
+                  <div className="truncate text-[13px] font-medium leading-[18px] tracking-[-0.003em]" title={project.displayName}>
                     {project.displayName}
                   </div>
-                  <div className="text-xs text-muted-foreground">
-                    {sessionCountDisplay}
+                  <div className="text-[11.5px] leading-4 text-foreground/45">
+                    <span className="tabular-nums">{sessionCountDisplay}</span>
                     {project.fullPath !== project.displayName && (
-                      <span className="ml-1 opacity-60" title={project.fullPath}>
-                        {' - '}
+                      <span className="ml-1 opacity-75" title={project.fullPath}>
+                        {' · '}
                         {project.fullPath.length > 25 ? `...${project.fullPath.slice(-22)}` : project.fullPath}
                       </span>
                     )}
@@ -387,11 +382,11 @@ function SidebarProjectItem({
             </div>
           </div>
 
-          <div className="flex flex-shrink-0 items-center gap-1">
+          <div className="flex flex-shrink-0 items-center gap-0.5">
             {isEditing ? (
               <>
                 <div
-                  className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-green-600 transition-colors hover:bg-green-50 hover:text-green-700 dark:hover:bg-green-900/20"
+                  className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-green-600 transition-colors hover:bg-green-50 hover:text-green-700 dark:hover:bg-green-900/20"
                   onClick={(event) => {
                     event.stopPropagation();
                     saveProjectName();
@@ -400,7 +395,7 @@ function SidebarProjectItem({
                   <Check className="h-3 w-3" />
                 </div>
                 <div
-                  className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-700 dark:hover:bg-gray-800"
+                  className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-foreground/50 transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
                   onClick={(event) => {
                     event.stopPropagation();
                     onCancelEditingProject();
@@ -412,7 +407,18 @@ function SidebarProjectItem({
             ) : (
               <>
                 <div
-                  className="touch:opacity-100 flex h-6 w-6 cursor-pointer items-center justify-center rounded opacity-0 transition-all duration-200 hover:bg-accent group-hover:opacity-100"
+                  className="touch:opacity-100 flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-foreground/50 opacity-0 transition-opacity hover:bg-black/[0.05] hover:text-foreground group-hover:opacity-100 dark:hover:bg-white/[0.08]"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onProjectSelect(project);
+                    onNewSession(project);
+                  }}
+                  title={t('sessions.newSession')}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </div>
+                <div
+                  className="touch:opacity-100 flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-foreground/50 opacity-0 transition-opacity hover:bg-black/[0.05] hover:text-foreground group-hover:opacity-100 dark:hover:bg-white/[0.08]"
                   onClick={(event) => {
                     event.stopPropagation();
                     onStartEditingProject(project);
@@ -422,7 +428,7 @@ function SidebarProjectItem({
                   <Edit3 className="h-3 w-3" />
                 </div>
                 <div
-                  className="touch:opacity-100 flex h-6 w-6 cursor-pointer items-center justify-center rounded opacity-0 transition-all duration-200 hover:bg-red-50 group-hover:opacity-100 dark:hover:bg-red-900/20"
+                  className="touch:opacity-100 flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] opacity-0 transition-opacity hover:bg-red-50 group-hover:opacity-100 dark:hover:bg-red-900/20"
                   onClick={(event) => {
                     event.stopPropagation();
                     onDeleteProject(project);
@@ -432,9 +438,9 @@ function SidebarProjectItem({
                   <Trash2 className="h-3 w-3 text-red-600 dark:text-red-400" />
                 </div>
                 {isExpanded ? (
-                  <ChevronDown className="h-4 w-4 text-muted-foreground transition-colors group-hover:text-foreground" />
+                  <ChevronDown className="h-3.5 w-3.5 text-foreground/40 transition-colors group-hover:text-foreground/70" />
                 ) : (
-                  <ChevronRight className="h-4 w-4 text-muted-foreground transition-colors group-hover:text-foreground" />
+                  <ChevronRight className="h-3.5 w-3.5 text-foreground/40 transition-colors group-hover:text-foreground/70" />
                 )}
               </>
             )}

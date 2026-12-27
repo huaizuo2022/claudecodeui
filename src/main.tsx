@@ -2,6 +2,8 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { scan } from 'react-scan'
 
+import '@fontsource-variable/inter/opsz.css'
+import '@fontsource-variable/jetbrains-mono'
 import App from '@/App'
 import '@/index.css'
 import 'katex/dist/katex.min.css'

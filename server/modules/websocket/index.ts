@@ -5,7 +5,9 @@ export { chatRunRegistry, onRunSettled } from './services/chat-run-registry.serv
 // sessions it (re)indexed from disk through the same builder the chat gateway
 // uses, so both paths put the identical delta on the wire.
 export { broadcastSessionUpserted, broadcastSessionUpsertedBatch } from './services/session-upsert-broadcast.service.js';
-// runDetachedChatTurn: used by the scheduled-messages module to run a turn
-// from a timer, with no socket to stream to or report errors on.
-export { runDetachedChatTurn } from './services/chat-websocket.service.js';
-export type { ProviderRuntimeGateway } from './services/chat-websocket.service.js';
+// runDetachedChatTurn: used by the scheduled-messages and bots modules to run
+// a turn with no socket to stream to or report errors on.
+// registerRuntimeOptionsEnricher: used by `server/index.ts` to hook Bot context
+// & MCP injection into every chat turn without creating circular dependencies.
+export { runDetachedChatTurn, registerRuntimeOptionsEnricher } from './services/chat-websocket.service.js';
+export type { ProviderRuntimeGateway, RuntimeOptionsEnricher } from './services/chat-websocket.service.js';

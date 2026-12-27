@@ -542,6 +542,16 @@ export const api = {
     file: (storedName: string) => get(`/api/assets/files/${encodeURIComponent(storedName)}`),
     image: (filename: string, options: ApiRequestOptions = {}) =>
       get(`/api/assets/images/${encodeURIComponent(filename)}`, options),
+    localMedia: (rawPath: string, options: ApiRequestOptions = {}) =>
+      get(`/api/assets/local-media?path=${encodeURIComponent(rawPath)}`, options),
+    localMediaUrl: (rawPath: string) => {
+      const params = new URLSearchParams({ path: rawPath });
+      const token = getStoredAuthToken();
+      if (!IS_PLATFORM && token) {
+        params.set('token', token);
+      }
+      return `/api/assets/local-media?${params.toString()}`;
+    },
   },
 
   // TaskMaster endpoints — all addressed by DB projectId post-migration.

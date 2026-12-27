@@ -19,19 +19,19 @@ function encodeFrame(type: number, streamId: number, payload?: Buffer): Buffer {
 
 test('buildPairingUri and formatPairingTerminalBlock produce valid airhelm://pair payloads', async () => {
   const uri = buildPairingUri({
-    serverUrl: 'https://relay.huaizuo2029.cn/t/abc12345/',
+    serverUrl: 'https://relay.airhelm.app/t/abc12345/',
     code: 'deadbeef',
     hostName: 'MacBook-Pro',
   });
   const parsed = new URL(uri);
   assert.equal(parsed.protocol, 'airhelm:');
   assert.equal(parsed.hostname, 'pair');
-  assert.equal(parsed.searchParams.get('u'), 'https://relay.huaizuo2029.cn/t/abc12345');
+  assert.equal(parsed.searchParams.get('u'), 'https://relay.airhelm.app/t/abc12345');
   assert.equal(parsed.searchParams.get('c'), 'deadbeef');
   assert.equal(parsed.searchParams.get('n'), 'MacBook-Pro');
 
   const block = await formatPairingTerminalBlock({
-    serverUrl: 'https://relay.huaizuo2029.cn/t/abc12345',
+    serverUrl: 'https://relay.airhelm.app/t/abc12345',
     code: 'deadbeef',
     expiresAt: '2026-12-14T18:00:00.000Z',
     hostName: 'MacBook-Pro',

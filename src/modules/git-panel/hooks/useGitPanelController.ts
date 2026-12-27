@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
+import { notifyGitStatusChanged } from '@/shared/utils';
 import type { FileOpenHandler, GitApiErrorResponse, GitCommitSummary, GitDiffMap, GitFileDiffResponse, GitOperationResponse, GitPanelView, GitRemoteStatus, GitStatusResponse, Project } from '@/shared/types';
 import { getAllChangedFiles } from '@/modules/git-panel/utils/gitPanelUtils';
 import { useSelectedProvider } from '@/shared/hooks/useSelectedProvider';
@@ -214,6 +215,7 @@ export function useGitPanelController({
 
       setGitStatus(data);
       setCurrentBranch(data.branch || DEFAULT_BRANCH);
+      notifyGitStatusChanged(projectId);
 
       const changedFiles = getAllChangedFiles(data);
       changedFiles.forEach((filePath) => {

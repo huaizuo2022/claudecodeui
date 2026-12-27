@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next';
 
 import { Button } from '@/shared/ui';
 import { cn } from '@/shared/utils';
+import { useGlideHighlight } from '@/shared/hooks/useGlideHighlight';
 import type { LLMProvider, Project, ProjectSession, SessionWithProvider, SidebarSessionSelection } from '@/shared/types';
 import SidebarSessionItem from '@/modules/sidebar/SidebarSessionItem';
 import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
@@ -102,6 +103,7 @@ export default function SidebarProjectSessions({
   t,
 }: SidebarProjectSessionsProps) {
   const isCompact = useCompactSidebar();
+  const glide = useGlideHighlight({ borderRadius: '8px' });
   const pins = useSessionPins();
   const treeRows = useMemo(() => {
     const projectPins = pins?.sessions.filter((pin) => pin.projectId === project.projectId) ?? [];
@@ -198,43 +200,87 @@ export default function SidebarProjectSessions({
       : t('sessions.selectAll');
 
   return (
-    <div className="ml-1.5 space-y-1 border-l border-border/70 pl-1.5">
+    <div className="ml-1.5 space-y-1 border-l border-black/[0.06] pl-1.5 dark:border-white/[0.08]">
       {isCompact ? (
-        <div className="px-3 pb-1 pt-1">
-          <button
-            className="flex h-8 w-full items-center justify-center gap-2 rounded-md bg-primary text-xs font-medium text-primary-foreground transition-all duration-150 hover:bg-primary/90 active:scale-[0.98]"
-            onClick={() => {
-              onProjectSelect(project);
-              onNewSession(project);
-            }}
-          >
-            <Plus className="h-3 w-3" />
-            {t('sessions.newSession')}
-          </button>
-        </div>
+        <>
+          <div className="px-3 pb-1 pt-1">
+            <button
+              className="flex h-8 w-full items-center justify-center gap-2 rounded-md bg-primary text-xs font-medium text-primary-foreground transition-all duration-150 hover:bg-primary/90 active:scale-[0.98]"
+              onClick={() => {
+                onProjectSelect(project);
+                onNewSession(project);
+              }}
+            >
+              <Plus className="h-3 w-3" />
+              {t('sessions.newSession')}
+            </button>
+          </div>
+          {(isSelecting || (initialSessionsLoaded && selectableSessionIds.length > 0)) && (
+            <div className="space-y-1 px-3">
+              {isSelecting ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() =>
+                        onSetSessionSelection({
+                          projectId: project.projectId,
+                          sessionIds: new Set(allLoadedSelected ? [] : selectableSessionIds),
+                        })
+                      }
+                      disabled={selectableSessionIds.length === 0}
+                    >
+                      {selectAllLabel}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={onCancelSessionSelection}
+                    >
+                      {t('actions.cancel')}
+                    </Button>
+                  </div>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    className="h-8 w-full justify-center gap-2 bg-red-600 text-xs font-medium text-white hover:bg-red-700"
+                    onClick={() => onDeleteSelectedSessions(effectiveSelectedIds)}
+                    disabled={effectiveSelectedIds.length === 0}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {t('sessions.deleteSelected', { count: effectiveSelectedIds.length })}
+                  </Button>
+                </>
+              ) : (
+                <div className="flex justify-end">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() =>
+                      onSetSessionSelection({ projectId: project.projectId, sessionIds: new Set() })
+                    }
+                  >
+                    <CheckSquare className="h-3 w-3" />
+                    {t('sessions.select')}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </>
       ) : (
-        <Button
-          variant="default"
-          size="sm"
-          className="flex h-8 w-full justify-start gap-2 bg-primary text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-          onClick={() => onNewSession(project)}
-        >
-          <Plus className="h-3 w-3" />
-          {t('sessions.newSession')}
-        </Button>
-      )}
-
-      {(isSelecting || (initialSessionsLoaded && selectableSessionIds.length > 0)) && (
-        <div className={cn('space-y-1', isCompact && 'px-3')}>
+        <div className="space-y-1 pb-0.5">
           {isSelecting ? (
             <>
-              {/* Wraps rather than clips: at the narrowest sidebar width a long
-                  translated "Select all loaded" leaves no room for Cancel. */}
               <div className="flex flex-wrap items-center justify-between gap-1">
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  className="h-[26px] rounded-[7px] px-2 text-[11.5px] text-foreground/60 hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]"
                   onClick={() =>
                     onSetSessionSelection({
                       projectId: project.projectId,
@@ -248,7 +294,7 @@ export default function SidebarProjectSessions({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  className="h-[26px] rounded-[7px] px-2 text-[11.5px] text-foreground/60 hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]"
                   onClick={onCancelSessionSelection}
                 >
                   {t('actions.cancel')}
@@ -257,7 +303,7 @@ export default function SidebarProjectSessions({
               <Button
                 variant="destructive"
                 size="sm"
-                className="h-8 w-full justify-center gap-2 bg-red-600 text-xs font-medium text-white hover:bg-red-700"
+                className="h-7 w-full justify-center gap-1.5 rounded-[7px] bg-red-600 text-[12px] font-medium text-white hover:bg-red-700"
                 onClick={() => onDeleteSelectedSessions(effectiveSelectedIds)}
                 disabled={effectiveSelectedIds.length === 0}
               >
@@ -266,18 +312,27 @@ export default function SidebarProjectSessions({
               </Button>
             </>
           ) : (
-            <div className="flex justify-end">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
-                onClick={() =>
-                  onSetSessionSelection({ projectId: project.projectId, sessionIds: new Set() })
-                }
+            <div className="flex items-center justify-between gap-1">
+              <button
+                type="button"
+                className="inline-flex h-[26px] items-center gap-1.5 rounded-[7px] px-2 text-[12px] font-normal text-foreground/60 transition-colors hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.06]"
+                onClick={() => onNewSession(project)}
               >
-                <CheckSquare className="h-3 w-3" />
-                {t('sessions.select')}
-              </Button>
+                <Plus className="h-3 w-3 text-foreground/45" />
+                <span>{t('sessions.newSession')}</span>
+              </button>
+              {initialSessionsLoaded && selectableSessionIds.length > 0 && (
+                <button
+                  type="button"
+                  className="inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2 text-[11.5px] text-foreground/45 transition-colors hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.06]"
+                  onClick={() =>
+                    onSetSessionSelection({ projectId: project.projectId, sessionIds: new Set() })
+                  }
+                >
+                  <CheckSquare className="h-3 w-3 opacity-70" />
+                  <span>{t('sessions.select')}</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -293,7 +348,16 @@ export default function SidebarProjectSessions({
         </div>
       ) : (
         <>
-          <div data-testid="project-session-tree">
+          <div
+            ref={!isCompact ? glide.containerRef : undefined}
+            onPointerMove={!isCompact ? glide.onPointerMove : undefined}
+            onPointerLeave={!isCompact ? glide.onPointerLeave : undefined}
+            data-testid="project-session-tree"
+            className="relative"
+          >
+            {!isCompact && (
+              <span ref={glide.pillRef} aria-hidden="true" className="k-glide-fill" />
+            )}
             {/* Put spacing inside each row so the fork rails reach the next row. */}
             {visibleRows.map(({ session, parentId, depth, hasChildren, isLastSibling, continuationDepths }) => (
               <div

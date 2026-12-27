@@ -23,39 +23,40 @@ export default function GitViewTabs({ activeView, isHidden, changeCount, onChang
   const { t } = useTranslation();
   return (
     <div
-      className={`border-b border-border/60 transition-all duration-300 ease-in-out ${
-        isHidden ? 'max-h-0 -translate-y-2 overflow-hidden opacity-0' : 'max-h-16 translate-y-0 opacity-100'
+      className={`border-b border-black/[0.06] transition-all duration-200 ease-out dark:border-white/[0.08] ${
+        isHidden ? 'max-h-0 -translate-y-1 overflow-hidden opacity-0' : 'max-h-12 translate-y-0 opacity-100'
       }`}
     >
       <div
-        className="scrollbar-hide flex w-full snap-x overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]"
+        className="scrollbar-hide flex w-full snap-x items-center gap-0.5 overflow-x-auto overscroll-x-contain px-2 py-1 [-webkit-overflow-scrolling:touch]"
         role="tablist"
         aria-label={t('git:tabs.ariaLabel')}
       >
-        {TABS.map(({ id, labelKey, Icon }) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={activeView === id}
-            onClick={() => onChange(id)}
-            className={`min-w-max flex-none snap-start px-4 py-2 text-sm font-medium transition-colors sm:min-w-0 sm:flex-1 ${
-              activeView === id
-                ? 'border-b-2 border-primary text-primary'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <span className="flex items-center justify-center gap-2">
-              <Icon className="h-4 w-4" />
-              <span>{t(labelKey)}</span>
+        {TABS.map(({ id, labelKey, Icon }) => {
+          const isActive = activeView === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => onChange(id)}
+              className={`flex h-7 min-w-max flex-none snap-start items-center justify-center gap-1.5 rounded-[7px] px-2.5 text-[12px] transition-colors sm:min-w-0 sm:flex-1 ${
+                isActive
+                  ? 'bg-black/[0.06] font-medium text-foreground dark:bg-white/[0.10]'
+                  : 'font-normal text-foreground/55 hover:bg-black/[0.035] hover:text-foreground dark:hover:bg-white/[0.05]'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5 flex-shrink-0 opacity-75" />
+              <span className="truncate">{t(labelKey)}</span>
               {id === 'changes' && changeCount > 0 && (
-                <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-xs font-semibold text-primary">
+                <span className="rounded-full bg-black/[0.08] px-1.5 py-px text-[10.5px] font-medium tabular-nums text-foreground/75 dark:bg-white/[0.12]">
                   {changeCount}
                 </span>
               )}
-            </span>
-          </button>
-        ))}
+            </button>
+          );
+        })}
       </div>
     </div>
   );

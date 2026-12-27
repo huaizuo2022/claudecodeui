@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Airhelm Privacy Policy / 隐私政策</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="canonical" href="https://airhelm.app/privacy" />
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; line-height: 1.75; color: #1e293b; }
+    h1, h2 { color: #0f172a; }
+    hr { border: none; border-top: 1px solid #e2e8f0; margin: 32px 0; }
+    .meta { color: #64748b; font-size: 14px; }
+    .back { display: inline-block; margin-bottom: 16px; color: #0284c7; text-decoration: none; font-size: 14px; }
+    .back:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <a class="back" href="/">← 返回 Airhelm 官网</a>
+  <h1>Airhelm 隐私政策</h1>
+  <p class="meta">生效日期：2026-12-14 · 运营主体：杭州龙秀科技有限公司</p>
+
+  <h2>1. 数据本地优先原则</h2>
+  <p>Airhelm 是一款连接用户自托管服务端（如开源 Airhelm Bridge）的移动客户端。<strong>我们不收集、不存储、不审查也不上传你的源代码、终端输出、AI 对话记录或第三方 AI 账号凭据。</strong></p>
+
+  <h2>2. 本机存储的数据</h2>
+  <ul>
+    <li>你配置的服务器地址、显示名称与偏好设置保存在本机应用沙盒内。</li>
+    <li>登录令牌（JWT）与你主动记住的服务器账号密码仅加密保存在 iOS Keychain 中，可随时通过「退出登录」或删除服务器清除。</li>
+    <li>离线会话缓存仅保存在本机 SQLite 数据库中，切换或移除服务器时自动清理。</li>
+  </ul>
+
+  <h2>3. 可选端到端加密中继服务（E2EE）</h2>
+  <p>当你通过终端配对二维码启用 Airhelm Relay 远程中继时，所有 API 请求、登录凭证、对话内容、代码与附件均在离开设备前采用 <strong>AES-256-GCM 端到端加密</strong>。加密密钥仅保存在你的电脑本地与手机 iOS Keychain 中，绝不上传至中继服务器。中继服务器采用只读容器并关闭代理访问日志，仅在内存中盲转发密文流，<strong>在数学上无法解密、亦不落盘记录任何请求路径或对话内容</strong>。</p>
+
+  <h2>4. 设备权限</h2>
+  <ul>
+    <li><strong>相机权限</strong>：仅用于扫描电脑终端显示的 <code>airhelm://pair</code> 配对二维码，不拍摄或上传照片。</li>
+    <li><strong>本地网络权限</strong>：仅用于直连同一局域网内你自己的服务端。</li>
+  </ul>
+
+  <h2>5. 订阅与支付</h2>
+  <p>Airhelm Pro 订阅与买断通过 Apple App Store 应用内购买（StoreKit）完成，并由 RevenueCat 处理匿名订阅状态校验。我们不接触你的银行卡或 Apple ID 支付信息。</p>
+
+  <h2>6. 联系我们</h2>
+  <p>如有隐私问题或数据删除咨询，请联系：<a href="mailto:shanglong.huaizuo@gmail.com">shanglong.huaizuo@gmail.com</a></p>
+
+  <hr />
+
+  <h1>Airhelm Privacy Policy (English)</h1>
+  <p class="meta">Effective Date: December 14, 2026 · Operator: Hangzhou Longxiu Technology Co., Ltd.</p>
+  <p>Airhelm is a mobile client for user self-hosted coding agent bridges. <strong>We do not collect, store, inspect, or train on your source code, terminal transcripts, chat messages, or AI provider credentials.</strong></p>
+  <p>Server tokens, E2EE keys, and optional credentials are stored exclusively in the iOS Keychain on your device. Camera permission is used solely to scan pairing QR codes. Local Network permission is used solely to reach your own LAN server. When using the optional Airhelm Relay, traffic is end-to-end encrypted with AES-256-GCM using a key exchanged offline via QR code and never sent to the relay; the relay runs read-only with proxy access logging disabled and forwards opaque ciphertext strictly in memory. In-app purchases are processed by Apple App Store and validated via anonymous RevenueCat entitlement receipts.</p>
+  <p>Contact: <a href="mailto:shanglong.huaizuo@gmail.com">shanglong.huaizuo@gmail.com</a></p>
+</body>
+</html>

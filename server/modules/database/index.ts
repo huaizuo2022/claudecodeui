@@ -26,3 +26,14 @@ export { userPreferencesDb } from '@/modules/database/repositories/user-preferen
 export { vapidKeysDb } from '@/modules/database/repositories/vapid-keys.js';
 export { scheduledMessagesDb } from './repositories/scheduled-messages.db.js';
 export type { ScheduledMessageRow, ScheduledMessageStatus } from './repositories/scheduled-messages.db.js';
+// botsDb: used by the Bots module to persist autonomous Bot profiles and dispatched work runs.
+export { botsDb } from './repositories/bots.db.js';
+export type {
+  BotDeliveryReport,
+  BotGrantLevel,
+  BotLimits,
+  BotProjectGrant,
+  BotRow,
+  BotWorkRunRow,
+  BotWorkStatus,
+} from './repositories/bots.db.js';

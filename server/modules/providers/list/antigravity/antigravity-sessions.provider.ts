@@ -617,9 +617,16 @@ export class AntigravitySessionsProvider implements IProviderSessions {
     const messages: NormalizedMessage[] = [];
     const pendingToolCalls: Array<{ toolId: string; toolName: string }> = [];
 
+    // Resuming a checkpoint may append repeated step numbers. Count before
+    // pagination to keep earlier IDs stable across reads and appends.
+    const stepOccurrences = new Map<number, number>();
+    const toolIds = new Set<string>();
     for (let index = 0; index < entries.length; index += 1) {
       const entry = entries[index];
       const stepIndex = typeof entry.step_index === 'number' ? entry.step_index : index;
+      const occurrence = (stepOccurrences.get(stepIndex) ?? 0) + 1;
+      stepOccurrences.set(stepIndex, occurrence);
+      const stepId = occurrence === 1 ? String(stepIndex) : `${stepIndex}:repeat-${occurrence}`;
       const timestamp = normalizeProviderTimestamp(entry.created_at);
       const entryType = readOptionalString(entry.type);
 
@@ -634,7 +641,7 @@ export class AntigravitySessionsProvider implements IProviderSessions {
           continue;
         }
         messages.push(createNormalizedMessage({
-          id: `${sessionId}:step-${stepIndex}:user`,
+          id: `${sessionId}:step-${stepId}:user`,
           sessionId,
           timestamp,
           provider: PROVIDER,
@@ -652,7 +659,7 @@ export class AntigravitySessionsProvider implements IProviderSessions {
         const thinking = typeof entry.thinking === 'string' ? entry.thinking.trim() : '';
         if (thinking) {
           messages.push(createNormalizedMessage({
-            id: `${sessionId}:step-${stepIndex}:thinking`,
+            id: `${sessionId}:step-${stepId}:thinking`,
             sessionId,
             timestamp,
             provider: PROVIDER,
@@ -665,7 +672,7 @@ export class AntigravitySessionsProvider implements IProviderSessions {
         const text = typeof entry.content === 'string' ? entry.content : '';
         if (text.trim()) {
           messages.push(createNormalizedMessage({
-            id: `${sessionId}:step-${stepIndex}:assistant`,
+            id: `${sessionId}:step-${stepId}:assistant`,
             sessionId,
             timestamp,
             provider: PROVIDER,
@@ -684,7 +691,10 @@ export class AntigravitySessionsProvider implements IProviderSessions {
             }
             const rawName = readOptionalString(rawCall.name) ?? 'Tool';
             const { toolName, toolInput } = mapAntigravityToolCall(rawName, rawCall.args);
-            const toolId = readOptionalString(rawCall.id) ?? `${sessionId}:step-${stepIndex}:tool-${toolIdx}`;
+            const fallbackId = `${sessionId}:step-${stepId}:tool-${toolIdx}`;
+            const nativeId = readOptionalString(rawCall.id);
+            const toolId = nativeId && !toolIds.has(nativeId) ? nativeId : fallbackId;
+            toolIds.add(toolId);
             pendingToolCalls.push({ toolId, toolName });
             messages.push(createNormalizedMessage({
               id: `${toolId}:use`,
@@ -708,7 +718,7 @@ export class AntigravitySessionsProvider implements IProviderSessions {
         if (!matchedCall && !output.trim()) {
           continue;
         }
-        const toolId = matchedCall?.toolId ?? `${sessionId}:step-${stepIndex}:tool`;
+        const toolId = matchedCall?.toolId ?? `${sessionId}:step-${stepId}:tool`;
         messages.push(createNormalizedMessage({
           id: `${toolId}:result:${stepIndex}`,
           sessionId,

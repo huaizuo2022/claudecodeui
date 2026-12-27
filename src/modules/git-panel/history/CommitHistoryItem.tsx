@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronRight, GitBranch, Tag } from 'lucide-react';
-import { useMemo } from 'react';
+import { Check, ChevronDown, ChevronRight, Copy, GitBranch, Tag } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { GitCommitSummary, CommitGraphRow } from '@/shared/types';
@@ -60,10 +60,23 @@ export default function CommitHistoryItem({
   onToggle,
 }: CommitHistoryItemProps) {
   const { t, i18n } = useTranslation();
+  // Briefly switches the commit SHA copy icon to a check mark after copying.
+  const [copiedSha, setCopiedSha] = useState(false);
   const fileSummary = useMemo(() => {
     if (!diff) return null;
     return parseCommitFiles(diff);
   }, [diff]);
+
+  const handleCopySha = async () => {
+    if (!navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(commit.hash);
+      setCopiedSha(true);
+      window.setTimeout(() => setCopiedSha(false), 1600);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
+  };
 
   // Must stay a literal hex value: RefBadge derives its HEAD tint by
   // appending an alpha byte (`${color}22`), which breaks for var() strings.
@@ -99,16 +112,42 @@ export default function CommitHistoryItem({
                 {formatDate(commit.date, i18n.language)}
               </p>
             </div>
-            <span className="flex-shrink-0 font-mono text-sm text-muted-foreground/60">
-              {commit.hash.substring(0, 7)}
+            <span className="flex flex-shrink-0 items-center gap-1">
+              <span className="font-mono text-[12px] text-foreground/45">
+                {commit.hash.substring(0, 7)}
+              </span>
+              <span
+                role="button"
+                tabIndex={0}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void handleCopySha();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    void handleCopySha();
+                  }
+                }}
+                title="复制 Commit SHA"
+                aria-label="复制 Commit SHA"
+                className="inline-flex h-5 w-5 items-center justify-center rounded-[5px] text-foreground/35 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+              >
+                {copiedSha ? (
+                  <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+              </span>
             </span>
           </div>
         </div>
       </button>
 
       {isExpanded && diff && (
-        <div className="bg-muted/50">
-          <div className="max-h-[32rem] overflow-y-auto p-3">
+        <div className="bg-black/[0.015] dark:bg-white/[0.015]">
+          <div className="k-scroll-fade-y max-h-[32rem] overflow-y-auto p-3">
             {/* Full hash */}
             <p className="mb-2 select-all font-mono text-xs text-muted-foreground/70">
               {commit.hash}

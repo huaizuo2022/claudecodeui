@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDownIcon } from 'lucide-react';
 
 import { useTasksSettings } from '@/modules/task-master';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
@@ -10,8 +9,10 @@ import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspa
 import { TranscriptSessionContext } from '@/modules/chat/context/TranscriptSessionContext';
 import { api } from '@/shared/api';
 import { readDraftText, writeDraftText } from '@/shared/chatDrafts';
+import { getAirhelmDesktopBridge, playDesktopSound, subscribeInsertComposerText } from '@/shared/utils';
 import type {
   ChatMessage,
+  DesktopSoundMode,
   LLMProvider,
   Project,
   ProjectSession,
@@ -32,6 +33,8 @@ import {
   useSessionProtectionActions,
 } from '@/shared/context/SessionProtectionContext';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
+import { SmartJumpButton } from '@/modules/chat/transcript/SmartJumpButton';
+import { deriveTurnPhase } from '@/modules/chat/utils/reasoningPresentation';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
 import CommandResultModal from '@/modules/chat/modals/CommandResultModal';
 
@@ -51,6 +54,8 @@ type ChatInterfaceProps = {
   onShowSettings?: () => void;
   showRawParameters?: boolean;
   showThinking?: boolean;
+  /** Collapses consecutive thinking & tool calls into one expandable summary row. */
+  hideToolActivity?: boolean;
   sendByCtrlEnter?: boolean;
   externalMessageUpdate?: number;
   newSessionTrigger?: number;
@@ -77,6 +82,7 @@ function ChatInterface({
   onShowSettings,
   showRawParameters,
   showThinking,
+  hideToolActivity,
   sendByCtrlEnter,
   externalMessageUpdate,
   newSessionTrigger,
@@ -550,6 +556,91 @@ function ChatInterface({
     handlePermissionDecision,
   }), [pendingPermissionRequests, handlePermissionDecision]);
 
+  // Tracks the desktop feedback sound mode synced from the macOS Menu Bar popover.
+  const desktopSoundModeRef = useRef<DesktopSoundMode>('background');
+  const prevProcessingRef = useRef<boolean>(false);
+  const prevApprovalIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const desktopBridge = getAirhelmDesktopBridge();
+    if (!desktopBridge) return undefined;
+    void desktopBridge.getSoundMode?.().then((mode) => {
+      if (mode) desktopSoundModeRef.current = mode;
+    });
+    const unsubSound = desktopBridge.onSoundModeChanged?.((mode) => {
+      desktopSoundModeRef.current = mode;
+    });
+    const unsubApproval = desktopBridge.onApprovalDecision?.(({ requestId, allow }) => {
+      handlePermissionDecision(requestId, { allow });
+    });
+    return () => {
+      unsubSound?.();
+      unsubApproval?.();
+    };
+  }, [handlePermissionDecision]);
+
+  useEffect(() => {
+    const desktopBridge = getAirhelmDesktopBridge();
+    const firstApproval = pendingPermissionRequests[0] ?? null;
+    const sessionTitle = String(
+      selectedSession?.summary || selectedProject?.displayName || selectedProject?.name || 'Airhelm 会话',
+    );
+
+    // Approval gate takes top priority on both Dynamic Island and glass alert chime.
+    if (firstApproval) {
+      if (prevApprovalIdRef.current !== firstApproval.requestId) {
+        prevApprovalIdRef.current = firstApproval.requestId;
+        playDesktopSound('glass', desktopSoundModeRef.current);
+      }
+      desktopBridge?.reportActivity?.({
+        phase: 'approval',
+        title: `需要审批：${firstApproval.toolName || '工具调用'}`,
+        subtitle: sessionTitle,
+        sessionId: currentSessionId,
+        provider,
+        approval: {
+          requestId: firstApproval.requestId,
+          toolName: firstApproval.toolName || '工具调用',
+        },
+      });
+      prevProcessingRef.current = isProcessing;
+      return;
+    }
+
+    prevApprovalIdRef.current = null;
+
+    if (isProcessing) {
+      desktopBridge?.reportActivity?.({
+        phase: 'running',
+        count: Math.max(1, processingSessions.size),
+        title: sessionTitle,
+        subtitle: sessionActivity?.statusText || `${selectedProject?.displayName || provider} · 运行中`,
+        sessionId: currentSessionId,
+        provider,
+      });
+    } else if (prevProcessingRef.current) {
+      playDesktopSound('pop', desktopSoundModeRef.current);
+      desktopBridge?.reportActivity?.({
+        phase: 'done',
+        title: `已完成 · ${sessionTitle}`,
+        subtitle: selectedProject?.displayName || provider,
+        sessionId: currentSessionId,
+        provider,
+      });
+    }
+    prevProcessingRef.current = isProcessing;
+  }, [
+    currentSessionId,
+    isProcessing,
+    pendingPermissionRequests,
+    processingSessions.size,
+    provider,
+    selectedProject?.displayName,
+    selectedProject?.name,
+    selectedSession?.summary,
+    sessionActivity?.statusText,
+  ]);
+
   // Lets markdown image paths in the transcript resolve against this project.
   const markdownWorkspaceValue = useMemo(() => ({
     projectId: selectedProject?.projectId ?? null,
@@ -583,6 +674,21 @@ function ChatInterface({
   // overlapping the last message.
   const hasActivityIndicator = Boolean(sessionActivity && pendingPermissionRequests.length === 0);
 
+  const turnPhase = useMemo(
+    () =>
+      deriveTurnPhase(chatMessages, {
+        isProcessing,
+        hasPendingApproval: pendingPermissionRequests.length > 0,
+        isBackground: Boolean(sessionActivity?.background),
+      }),
+    [chatMessages, isProcessing, pendingPermissionRequests.length, sessionActivity?.background],
+  );
+
+  const hasFailedTail = useMemo(() => {
+    const lastMessage = chatMessages[chatMessages.length - 1];
+    return Boolean(lastMessage && (lastMessage.type === 'error' || lastMessage.toolResult?.isError));
+  }, [chatMessages]);
+
   const selectedProviderLabel =
     provider === 'cursor'
       ? t('messageTypes.cursor')
@@ -593,6 +699,16 @@ function ChatInterface({
           : provider === 'antigravity'
               ? t('messageTypes.antigravity', { defaultValue: 'Antigravity' })
             : t('messageTypes.claude');
+
+  // Listen for companion panels (e.g., Git "Quote to chat") inserting markdown snippets into the composer.
+  useEffect(() => {
+    return subscribeInsertComposerText((snippet) => {
+      setInput((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${snippet}` : snippet));
+      window.requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
+    });
+  }, [setInput, textareaRef]);
 
   if (!selectedProject) {
     return (
@@ -663,6 +779,7 @@ function ChatInterface({
               onGrantToolPermission={handleGrantToolPermission}
               showRawParameters={showRawParameters}
               showThinking={showThinking}
+              hideToolActivity={hideToolActivity}
               selectedProject={selectedProject}
               // Editing replaces the turn and everything after it, so it is only
               // offered when the session is idle — a half-truncated transcript with
@@ -677,26 +794,22 @@ function ChatInterface({
           </TranscriptSessionContext.Provider>
         </MarkdownWorkspaceContext.Provider>
 
-        <div className="relative flex-shrink-0">
-          {isUserScrolledUp && chatMessages.length > 0 && (
-            <div className="pointer-events-none absolute -top-11 left-0 right-0 z-20 flex justify-center">
-              <button
-                type="button"
-                onClick={scrollToBottomAndReset}
-                aria-label={t('input.scrollToBottom', { defaultValue: 'Scroll to bottom' })}
-                className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full border border-border/50 bg-card text-muted-foreground shadow-sm transition-all duration-200 hover:bg-accent hover:text-foreground"
-                title={t('input.scrollToBottom', { defaultValue: 'Scroll to bottom' })}
-              >
-                <ArrowDownIcon className="h-4 w-4" aria-hidden />
-              </button>
-            </div>
-          )}
+        <div className="relative flex-shrink-0" data-composer="">
+          <SmartJumpButton
+            visible={isUserScrolledUp && chatMessages.length > 0}
+            isProcessing={isProcessing}
+            hasFailedTail={hasFailedTail}
+            turnPhase={turnPhase}
+            hasActivityIndicator={hasActivityIndicator}
+            onJump={scrollToBottomAndReset}
+          />
 
           <ChatComposer
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}
           handleGrantToolPermission={handleGrantToolPermission}
           activity={sessionActivity}
+          turnPhase={turnPhase}
           isLoading={isProcessing}
           onAbortSession={handleAbortSession}
           canAbortSession={canAbortSession}
@@ -771,6 +884,7 @@ function ChatInterface({
           isTextareaExpanded={isTextareaExpanded}
           sendByCtrlEnter={sendByCtrlEnter}
           supportsSideQuestions={supportsSideQuestions}
+          onReplaceInput={setInput}
         />
         </div>
       </div>

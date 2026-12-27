@@ -8,6 +8,7 @@ import type {
   CliPackageMetadata,
   SandboxCommandService,
 } from '@/shared/types.js';
+import { DEFAULT_RELAY_URL } from '@/shared/index.js';
 import { terminalTextStyles } from '@/shared/utils.js';
 
 type CliServiceDependencies = {
@@ -168,7 +169,7 @@ Options:
   --pair                      Print a one-time LAN QR code for Airhelm mobile pairing (default)
   --no-pair                   Start without printing a LAN pairing QR code
   --relay                     Connect to Airhelm Relay (HTTPS E2EE) and print pairing QR code
-  --relay-url <url>           Override relay server URL (default: wss://relay.huaizuo2029.cn)
+  --relay-url <url>           Override relay server URL (default: ${DEFAULT_RELAY_URL})
   --relay-token <token>       Optional relay authentication token for fixed tunnel ID
   -h, --help                  Show this help information
   -v, --version               Show version information

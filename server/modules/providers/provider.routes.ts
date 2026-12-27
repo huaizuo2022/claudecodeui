@@ -6,6 +6,7 @@ import { providerCapabilitiesService } from '@/modules/providers/services/provid
 import { providerCliService } from '@/modules/providers/services/provider-cli.service.js';
 import { providerMcpService } from '@/modules/providers/services/mcp.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
+import { providerRuntimeService } from '@/modules/providers/services/provider-runtime.service.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
@@ -835,6 +836,11 @@ router.post(
         statusCode: 400,
       });
     }
+    // Propagate the new mode to any live run for this session so mid-turn
+    // mode changes (e.g. switching to bypassPermissions while a tool prompt is
+    // showing) take effect immediately without waiting for the next turn.
+    const effectiveProvider = stored?.provider ?? provider;
+    await providerRuntimeService.setPermissionMode(effectiveProvider, sessionId, permissionMode);
     // Mirror active-model behavior for a composer that picked a mode just
     // before the session gateway created its row.
     res.json(createApiSuccessResponse(

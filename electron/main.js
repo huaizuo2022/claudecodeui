@@ -1,944 +1,727 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell } from 'electron';
-import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  globalShortcut,
+  ipcMain,
+  nativeTheme,
+  shell,
+} from 'electron';
 
-import { CloudController } from './cloud.js';
-import { DesktopWindowManager } from './desktopWindow.js';
-import { DesktopNotificationsController } from './desktopNotifications.js';
-import { LocalServerController } from './localServer.js';
-import { TabsController } from './tabs.js';
+import { BridgeHost } from './bridgeHost.js';
+import { attachNativeContextMenu } from './contextMenu.js';
+import { DynamicIslandController } from './island.js';
+import { TrayPanelController } from './trayPanel.js';
+import {
+  MIN_WINDOW_SIZE,
+  loadWindowState,
+  saveWindowState,
+} from './windowBounds.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const isMac = process.platform === 'darwin';
 
-const APP_NAME = 'CloudCLI';
-const APP_USER_MODEL_ID = 'ai.cloudcli.desktop';
-const CALLBACK_PROTOCOL = 'cloudcli';
-const CALLBACK_URL = `${CALLBACK_PROTOCOL}://auth/callback`;
-const CLOUDCLI_CONTROL_PLANE_URL = process.env.CLOUDCLI_CONTROL_PLANE_URL || 'https://cloudcli.ai';
-const REMOTE_START_TIMEOUT_MS = 30000;
-const AUTH_CALLBACK_TTL_MS = 10 * 60 * 1000;
+const APP_NAME = 'Airhelm';
+const BACKGROUND_COLOR = {
+  light: '#f8f8f8',
+  dark: '#0e0e10',
+};
+const SOUND_MODES = ['background', 'always', 'off'];
+const ZOOM_STEPS = [0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.5];
 
-const tabs = new TabsController();
-
-if (process.platform === 'win32') {
-  app.setAppUserModelId(APP_USER_MODEL_ID);
-}
-
-let activeTarget = { kind: 'launcher', name: APP_NAME, url: null };
-let desktopWindow = null;
-let localServer = null;
-let cloud = null;
-let desktopNotifications = null;
+let mainWindow = null;
+let bridgeHost = null;
+let trayPanel = null;
+let dynamicIsland = null;
 let isQuitting = false;
-let isRefreshingCloud = false;
-let pendingCloudConnectStartedAt = 0;
+let saveBoundsTimer = null;
+let islandPollTimer = null;
+let retryBootTimer = null;
+let alwaysOnTop = false;
+let soundMode = 'background';
+let currentZoomFactor = 1;
+let registeredHotkeyLabel = '⌥Space';
+let lastRendererActivityAt = 0;
+let lastRendererHasApproval = false;
 
 function getAppRoot() {
   return app.isPackaged ? app.getAppPath() : path.resolve(__dirname, '..');
 }
 
-function getLauncherPath() {
-  return path.join(__dirname, 'launcher', 'index.html');
+function getWindowStatePath() {
+  return path.join(app.getPath('userData'), 'window-state.json');
 }
 
-function getPreloadPath() {
-  return path.join(__dirname, 'preload.cjs');
+function resolveBackgroundColor(mode) {
+  if (mode === 'dark') return BACKGROUND_COLOR.dark;
+  if (mode === 'light') return BACKGROUND_COLOR.light;
+  return nativeTheme.shouldUseDarkColors ? BACKGROUND_COLOR.dark : BACKGROUND_COLOR.light;
 }
 
-function getWindowIconPath() {
-  if (process.platform === 'darwin') {
-    return path.join(getAppRoot(), 'electron', 'assets', 'logo-macos.png');
+function normalizeZoomFactor(raw) {
+  const numeric = Number(raw);
+  if (!Number.isFinite(numeric)) return 1;
+  const clamped = Math.min(1.5, Math.max(0.8, numeric));
+  // Snap to nearest 0.05 step to prevent floating-point drift.
+  return Math.round(clamped * 20) / 20;
+}
+
+function applyZoom(factor, { notifyRenderer = false } = {}) {
+  const next = normalizeZoomFactor(factor);
+  currentZoomFactor = next;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.setZoomFactor(next);
+    if (isMac) {
+      mainWindow.setWindowButtonPosition(getTrafficLightPosition(next));
+    }
+    if (notifyRenderer && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send('airhelm-desktop:zoom-changed', next);
+    }
   }
-  return path.join(getAppRoot(), 'public', 'logo-512.png');
+  return next;
 }
 
-function getStorePath() {
-  return path.join(app.getPath('userData'), 'cloud-account.json');
-}
-
-function getSettingsPath() {
-  return path.join(app.getPath('userData'), 'desktop-settings.json');
-}
-
-function getDesktopNotificationsSettingsPath() {
-  return path.join(app.getPath('userData'), 'desktop-notifications-settings.json');
-}
-
-function getRunningEnvironmentUrls() {
-  return cloud.getEnvironments()
-    .filter((environment) => environment.status === 'running')
-    .map((environment) => cloud.getEnvironmentUrl(environment))
-    .filter(Boolean);
-}
-
-function getDisplayTargetName() {
-  return activeTarget?.name || APP_NAME;
-}
-
-function getCloudState() {
-  return {
-    account: cloud.getAccount(),
-    environments: cloud.getEnvironments(),
-    controlPlaneUrl: CLOUDCLI_CONTROL_PLANE_URL,
-  };
-}
-
-function getLocalState() {
-  return {
-    desktopSettings: localServer.getSettings(),
-    localServerRunning: Boolean(localServer.getLocalServerUrl()),
-    localWebUrl: localServer.getLocalServerUrl(),
-    shareableWebUrl: localServer.getShareableWebUrl(),
-  };
-}
-
-function serializeEnvironment(environment) {
-  return {
-    id: environment.id,
-    name: environment.name,
-    subdomain: environment.subdomain,
-    access_url: cloud.getEnvironmentUrl(environment),
-    status: environment.status,
-    created_at: environment.created_at,
-    github_url: environment.github_url || null,
-    region: environment.region || null,
-    agent: environment.agent || null,
-  };
-}
-
-function getDesktopState() {
-  const cloudAccount = cloud.getAccount();
-  const localState = getLocalState();
-  const authState = cloud.getAuthState();
-  return {
-    account: {
-      connected: authState === 'connected',
-      email: cloudAccount?.email || null,
-      authState,
-      requiresReconnect: authState === 'expired',
-    },
-    activeTarget,
-    desktopSettings: localState.desktopSettings,
-    localWebUrl: localState.localWebUrl,
-    shareableWebUrl: localState.shareableWebUrl,
-    localServerRunning: localState.localServerRunning,
-    localStartupLogs: localServer.getStartupLogs(),
-    cloudLoading: isRefreshingCloud,
-    tabs: tabs.getSerializableTabs(),
-    activeTabId: tabs.activeTabId,
-    environments: cloud.getEnvironments().map(serializeEnvironment),
-    desktopNotifications: desktopNotifications?.getState() || { enabled: false, supported: false, connectedCount: 0, targetCount: 0 },
-  };
-}
-
-async function openExternalUrl(url) {
-  if (String(url).startsWith(CALLBACK_PROTOCOL + "://")) {
-    await handleDeepLink(url);
-    return;
-  }
-
-  await shell.openExternal(url);
-}
-
-async function showError(title, error) {
-  const message = error instanceof Error ? error.message : String(error);
-  console.error(`${title}: ${message}`);
-  await dialog.showMessageBox(desktopWindow?.getMainWindow() || undefined, {
-    type: 'error',
-    title,
-    message: title,
-    detail: message,
+function stepZoom(delta) {
+  let closestIndex = 0;
+  let minDiff = Infinity;
+  ZOOM_STEPS.forEach((step, idx) => {
+    const diff = Math.abs(step - currentZoomFactor);
+    if (diff < minDiff) {
+      minDiff = diff;
+      closestIndex = idx;
+    }
   });
+  const nextIndex = Math.min(ZOOM_STEPS.length - 1, Math.max(0, closestIndex + delta));
+  return applyZoom(ZOOM_STEPS[nextIndex], { notifyRenderer: true });
 }
 
-function isExpectedNavigationAbort(error) {
-  const message = error instanceof Error ? error.message : String(error);
-  return error?.code === 'ERR_ABORTED' || message.includes('ERR_ABORTED') || message.includes('(-3)');
-}
-
-function syncDesktopState() {
-  if (!desktopWindow) return;
-  desktopWindow.buildAppMenu();
-  desktopWindow.emitDesktopState();
-  if (activeTarget?.kind === 'local' && !localServer?.getLocalServerUrl()) {
-    void desktopWindow.showLocalStartupTarget(localServer.getPendingTarget(), localServer.getStartupLogs())
-      .catch((error) => {
-        if (isExpectedNavigationAbort(error)) return;
-        void showError('Could not update local startup log', error);
-      });
-  }
-}
-
-function setActiveTarget(target) {
-  activeTarget = target;
-}
-
-function getEnvironmentTarget(environment) {
+function getTrafficLightPosition(zoom = 1) {
   return {
-    kind: 'remote',
-    id: environment.id,
-    name: environment.name || environment.subdomain,
-    url: cloud.getEnvironmentUrl(environment),
+    x: Math.round(18 * zoom),
+    y: Math.round(16 * zoom),
   };
 }
 
-async function getEnvironmentLaunchTarget(environment) {
-  const environmentUrl = cloud.getEnvironmentUrl(environment);
-  return {
-    ...getEnvironmentTarget(environment),
-    url: environmentUrl,
-    loadUrl: await cloud.getEnvironmentLaunchUrl(environment),
-  };
-}
-
-async function hasCloudWebSession() {
-  const cookies = await session.defaultSession.cookies.get({});
-  return cookies.some((cookie) => {
-    const cookieDomain = String(cookie.domain || '');
-    return cookieDomain.includes('cloudcli.ai')
-      && /-auth-token(?:\.\d+)?$/.test(cookie.name)
-      && Boolean(cookie.value);
-  });
-}
-
-function isCloudAuthRedirect(url) {
-  if (!url) return false;
+function isWorkbenchEntryUrl(rawUrl) {
   try {
-    const parsed = new URL(url);
-    const controlPlane = new URL(CLOUDCLI_CONTROL_PLANE_URL);
-    return parsed.origin === controlPlane.origin
-      && (parsed.pathname === '/login' || parsed.pathname.startsWith('/auth/'));
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'data:') {
+      return rawUrl.startsWith('data:text/html');
+    }
+    const devUrl = process.env.ELECTRON_DEV_URL;
+    if (devUrl) {
+      const devParsed = new URL(devUrl);
+      if (parsed.origin === devParsed.origin) return true;
+    }
+    const activePort = String(bridgeHost?.activePort || 3001);
+    const isBridgeHost =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
+      (parsed.port || '80') === activePort;
+    if (isBridgeHost && (parsed.pathname === '/desktop' || parsed.pathname.startsWith('/desktop/'))) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
 }
 
-function getDiagnosticsText() {
-  const cloudAccount = cloud.getAccount();
-  const localState = getLocalState();
-  return JSON.stringify({
-    app: APP_NAME,
-    version: app.getVersion(),
-    electron: process.versions.electron,
-    node: process.versions.node,
-    platform: process.platform,
-    arch: process.arch,
-    appPath: getAppRoot(),
-    userDataPath: app.getPath('userData'),
-    activeTarget,
-    localServerUrl: localState.localWebUrl,
-    localServerPort: localServer.localServerPort,
-    localWebUrl: localState.localWebUrl,
-    shareableWebUrl: localState.shareableWebUrl,
-    desktopSettings: localState.desktopSettings,
-    cloudConnected: Boolean(cloudAccount?.apiKey),
-    cloudEmail: cloudAccount?.email || null,
-    cloudEnvironmentCount: cloud.getEnvironments().length,
-    cloudRunningEnvironmentCount: getRunningEnvironmentUrls().length,
-    cloudAuthState: cloud.getAuthState(),
-    cloudAccountPath: getStorePath(),
-    controlPlaneUrl: CLOUDCLI_CONTROL_PLANE_URL,
-  }, null, 2);
-}
+function parseLocalFileTarget(rawTarget) {
+  if (typeof rawTarget !== 'string') return null;
+  let value = rawTarget.trim();
+  if (!value) return null;
 
-async function copyDiagnostics() {
-  clipboard.writeText(getDiagnosticsText());
-  await dialog.showMessageBox(desktopWindow?.getMainWindow() || undefined, {
-    type: 'info',
-    title: 'Diagnostics copied',
-    message: 'CloudCLI desktop diagnostics were copied to the clipboard.',
-  });
-}
-
-async function refreshCloudEnvironments({ showErrors = false } = {}) {
-  isRefreshingCloud = true;
-  syncDesktopState();
-  try {
-    return await cloud.refreshCloudEnvironments();
-  } catch (error) {
-    const authState = cloud.getAuthState();
-    if (authState === 'expired') {
-      const expiredError = new Error('Your CloudCLI session expired. Reconnect your account.');
-      if (showErrors) {
-        await showError('CloudCLI login required', expiredError);
-        return [];
-      }
-      throw expiredError;
-    }
-    if (showErrors) {
-      await showError('Could not load CloudCLI environments', error);
-      return [];
-    }
-    throw error;
-  } finally {
-    isRefreshingCloud = false;
-    void desktopNotifications?.sync().catch((error) => console.error('[DesktopNotifications] sync failed:', error?.message || error));
-    syncDesktopState();
-  }
-}
-
-async function connectCloudAccount() {
-  const connectUrl = cloud.buildConnectUrl();
-  pendingCloudConnectStartedAt = Date.now();
-  clipboard.writeText(connectUrl);
-  await openExternalUrl(connectUrl);
-  return connectUrl;
-}
-
-async function handleDeepLink(url) {
-  let parsed;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return;
-  }
-
-  if (parsed.protocol !== `${CALLBACK_PROTOCOL}:` || parsed.hostname !== 'auth') {
-    return;
-  }
-
-  if (!pendingCloudConnectStartedAt || Date.now() - pendingCloudConnectStartedAt > AUTH_CALLBACK_TTL_MS) {
-    await showError('CloudCLI account connection failed', new Error('No recent CloudCLI account connection was started from this app.'));
-    return;
-  }
-
-  const apiKey = parsed.searchParams.get('api_key');
-  if (!apiKey) {
-    await showError('CloudCLI account connection failed', new Error('The callback did not include an API key.'));
-    return;
-  }
-
-  await cloud.saveFromCallback({
-    apiKey,
-    email: parsed.searchParams.get('email'),
-  });
-  pendingCloudConnectStartedAt = 0;
-  await refreshCloudEnvironments({ showErrors: true });
-
-  dialog.showMessageBox(desktopWindow?.getMainWindow() || undefined, {
-    type: 'info',
-    title: 'CloudCLI account connected',
-    message: cloud.getAccount()?.email ? `Connected as ${cloud.getAccount().email}.` : 'CloudCLI account connected.',
-  }).catch(() => {});
-}
-
-async function copyLocalWebUrl() {
-  await localServer.ensureLocalServer();
-  const shareableUrl = localServer.getShareableWebUrl();
-  const localUrl = localServer.getLocalServerUrl();
-
-  if (!shareableUrl) {
-    throw new Error('Local CloudCLI URL is not available yet.');
-  }
-
-  clipboard.writeText(shareableUrl);
-  const isLanUrl = shareableUrl !== localUrl;
-  await dialog.showMessageBox(desktopWindow?.getMainWindow() || undefined, {
-    type: 'info',
-    title: 'Web URL copied',
-    message: isLanUrl ? 'LAN web URL copied.' : 'Local web URL copied.',
-    detail: isLanUrl
-      ? `${shareableUrl}\n\nUse this URL from another device on the same network.`
-      : `${shareableUrl}\n\nThis URL works on this computer. Enable LAN access before starting Local CloudCLI to copy a phone-accessible URL.`,
-  });
-
-  return getDesktopState();
-}
-
-async function openLocalWebUi() {
-  await localServer.ensureLocalServer();
-  const url = localServer.getShareableWebUrl() || localServer.getLocalServerUrl();
-  if (!url) {
-    throw new Error('Local CloudCLI URL is not available yet.');
-  }
-
-  await openExternalUrl(url);
-  return getDesktopState();
-}
-
-async function updateDesktopSetting(key, value) {
-  const result = await localServer.updateDesktopSetting(key, value);
-  syncDesktopState();
-
-  if (result.requiresRestartNotice) {
-    await dialog.showMessageBox(desktopWindow?.getMainWindow() || undefined, {
-      type: 'info',
-      title: 'Restart local server to apply',
-      message: 'LAN access changes apply the next time the local server starts.',
-      detail: 'Quit CloudCLI and stop the local server, then open Local CloudCLI again.',
-    });
-  }
-
-  return getDesktopState();
-}
-
-async function showEnvironmentPicker() {
-  let environments = cloud.getEnvironments();
-  let refreshError = null;
-
-  if (cloud.getAccount()?.apiKey) {
+  if (/^file:\/\//i.test(value)) {
     try {
-      environments = await refreshCloudEnvironments({ showErrors: false });
-    } catch (error) {
-      refreshError = error;
-      console.warn('[Cloud] Could not refresh environments before showing picker:', error?.message || error);
-    }
-  }
-
-  const choices = ['Local CloudCLI', ...environments.map((environment) => {
-    const status = environment.status === 'running' ? '' : ` (${environment.status})`;
-    return `${environment.name || environment.subdomain}${status}`;
-  })];
-
-  const response = await dialog.showMessageBox(desktopWindow?.getMainWindow(), {
-    type: 'question',
-    buttons: [...choices, 'Cancel'],
-    defaultId: 0,
-    cancelId: choices.length,
-    title: 'Switch CloudCLI Environment',
-    message: 'Choose where this desktop window should connect.',
-    detail: refreshError ? `Cloud environments could not be refreshed. Showing cached environments.\n\n${refreshError.message || refreshError}` : undefined,
-  });
-
-  if (response.response === choices.length) return getDesktopState();
-  if (response.response === 0) return openLocalInDesktop();
-  return openEnvironmentInDesktop(environments[response.response - 1]);
-}
-
-async function startEnvironment(environment) {
-  await cloud.startEnvironmentAndWait(environment, REMOTE_START_TIMEOUT_MS);
-  await refreshCloudEnvironments({ showErrors: true });
-  return getDesktopState();
-}
-
-async function stopEnvironment(environment) {
-  await cloud.stopEnvironment(environment);
-  await refreshCloudEnvironments({ showErrors: true });
-  return getDesktopState();
-}
-
-async function openEnvironmentInBrowser(environment) {
-  await openExternalUrl(await cloud.getEnvironmentLaunchUrl(environment));
-  return getDesktopState();
-}
-
-function getProjectFolder(environment) {
-  return String(environment.name || environment.subdomain || 'workspace').replace(/[^a-zA-Z0-9-]/g, '');
-}
-
-function getSshTarget(credentials) {
-  if (credentials.ssh_command) {
-    const parts = String(credentials.ssh_command).split(/\s+/);
-    if (parts.length >= 2) return parts[1];
-  }
-  return `${credentials.username}@ssh.cloudcli.ai`;
-}
-
-function getSshHost(credentials) {
-  const target = getSshTarget(credentials);
-  const atIndex = target.indexOf('@');
-  return atIndex >= 0 ? target.slice(atIndex + 1) : 'ssh.cloudcli.ai';
-}
-
-function getSafeSshUsername(credentials) {
-  const username = String(credentials.username || '');
-  if (!/^[a-zA-Z0-9._-]+$/.test(username)) {
-    throw new Error('Cloud environment returned an invalid SSH username.');
-  }
-  return username;
-}
-
-function getSafeSshHost(credentials) {
-  const host = getSshHost(credentials);
-  if (!/^[a-zA-Z0-9.-]+$/.test(host)) {
-    throw new Error('Cloud environment returned an invalid SSH host.');
-  }
-  return host;
-}
-
-function shellQuote(value) {
-  return `'${String(value).replace(/'/g, `'\\''`)}'`;
-}
-
-async function getEnvironmentCredentials(environment) {
-  const credentials = await cloud.getEnvironmentCredentials(environment);
-  if (credentials.password) {
-    clipboard.writeText(credentials.password);
-  }
-  return credentials;
-}
-
-async function openEnvironmentInIde(environment, ide) {
-  const credentials = await getEnvironmentCredentials(environment);
-  const scheme = ide === 'cursor' ? 'cursor' : 'vscode';
-  const remoteUri = `${scheme}://vscode-remote/ssh-remote+${getSafeSshUsername(credentials)}@${getSafeSshHost(credentials)}/workspace/${getProjectFolder(environment)}?windowId=_blank`;
-  await shell.openExternal(remoteUri);
-  return getDesktopState();
-}
-
-async function openEnvironmentInSsh(environment) {
-  const credentials = await getEnvironmentCredentials(environment);
-  const remoteCommand = `cd /workspace/${getProjectFolder(environment)} && exec $SHELL -l`;
-  const sshCommand = `ssh -t ${shellQuote(getSshTarget(credentials))} ${shellQuote(remoteCommand)}`;
-
-  if (process.platform === 'darwin') {
-    const escaped = sshCommand.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    spawn('osascript', ['-e', `tell application "Terminal" to do script "${escaped}"`], {
-      detached: true,
-      stdio: 'ignore',
-    }).unref();
-  } else {
-    clipboard.writeText(sshCommand);
-    await dialog.showMessageBox(desktopWindow?.getMainWindow() || undefined, {
-      type: 'info',
-      title: 'SSH command copied',
-      message: 'The SSH command was copied to the clipboard.',
-      detail: sshCommand,
-    });
-  }
-
-  return getDesktopState();
-}
-
-async function copyEnvironmentMobileUrl(environment) {
-  const url = cloud.getEnvironmentUrl(environment);
-  clipboard.writeText(url);
-  await dialog.showMessageBox(desktopWindow?.getMainWindow() || undefined, {
-    type: 'info',
-    title: 'Environment URL copied',
-    message: 'Use this URL from your mobile browser.',
-    detail: url,
-  });
-  return getDesktopState();
-}
-
-async function openCloudDashboard() {
-  await openExternalUrl(CLOUDCLI_CONTROL_PLANE_URL);
-  return getDesktopState();
-}
-
-function getActiveRemoteEnvironment() {
-  if (activeTarget?.kind !== 'remote') return null;
-  return cloud.findEnvironment(activeTarget.id);
-}
-
-async function runActiveEnvironmentAction(action) {
-  const environment = getActiveRemoteEnvironment();
-  if (!environment) {
-    throw new Error('Open a cloud environment first.');
-  }
-
-  switch (action) {
-    case 'web':
-      return openEnvironmentInBrowser(environment);
-    case 'vscode':
-      return openEnvironmentInIde(environment, 'vscode');
-    case 'cursor':
-      return openEnvironmentInIde(environment, 'cursor');
-    case 'ssh':
-      return openEnvironmentInSsh(environment);
-    case 'mobile':
-      return copyEnvironmentMobileUrl(environment);
-    default:
-      throw new Error(`Unknown environment action: ${action}`);
-  }
-}
-
-async function openLocalInDesktop() {
-  const existingTab = tabs.getTab('local');
-  if (existingTab && localServer.getLocalServerUrl()) {
-    await desktopWindow.showTarget(await localServer.getResolvedTarget());
-    return getDesktopState();
-  }
-
-  const pendingTarget = localServer.getPendingTarget();
-  tabs.upsertTarget(pendingTarget);
-  setActiveTarget(pendingTarget);
-  await desktopWindow.showLocalStartupTarget(pendingTarget, localServer.getStartupLogs());
-  desktopWindow.emitDesktopState();
-
-  const target = await localServer.getResolvedTarget();
-  await desktopWindow.showTarget(target);
-  return getDesktopState();
-}
-
-async function openEnvironmentInDesktop(environment) {
-  const pendingTarget = getEnvironmentTarget(environment);
-  const tabId = tabs.getTabIdForTarget(pendingTarget);
-  const hadTab = Boolean(tabs.getTab(tabId));
-  const previousTabId = tabs.activeTabId;
-
-  if (!hadTab) {
-    await desktopWindow.showTabPlaceholder(
-      pendingTarget,
-      `${environment.status === 'running' ? 'Opening' : 'Starting'} ${pendingTarget.name}...`,
-    );
-    tabs.upsertTarget(pendingTarget);
-    desktopWindow.emitDesktopState();
-  }
-
-  let nextEnvironment = environment;
-
-  if (environment.status !== 'running') {
-    const response = await dialog.showMessageBox(desktopWindow?.getMainWindow(), {
-      type: 'question',
-      buttons: ['Start Environment', 'Cancel'],
-      defaultId: 0,
-      cancelId: 1,
-      title: 'Start environment?',
-      message: `${pendingTarget.name} is ${environment.status}.`,
-      detail: 'CloudCLI can start it before opening the remote app.',
-    });
-
-    if (response.response !== 0) {
-      if (!hadTab) {
-        tabs.remove(tabId);
-        desktopWindow.destroyTabView(tabId);
-        if (previousTabId && previousTabId !== tabId) {
-          await desktopWindow.switchDesktopTab(previousTabId);
-        } else {
-          await desktopWindow.showLauncher();
-        }
-      }
-      return getDesktopState();
-    }
-
-    if (hadTab) {
-      await desktopWindow.showTabPlaceholder(pendingTarget, `Starting ${pendingTarget.name}...`);
-      tabs.upsertTarget(pendingTarget);
-      desktopWindow.emitDesktopState();
-    }
-
-    nextEnvironment = await cloud.startEnvironmentAndWait(environment, REMOTE_START_TIMEOUT_MS);
-  }
-
-  let target = getEnvironmentTarget(nextEnvironment);
-  if (!(await hasCloudWebSession())) {
-    target = await getEnvironmentLaunchTarget(nextEnvironment);
-  }
-
-  const usedBootstrap = Boolean(target.loadUrl);
-  const finalUrl = await desktopWindow.showTarget(target);
-  if (!usedBootstrap && isCloudAuthRedirect(finalUrl)) {
-    const bootstrapTarget = await getEnvironmentLaunchTarget(nextEnvironment);
-    bootstrapTarget.forceLoad = true;
-    await desktopWindow.showTarget(bootstrapTarget);
-  }
-  return getDesktopState();
-}
-
-function findEnvironmentByUrl(environmentUrl) {
-  const targetOrigin = (() => {
-    try {
-      return new URL(environmentUrl).origin;
+      const parsed = new URL(value);
+      // Strip #L10-L20 fragment before converting file URL to OS path.
+      parsed.hash = '';
+      parsed.search = '';
+      value = fileURLToPath(parsed);
     } catch {
       return null;
     }
-  })();
-  if (!targetOrigin) return null;
-
-  return cloud.getEnvironments().find((environment) => {
-    try {
-      return new URL(cloud.getEnvironmentUrl(environment)).origin === targetOrigin;
-    } catch {
-      return false;
-    }
-  }) || null;
-}
-
-async function openNotificationTarget({ environmentUrl, sessionId = null }) {
-  const window = desktopWindow?.getMainWindow();
-  if (window) {
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
-  }
-
-  const environment = findEnvironmentByUrl(environmentUrl);
-  if (environment) {
-    await openEnvironmentInDesktop(environment);
   } else {
-    const parsed = new URL(environmentUrl);
-    await desktopWindow.showTarget({
-      kind: 'remote',
-      name: parsed.hostname,
-      url: parsed.origin,
-    });
+    // Strip optional #L10-L20 or :10:20 line suffix from plain absolute paths.
+    value = value.replace(/#L?\d+(?:-L?\d+)?$/i, '').replace(/:\d+(?::\d+)?$/, '');
   }
 
-  const targetUrl = new URL(sessionId ? `/session/${encodeURIComponent(sessionId)}` : '/', environmentUrl).toString();
-  await desktopWindow.navigateActiveView(targetUrl);
-  return getDesktopState();
+  if (!path.isAbsolute(value)) return null;
+  return path.normalize(value);
 }
 
-async function getEnvironmentAuthToken(environmentUrl) {
-  return (await desktopWindow?.readAuthTokenForTarget(environmentUrl)) || null;
-}
-
-async function clearCloudAccount() {
-  await cloud.clearCloudAccount();
-  desktopNotifications?.stop();
-  const removedTabs = tabs.removeByKind('remote');
-  for (const tab of removedTabs) {
-    desktopWindow?.destroyTabView(tab.id);
+async function openExternalUrlSafely(rawUrl) {
+  if (typeof rawUrl !== 'string') return { ok: false, error: '无效的链接地址' };
+  const trimmed = rawUrl.trim();
+  if (/^file:\/\//i.test(trimmed)) {
+    return openLocalFileSafely(trimmed, { revealOnly: false });
   }
-  if (activeTarget?.kind === 'remote') {
-    await desktopWindow?.showLauncher();
-  } else {
-    syncDesktopState();
-  }
-  return getDesktopState();
-}
-
-function getRemoteEnvironmentMenuItems() {
-  const cloudAccount = cloud.getAccount();
-  const environments = cloud.getEnvironments();
-
-  if (!cloudAccount?.apiKey) {
-    return [{ label: 'Connect CloudCLI Account...', click: () => void connectCloudAccount() }];
-  }
-
-  if (!environments.length) {
-    return [{ label: 'No environments found', enabled: false }];
-  }
-
-  return environments.map((environment) => ({
-    label: `${environment.name || environment.subdomain}${environment.status === 'running' ? '' : ` (${environment.status})`}`,
-    click: () => void openEnvironmentInDesktop(environment)
-      .catch((error) => showError('Could not open environment', error)),
-  }));
-}
-
-function registerProtocolHandler() {
-  const appEntry = path.join(getAppRoot(), 'electron', 'main.js');
-  if (process.defaultApp && process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient(CALLBACK_PROTOCOL, process.execPath, [appEntry]);
-  } else {
-    app.setAsDefaultProtocolClient(CALLBACK_PROTOCOL);
-  }
-}
-
-function registerIpcHandlers() {
-  ipcMain.handle('cloudcli-desktop:connect-cloud', async () => ({
-    ...getDesktopState(),
-    connectUrl: await connectCloudAccount(),
-  }));
-
-  ipcMain.handle('cloudcli-desktop:copy-diagnostics', async () => {
-    await copyDiagnostics();
-    return getDesktopState();
-  });
-
-  ipcMain.handle('cloudcli-desktop:copy-local-web-url', async () => copyLocalWebUrl());
-  ipcMain.handle('cloudcli-desktop:get-state', () => getDesktopState());
-  ipcMain.handle('cloudcli-desktop:open-cloud-dashboard', async () => openCloudDashboard());
-  ipcMain.handle('cloudcli-desktop:run-active-environment-action', async (_event, action) => runActiveEnvironmentAction(action));
-  ipcMain.handle('cloudcli-desktop:open-environment', async (_event, environmentId) => {
-    const environment = cloud.findEnvironment(environmentId);
-    if (!environment) {
-      throw new Error('Environment not found. Refresh and try again.');
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:' && parsed.protocol !== 'mailto:') {
+      return { ok: false, error: `不支持打开该协议：${parsed.protocol}` };
     }
-    return openEnvironmentInDesktop(environment);
-  });
-  ipcMain.handle('cloudcli-desktop:open-local', async () => openLocalInDesktop());
-  ipcMain.handle('cloudcli-desktop:open-local-web-ui', async () => openLocalWebUi());
-  ipcMain.handle('cloudcli-desktop:refresh-environments', async () => {
-    await refreshCloudEnvironments({ showErrors: true });
-    return getDesktopState();
-  });
-  ipcMain.handle('cloudcli-desktop:disconnect-cloud', async () => clearCloudAccount());
-  ipcMain.handle('cloudcli-desktop:reload-active-tab', async () => desktopWindow.reloadActiveTab());
-  ipcMain.handle('cloudcli-desktop:show-environment-picker', async () => showEnvironmentPicker());
-  ipcMain.handle('cloudcli-desktop:show-launcher', async () => {
-    await desktopWindow.showLauncher();
-    return getDesktopState();
-  });
-  ipcMain.handle('cloudcli-desktop:update-desktop-notifications', async (_event, settings) => {
-    await desktopNotifications?.saveSettings(settings);
-    return getDesktopState();
-  });
-  ipcMain.handle('cloudcli-desktop:show-desktop-settings', async () => desktopWindow.showDesktopSettings());
-  ipcMain.handle('cloudcli-desktop:show-local-settings', async () => desktopWindow.showLocalSettings());
-  ipcMain.handle('cloudcli-desktop:close-settings-window', async () => {
-    desktopWindow.closeSettingsWindow();
-    return getDesktopState();
-  });
-  ipcMain.handle('cloudcli-desktop:show-active-environment-actions-menu', async () => desktopWindow.showActiveEnvironmentActionsMenu());
-  ipcMain.handle('cloudcli-desktop:show-environment-actions-menu', async (_event, environmentId) => desktopWindow.showEnvironmentActionsMenu(environmentId));
-  ipcMain.handle('cloudcli-desktop:switch-tab', async (_event, tabId) => desktopWindow.switchDesktopTab(tabId));
-  ipcMain.handle('cloudcli-desktop:close-tab', async (_event, tabId) => desktopWindow.closeDesktopTab(tabId));
-  ipcMain.handle('cloudcli-desktop:update-setting', async (_event, key, value) => updateDesktopSetting(key, value));
+    await shell.openExternal(parsed.toString());
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
-function registerAppEvents() {
-  app.on('open-url', (event, url) => {
-    event.preventDefault();
-    void handleDeepLink(url);
-  });
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      if (desktopWindow) {
-        void desktopWindow.createWindow();
-      } else {
-        void createDesktopWindow();
-      }
-      return;
+async function openLocalFileSafely(rawTarget, { revealOnly = false } = {}) {
+  const filePath = parseLocalFileTarget(rawTarget);
+  if (!filePath) {
+    return { ok: false, error: '无效的本地文件路径' };
+  }
+  try {
+    const resolved = await fs.realpath(filePath);
+    const stat = await fs.stat(resolved);
+    if (revealOnly || stat.isDirectory()) {
+      shell.showItemInFolder(resolved);
+      return { ok: true, revealed: true };
     }
-
-    const window = desktopWindow?.getMainWindow();
-    if (window) {
-      window.show();
-      window.focus();
+    // Kettu-style safety: never auto-execute POSIX executable binaries/scripts — reveal them in Finder instead.
+    const isExecutable = process.platform !== 'win32' && (stat.mode & 0o111) !== 0;
+    if (isExecutable) {
+      shell.showItemInFolder(resolved);
+      return { ok: true, revealed: true };
     }
-  });
-
-  app.on('before-quit', () => {
-    desktopNotifications?.stop();
-  });
-
-  app.on('before-quit', (event) => {
-    if (isQuitting || !localServer?.hasOwnedServer()) return;
-    if (localServer.getSettings().keepLocalServerRunning) {
-      localServer.detachOwnedServer();
-      return;
+    const errMsg = await shell.openPath(resolved);
+    if (errMsg) {
+      // Fallback to revealing in Finder if macOS has no default handler for this file extension.
+      shell.showItemInFolder(resolved);
+      return { ok: true, revealed: true };
     }
-
-    event.preventDefault();
-    isQuitting = true;
-    void localServer.shutdownOwnedServer().finally(() => app.quit());
-  });
-
-  app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
-      app.quit();
-    }
-  });
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error && error.code === 'ENOENT'
+        ? `文件不存在：${path.basename(filePath)}`
+        : (error instanceof Error ? error.message : String(error)),
+    };
+  }
 }
 
-async function createDesktopWindow() {
-  desktopWindow = new DesktopWindowManager({
-    appName: APP_NAME,
-    getWindowIconPath,
-    getLauncherPath,
-    getPreloadPath,
-    openExternalUrl,
-    getDesktopState,
-    getDisplayTargetName,
-    getRemoteEnvironmentMenuItems,
-    getCloudState,
-    getLocalState,
-    tabs,
-    actions: {
-      copyDiagnostics,
-      copyText: (text) => clipboard.writeText(text),
-      clearCloudAccount,
-      connectCloudAccount,
-      getActiveTarget: () => activeTarget,
-      getEnvironmentUrl: (environment) => cloud.getEnvironmentUrl(environment),
-      openEnvironmentInBrowser,
-      openEnvironmentInDesktop,
-      openEnvironmentInIde,
-      openEnvironmentInSsh,
-      openLocalInDesktop,
-      openLocalWebUi,
-      openCloudDashboard,
-      refreshCloudEnvironments: () => refreshCloudEnvironments({ showErrors: true }),
-      setActiveTarget,
-      showEnvironmentPicker,
-      showError,
-      startEnvironment,
-      stopEnvironment,
-      updateDesktopSetting,
-      copyLocalWebUrl,
-      openNotificationTarget,
+function scheduleSaveWindowState() {
+  if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+  saveBoundsTimer = setTimeout(() => {
+    saveBoundsTimer = null;
+    void saveWindowState(getWindowStatePath(), mainWindow);
+  }, 350);
+}
+
+function buildErrorHtml(message) {
+  const escaped = String(message || '无法连接本机 Airhelm Bridge')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; height: 100vh; display: grid; place-items: center;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    background: transparent; color: #141a33; -webkit-app-region: drag;
+  }
+  @media (prefers-color-scheme: dark) { body { color: #f3f4f6; } .card { background: rgba(28,28,32,0.92); border-color: rgba(255,255,255,0.12); } }
+  .card {
+    -webkit-app-region: no-drag; max-width: 440px; padding: 28px; border-radius: 14px;
+    background: rgba(255,255,255,0.92); border: 0.5px solid rgba(0,0,0,0.12);
+    box-shadow: 0 12px 36px rgba(0,0,0,0.14); text-align: center;
+  }
+  h2 { margin: 0 0 8px; font-size: 17px; }
+  p { margin: 0 0 18px; font-size: 13px; opacity: 0.72; line-height: 1.5; }
+  button {
+    padding: 8px 16px; border-radius: 8px; border: none; background: #2f6fe4; color: #fff;
+    font-size: 13px; font-weight: 500; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h2>本机 Airhelm Bridge 启动失败</h2>
+    <p>${escaped}</p>
+    <button id="retry-btn" onclick="window.airhelmRetry ? window.airhelmRetry() : location.reload()">重试连接</button>
+  </div>
+</body>
+</html>`)}`;
+}
+
+function isMainWindowFocused() {
+  return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused());
+}
+
+async function createMainWindow() {
+  const saved = await loadWindowState(getWindowStatePath());
+  const win = new BrowserWindow({
+    ...saved.bounds,
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
+    show: false,
+    alwaysOnTop,
+    title: APP_NAME,
+    backgroundColor: resolveBackgroundColor(),
+    ...(isMac
+      ? {
+          titleBarStyle: 'hidden',
+          trafficLightPosition: getTrafficLightPosition(1),
+          vibrancy: 'sidebar',
+          visualEffectState: 'active',
+        }
+      : { autoHideMenuBar: true }),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
     },
   });
 
-  desktopWindow.createTray();
-  desktopWindow.configurePermissions();
-  await desktopWindow.createWindow();
-}
+  attachNativeContextMenu(win);
 
-function registerSingleInstance() {
-  const gotSingleInstanceLock = app.requestSingleInstanceLock();
-  if (!gotSingleInstanceLock) {
-    app.quit();
-    return false;
+  if (saved.maximized) {
+    win.maximize();
   }
 
-  app.on('second-instance', (_event, argv) => {
-    const deepLink = argv.find((arg) => arg.startsWith(`${CALLBACK_PROTOCOL}://`));
-    if (deepLink) {
-      void handleDeepLink(deepLink);
-    }
-
-    const window = desktopWindow?.getMainWindow();
-    if (window) {
-      if (window.isMinimized()) window.restore();
-      window.show();
-      window.focus();
+  win.once('ready-to-show', () => {
+    if (!win.isDestroyed()) {
+      win.show();
+      win.focus();
+      if (isMac) {
+        app.focus({ steal: true });
+      }
     }
   });
 
-  return true;
+  win.on('focus', () => dynamicIsland?.handleMainWindowFocusChanged(true));
+  win.on('blur', () => dynamicIsland?.handleMainWindowFocusChanged(false));
+  win.on('hide', () => dynamicIsland?.handleMainWindowFocusChanged(false));
+
+  win.on('resize', scheduleSaveWindowState);
+  win.on('move', scheduleSaveWindowState);
+  win.on('maximize', scheduleSaveWindowState);
+  win.on('unmaximize', scheduleSaveWindowState);
+
+  // Sync macOS native fullscreen state so renderer collapses traffic-light dead space cleanly.
+  win.on('enter-full-screen', () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('airhelm-desktop:fullscreen-changed', true);
+    }
+  });
+  win.on('leave-full-screen', () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('airhelm-desktop:fullscreen-changed', false);
+    }
+  });
+
+  // Kettu-style macOS trackpad 2-finger swipe navigation
+  win.on('swipe', (_event, direction) => {
+    if (win.isDestroyed()) return;
+    if (direction === 'left' && win.webContents.navigationHistory.canGoBack()) {
+      win.webContents.navigationHistory.goBack();
+    } else if (direction === 'right' && win.webContents.navigationHistory.canGoForward()) {
+      win.webContents.navigationHistory.goForward();
+    }
+  });
+
+  // Hide to macOS Menu Bar instead of destroying the workbench on red-X close.
+  win.on('close', (event) => {
+    if (isMac && !isQuitting) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
+
+  win.on('closed', () => {
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isWorkbenchEntryUrl(url)) {
+      return { action: 'allow' };
+    }
+    void openExternalUrlSafely(url);
+    return { action: 'deny' };
+  });
+
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isWorkbenchEntryUrl(url)) {
+      event.preventDefault();
+      void openExternalUrlSafely(url);
+    }
+  });
+
+  mainWindow = win;
+  return win;
 }
 
-async function bootstrap() {
-  app.name = APP_NAME;
-  app.setName(APP_NAME);
-  process.title = APP_NAME;
-
-  await app.whenReady();
-  app.setName(APP_NAME);
-  app.setAboutPanelOptions({
-    applicationName: APP_NAME,
-    applicationVersion: app.getVersion(),
-    copyright: 'CloudCLI',
-  });
-
-  localServer = new LocalServerController({
-    appRoot: getAppRoot(),
-    settingsPath: getSettingsPath(),
-    isPackaged: app.isPackaged,
-    appVersion: app.getVersion(),
-    onChange: syncDesktopState,
-  });
-  cloud = new CloudController({
-    storePath: getStorePath(),
-    controlPlaneUrl: CLOUDCLI_CONTROL_PLANE_URL,
-    callbackUrl: CALLBACK_URL,
-    onChange: syncDesktopState,
-  });
-  desktopNotifications = new DesktopNotificationsController({
-    settingsPath: getDesktopNotificationsSettingsPath(),
-    appVersion: app.getVersion(),
-    appName: APP_NAME,
-    getDeviceId: () => cloud.getAccount()?.deviceId || '',
-    getAccountEmail: () => cloud.getAccount()?.email || null,
-    getRunningEnvironmentUrls,
-    getApiKey: () => cloud.getAccount()?.apiKey || '',
-    getAuthToken: getEnvironmentAuthToken,
-    getIconPath: getWindowIconPath,
-    openNotificationTarget,
-    onChange: syncDesktopState,
-  });
-
-  await localServer.loadDesktopSettings();
-  await cloud.loadCloudAccount();
-  await desktopNotifications.loadSettings();
-
-  registerProtocolHandler();
-  registerIpcHandlers();
-  registerAppEvents();
-  await createDesktopWindow();
-  void refreshCloudEnvironments({ showErrors: false });
+function showMainWindow(sessionId = null) {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    void bootWorkbench();
+    return;
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.show();
+  mainWindow.focus();
+  if (isMac) {
+    app.focus({ steal: true });
+  }
+  if (sessionId && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send('airhelm-desktop:navigate-session', sessionId);
+  }
 }
 
-if (registerSingleInstance()) {
-  bootstrap().catch(async (error) => {
-    await showError('CloudCLI failed to start', error);
-    app.quit();
+function toggleMainWindowVisibility() {
+  if (isMainWindowFocused()) {
+    mainWindow.hide();
+  } else {
+    showMainWindow();
+  }
+}
+
+function registerGlobalHotkey() {
+  const candidates = [
+    { accel: 'Option+Space', label: '⌥Space' },
+    { accel: 'CommandOrControl+Shift+A', label: '⌘⇧A' },
+  ];
+  for (const item of candidates) {
+    try {
+      const ok = globalShortcut.register(item.accel, toggleMainWindowVisibility);
+      if (ok) {
+        registeredHotkeyLabel = item.label;
+        return;
+      }
+    } catch {
+      // Try next accelerator.
+    }
+  }
+  registeredHotkeyLabel = '';
+}
+
+function startIslandFallbackPolling() {
+  if (islandPollTimer) clearInterval(islandPollTimer);
+  islandPollTimer = setInterval(async () => {
+    if (!dynamicIsland?.isEnabled() || !bridgeHost?.running) return;
+    // Respect fresh renderer approval/done notifications.
+    if (lastRendererHasApproval && Date.now() - lastRendererActivityAt < 12_000) return;
+
+    const running = await bridgeHost.getRunningSessions().catch(() => []);
+    if (running.length > 0) {
+      const top = running[0];
+      const title = (top.sessionTitle || top.projectDisplayName || 'Airhelm 正在运行').trim();
+      const subtitle = [top.projectDisplayName, top.statusText || top.provider].filter(Boolean).join(' · ');
+      dynamicIsland.update({
+        phase: 'running',
+        count: running.length,
+        title,
+        subtitle,
+        sessionId: top.sessionId || null,
+        provider: top.provider || null,
+      });
+    } else if (Date.now() - lastRendererActivityAt > 4500) {
+      dynamicIsland.update({ phase: 'idle' });
+    }
+  }, 4000);
+}
+
+function clearRetryBootTimer() {
+  if (retryBootTimer) {
+    clearInterval(retryBootTimer);
+    retryBootTimer = null;
+  }
+}
+
+async function bootWorkbench() {
+  clearRetryBootTimer();
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : await createMainWindow();
+  const devUrl = process.env.ELECTRON_DEV_URL;
+
+  const ready = await bridgeHost.ensureReady({ autoLaunch: true });
+  if (!ready.ok) {
+    await win.loadURL(buildErrorHtml(ready.error));
+    if (!win.isVisible()) win.show();
+    // Auto-recover in the background once the local Bridge finishes starting.
+    retryBootTimer = setInterval(async () => {
+      if (!mainWindow || mainWindow.isDestroyed() || isQuitting) {
+        clearRetryBootTimer();
+        return;
+      }
+      const probe = await bridgeHost.ensureReady({ autoLaunch: false });
+      if (probe.ok) {
+        clearRetryBootTimer();
+        const url = devUrl || `${probe.baseUrl}/desktop/`;
+        await mainWindow.loadURL(url);
+      }
+    }, 2000);
+    return;
+  }
+
+  const targetUrl = devUrl || `${ready.baseUrl}/desktop/`;
+  await win.loadURL(targetUrl);
+}
+
+function cycleSoundMode() {
+  const idx = SOUND_MODES.indexOf(soundMode);
+  soundMode = SOUND_MODES[(idx + 1) % SOUND_MODES.length];
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('airhelm-desktop:sound-mode-changed', soundMode);
+  }
+  return soundMode;
+}
+
+function buildAppMenu() {
+  const template = [
+    ...(isMac
+      ? [
+          {
+            label: APP_NAME,
+            submenu: [
+              { role: 'about', label: `关于 ${APP_NAME}` },
+              { type: 'separator' },
+              {
+                label: '连接手机（二维码）...',
+                accelerator: 'CommandOrControl+Shift+P',
+                click: () => trayPanel?.showAtTray(),
+              },
+              {
+                label: '切换窗口置顶',
+                accelerator: 'CommandOrControl+Shift+T',
+                click: () => {
+                  alwaysOnTop = !alwaysOnTop;
+                  mainWindow?.setAlwaysOnTop(alwaysOnTop);
+                },
+              },
+              {
+                label: '重启本机 Bridge',
+                click: async () => {
+                  await bridgeHost.restart();
+                  await bootWorkbench();
+                },
+              },
+              { type: 'separator' },
+              { role: 'services' },
+              { type: 'separator' },
+              { role: 'hide', label: `隐藏 ${APP_NAME}` },
+              { role: 'hideOthers' },
+              { role: 'unhide' },
+              { type: 'separator' },
+              {
+                label: `退出 ${APP_NAME}`,
+                accelerator: 'CommandOrControl+Q',
+                click: () => quitCleanly(),
+              },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+      ],
+    },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'reload', label: '重新加载' },
+        { role: 'forceReload', label: '强制重新加载' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+        { type: 'separator' },
+        {
+          label: '实际大小',
+          accelerator: 'CommandOrControl+0',
+          click: () => applyZoom(1, { notifyRenderer: true }),
+        },
+        {
+          label: '放大界面',
+          accelerator: 'CommandOrControl+=',
+          click: () => stepZoom(1),
+        },
+        {
+          label: '缩小界面',
+          accelerator: 'CommandOrControl+-',
+          click: () => stepZoom(-1),
+        },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { role: 'minimize' },
+        { role: 'zoom' },
+        ...(isMac
+          ? [
+              { type: 'separator' },
+              { role: 'front' },
+              { role: 'close', label: '收起到菜单栏' },
+            ]
+          : [{ role: 'close' }]),
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function registerDesktopIpc() {
+  ipcMain.on('airhelm-desktop:get-bootstrap-jwt', (event) => {
+    event.returnValue = bridgeHost?.jwtToken || null;
+  });
+
+  ipcMain.handle('airhelm-desktop:get-bridge-status', () => bridgeHost?.getStatusSnapshot() || null);
+  ipcMain.handle('airhelm-desktop:retry-connect', async () => {
+    await bootWorkbench();
+    return true;
+  });
+  ipcMain.handle('airhelm-desktop:get-always-on-top', () => alwaysOnTop);
+  ipcMain.handle('airhelm-desktop:get-sound-mode', () => soundMode);
+  ipcMain.handle('airhelm-desktop:get-zoom-factor', () => currentZoomFactor);
+  ipcMain.handle('airhelm-desktop:set-zoom-factor', (_event, factor) => applyZoom(factor));
+  ipcMain.handle('airhelm-desktop:open-external', (_event, url) => openExternalUrlSafely(url));
+  ipcMain.handle('airhelm-desktop:open-file', (_event, target) => openLocalFileSafely(target, { revealOnly: false }));
+  ipcMain.handle('airhelm-desktop:show-in-folder', (_event, target) => openLocalFileSafely(target, { revealOnly: true }));
+
+  ipcMain.handle('airhelm-desktop:toggle-always-on-top', () => {
+    alwaysOnTop = !alwaysOnTop;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setAlwaysOnTop(alwaysOnTop);
+    }
+    return alwaysOnTop;
+  });
+
+  ipcMain.handle('airhelm-desktop:open-tray-panel', () => {
+    trayPanel?.showAtTray();
+    return true;
+  });
+
+  ipcMain.handle('airhelm-desktop:toggle-maximize', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+    } else {
+      mainWindow.maximize();
+    }
+    return mainWindow.isMaximized();
+  });
+
+  ipcMain.on('airhelm-desktop:sync-theme', (_event, mode) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.setBackgroundColor(resolveBackgroundColor(mode));
+  });
+
+  ipcMain.on('airhelm-desktop:report-activity', (_event, payload) => {
+    lastRendererActivityAt = Date.now();
+    lastRendererHasApproval = payload?.phase === 'approval';
+    dynamicIsland?.update(payload);
+  });
+}
+
+async function quitCleanly() {
+  if (isQuitting) return;
+  isQuitting = true;
+  if (islandPollTimer) {
+    clearInterval(islandPollTimer);
+    islandPollTimer = null;
+  }
+  clearRetryBootTimer();
+  globalShortcut.unregisterAll();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    await saveWindowState(getWindowStatePath(), mainWindow);
+  }
+  dynamicIsland?.dispose();
+  trayPanel?.dispose();
+  await bridgeHost?.stopManaged();
+  app.quit();
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.setName(APP_NAME);
+
+  app.on('second-instance', () => {
+    showMainWindow();
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+  });
+
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+  });
+
+  app.on('activate', () => {
+    showMainWindow();
+  });
+
+  app.on('window-all-closed', () => {
+    if (!isMac) {
+      void quitCleanly();
+    }
+  });
+
+  void app.whenReady().then(async () => {
+    if (isMac && typeof app.setActivationPolicy === 'function') {
+      app.setActivationPolicy('regular');
+    }
+    bridgeHost = new BridgeHost({ appRoot: getAppRoot() });
+
+    dynamicIsland = new DynamicIslandController({
+      islandDir: path.join(__dirname, 'island'),
+      isMainWindowFocused,
+      onOpenSession: (sessionId) => showMainWindow(sessionId),
+      onApprovalDecision: (requestId, allow) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('airhelm-desktop:approval-decision', { requestId, allow });
+        }
+      },
+    });
+
+    trayPanel = new TrayPanelController({
+      trayDir: path.join(__dirname, 'tray'),
+      trayIconPath: path.join(__dirname, 'assets', 'trayTemplate.png'),
+      bridgeHost,
+      getHotkeyLabel: () => registeredHotkeyLabel,
+      isIslandEnabled: () => dynamicIsland.isEnabled(),
+      onToggleIsland: () => dynamicIsland.setEnabled(!dynamicIsland.isEnabled()),
+      getSoundMode: () => soundMode,
+      onToggleSound: () => cycleSoundMode(),
+      onOpenMain: (sessionId) => showMainWindow(sessionId),
+      onRestartBridge: async () => {
+        await bridgeHost.restart();
+        await bootWorkbench();
+      },
+      onQuit: () => {
+        void quitCleanly();
+      },
+    });
+
+    registerDesktopIpc();
+    buildAppMenu();
+    trayPanel.init();
+    registerGlobalHotkey();
+    await bootWorkbench();
+    startIslandFallbackPolling();
   });
 }

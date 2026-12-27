@@ -75,9 +75,9 @@ export function ScheduleMessagePopover({ disabled, onSchedule }: ScheduleMessage
         aria-label={ariaLabel}
         title={ariaLabel}
         className={cn(
-          'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40 text-muted-foreground transition-colors',
-          disabled ? 'cursor-not-allowed opacity-40' : 'hover:bg-muted hover:text-foreground',
-          isOpen && 'text-foreground',
+          'flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-foreground/50 transition-colors',
+          disabled ? 'cursor-not-allowed opacity-35' : 'hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]',
+          isOpen && 'bg-black/[0.04] text-foreground dark:bg-white/[0.06]',
         )}
       >
         <Clock className="h-4 w-4" />

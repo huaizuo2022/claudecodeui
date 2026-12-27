@@ -3,7 +3,16 @@ import type { i18n as I18n } from 'i18next';
 import { twMerge } from 'tailwind-merge';
 
 import { PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
-import type { Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
+import type {
+  AirhelmDesktopBridge,
+  DesktopSoundKind,
+  DesktopSoundMode,
+  Plugin,
+  Project,
+  ProjectSession,
+  QuickSettingsTab,
+  SlashCommand,
+} from '@/shared/types';
 
 //----------------- DEPLOYMENT MODE ------------
 
@@ -302,4 +311,328 @@ export function getLocalizedPluginText(
     name: t('name', { defaultValue: displayName, fallbackLng: false }),
     description: t('description', { defaultValue: description, fallbackLng: false }),
   };
+}
+
+// ---------------------------
+
+//----------------- DESKTOP BRIDGE & FEEDBACK SOUNDS ------------
+
+type DesktopToneSpec = {
+  startSec: number;
+  durationSec: number;
+  freqStart: number;
+  freqEnd?: number;
+  attackSec: number;
+  decayRate: number;
+  gain: number;
+  harmonics?: Array<{ ratio: number; gain: number }>;
+};
+
+const DESKTOP_SOUND_RECIPES: Record<DesktopSoundKind, { durationMs: number; tones: DesktopToneSpec[] }> = {
+  glass: {
+    durationMs: 320,
+    tones: [
+      {
+        startSec: 0,
+        durationSec: 0.21,
+        freqStart: 1046.5,
+        attackSec: 0.006,
+        decayRate: 15,
+        gain: 0.24,
+        harmonics: [
+          { ratio: 2, gain: 0.3 },
+          { ratio: 3, gain: 0.08 },
+        ],
+      },
+      {
+        startSec: 0.072,
+        durationSec: 0.24,
+        freqStart: 1318.5,
+        attackSec: 0.006,
+        decayRate: 13,
+        gain: 0.25,
+        harmonics: [
+          { ratio: 2, gain: 0.26 },
+          { ratio: 3, gain: 0.06 },
+        ],
+      },
+    ],
+  },
+  pop: {
+    durationMs: 155,
+    tones: [
+      {
+        startSec: 0,
+        durationSec: 0.145,
+        freqStart: 440,
+        freqEnd: 740,
+        attackSec: 0.005,
+        decayRate: 24,
+        gain: 0.3,
+        harmonics: [{ ratio: 2, gain: 0.14 }],
+      },
+    ],
+  },
+  tink: {
+    durationMs: 215,
+    tones: [
+      {
+        startSec: 0,
+        durationSec: 0.085,
+        freqStart: 1567.98,
+        attackSec: 0.004,
+        decayRate: 34,
+        gain: 0.22,
+        harmonics: [{ ratio: 2.756, gain: 0.11 }],
+      },
+      {
+        startSec: 0.078,
+        durationSec: 0.125,
+        freqStart: 1975.53,
+        attackSec: 0.004,
+        decayRate: 26,
+        gain: 0.23,
+        harmonics: [{ ratio: 2.756, gain: 0.09 }],
+      },
+    ],
+  },
+  basso: {
+    durationMs: 295,
+    tones: [
+      {
+        startSec: 0,
+        durationSec: 0.14,
+        freqStart: 261.63,
+        attackSec: 0.008,
+        decayRate: 17,
+        gain: 0.27,
+        harmonics: [
+          { ratio: 2, gain: 0.22 },
+          { ratio: 3, gain: 0.06 },
+        ],
+      },
+      {
+        startSec: 0.105,
+        durationSec: 0.185,
+        freqStart: 196,
+        attackSec: 0.008,
+        decayRate: 14,
+        gain: 0.29,
+        harmonics: [{ ratio: 2, gain: 0.2 }],
+      },
+    ],
+  },
+};
+
+let sharedDesktopAudioContext: AudioContext | null = null;
+
+function synthesizeDesktopSoundSamples(
+  kind: DesktopSoundKind,
+  sampleRate: number,
+): Float32Array<ArrayBuffer> {
+  const recipe = DESKTOP_SOUND_RECIPES[kind];
+  const length = Math.max(1, Math.round((recipe.durationMs / 1000) * sampleRate));
+  const buffer = new Float32Array(new ArrayBuffer(length * 4));
+  const twoPi = Math.PI * 2;
+  const tailFadeSec = 0.008;
+
+  for (const tone of recipe.tones) {
+    const startIdx = Math.max(0, Math.floor(tone.startSec * sampleRate));
+    const endIdx = Math.min(length, Math.ceil((tone.startSec + tone.durationSec) * sampleRate));
+    const freqEnd = tone.freqEnd ?? tone.freqStart;
+    let phase = 0;
+
+    for (let i = startIdx; i < endIdx; i += 1) {
+      const elapsed = (i - startIdx) / sampleRate;
+      const progress = Math.min(1, elapsed / Math.max(tone.durationSec, 1e-6));
+      const freq =
+        freqEnd === tone.freqStart
+          ? tone.freqStart
+          : tone.freqStart * (freqEnd / tone.freqStart) ** Math.min(1, progress * 2.2);
+      phase += (twoPi * freq) / sampleRate;
+
+      const attack =
+        elapsed < tone.attackSec ? 0.5 - 0.5 * Math.cos((Math.PI * elapsed) / tone.attackSec) : 1;
+      const decay = Math.exp(-tone.decayRate * elapsed);
+      const remaining = tone.durationSec - elapsed;
+      const release =
+        remaining < tailFadeSec
+          ? Math.max(0, 0.5 - 0.5 * Math.cos((Math.PI * remaining) / tailFadeSec))
+          : 1;
+
+      let sample = Math.sin(phase);
+      if (tone.harmonics) {
+        for (const harmonic of tone.harmonics) {
+          sample += Math.sin(phase * harmonic.ratio) * harmonic.gain;
+        }
+      }
+      buffer[i] += sample * attack * decay * release * tone.gain;
+    }
+  }
+
+  for (let i = 0; i < length; i += 1) {
+    if (buffer[i] > 0.95) buffer[i] = 0.95;
+    else if (buffer[i] < -0.95) buffer[i] = -0.95;
+  }
+  return buffer;
+}
+
+/** Returns the Electron desktop preload bridge (`window.airhelmDesktop`) when running inside Airhelm.app, or undefined in browsers. Used by WorkspaceHeader, ProjectEffects, and ChatInterface. */
+export function getAirhelmDesktopBridge(): AirhelmDesktopBridge | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as Window & { airhelmDesktop?: AirhelmDesktopBridge }).airhelmDesktop;
+}
+
+/** Returns true when running inside the macOS Electron desktop app (`data-airhelm-desktop="mac"`). Used by SidebarHeader and SidebarFooter for native macOS chrome adjustments. */
+export function isAirhelmMacDesktop(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.dataset.airhelmDesktop === 'mac';
+}
+
+/** Plays a pure Web Audio API macOS feedback chime respecting the desktop sound policy (`background` | `always` | `off`). Used by ChatInterface for turn completion and permission approvals. */
+export function playDesktopSound(kind: DesktopSoundKind, mode: DesktopSoundMode = 'background'): void {
+  if (mode === 'off' || typeof window === 'undefined') return;
+  if (mode === 'background' && !document.hidden && document.hasFocus()) {
+    return;
+  }
+
+  try {
+    const AudioCtx =
+      window.AudioContext
+      || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!sharedDesktopAudioContext) {
+      sharedDesktopAudioContext = new AudioCtx();
+    }
+    if (sharedDesktopAudioContext.state === 'suspended') {
+      void sharedDesktopAudioContext.resume();
+    }
+
+    const sampleRate = sharedDesktopAudioContext.sampleRate || 44100;
+    const samples = synthesizeDesktopSoundSamples(kind, sampleRate);
+    const audioBuffer = sharedDesktopAudioContext.createBuffer(1, samples.length, sampleRate);
+    audioBuffer.copyToChannel(samples, 0);
+
+    const source = sharedDesktopAudioContext.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(sharedDesktopAudioContext.destination);
+    source.start();
+  } catch {
+    // Audio playback is best-effort and may be blocked before first user gesture.
+  }
+}
+
+// ---------------------------
+
+//----------------- CHAT TYPOGRAPHY & UI ZOOM ------------
+
+const DEFAULT_CHAT_FONT_SIZE = 15;
+const MIN_CHAT_FONT_SIZE = 12;
+const MAX_CHAT_FONT_SIZE = 22;
+const DEFAULT_UI_ZOOM = 1;
+const MIN_UI_ZOOM = 0.8;
+const MAX_UI_ZOOM = 1.5;
+
+/** Clamps a user-supplied chat font size (px) into the readable range [12, 22], falling back to 15 (Kettu default). Used by ThemeContext and AppearanceSettingsTab. */
+export function normalizeChatFontSize(value: unknown): number {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) return DEFAULT_CHAT_FONT_SIZE;
+  return Math.min(MAX_CHAT_FONT_SIZE, Math.max(MIN_CHAT_FONT_SIZE, Math.round(numeric)));
+}
+
+/** Applies the selected chat transcript font size (px) to the root CSS variable so messages and composer resize immediately. Used by ThemeContext and AppearanceSettingsTab. */
+export function applyChatFontSizeToDocument(sizePx: number): void {
+  if (typeof document === 'undefined') return;
+  const clamped = normalizeChatFontSize(sizePx);
+  document.documentElement.style.setProperty('--airhelm-chat-font-size', `${clamped}px`);
+}
+
+/** Clamps a user-supplied UI zoom factor into [0.8, 1.5] snapped to 0.05 increments, falling back to 1. Used by ThemeContext and AppearanceSettingsTab. */
+export function normalizeUiZoom(value: unknown): number {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) return DEFAULT_UI_ZOOM;
+  const clamped = Math.min(MAX_UI_ZOOM, Math.max(MIN_UI_ZOOM, numeric));
+  return Math.round(clamped * 20) / 20;
+}
+
+/** Applies the selected whole-app UI zoom factor (native Electron `webContents.setZoomFactor` inside Airhelm.app, or CSS zoom in browsers). Used by ThemeContext and AppearanceSettingsTab. */
+export function applyUiZoomToDocument(factor: number): void {
+  if (typeof document === 'undefined') return;
+  const clamped = normalizeUiZoom(factor);
+  document.documentElement.style.setProperty('--airhelm-zoom', String(clamped));
+  const bridge = getAirhelmDesktopBridge();
+  if (bridge?.setZoomFactor) {
+    document.documentElement.style.zoom = '';
+    void bridge.setZoomFactor(clamped);
+    return;
+  }
+  document.documentElement.style.zoom = clamped === 1 ? '' : String(clamped);
+}
+
+// ---------------------------
+
+//----------------- WORKBENCH CROSS-MODULE EVENTS ------------
+
+const GIT_STATUS_CHANGED_EVENT = 'airhelm:git-status-changed';
+const COMPOSER_INSERT_TEXT_EVENT = 'airhelm:composer-insert-text';
+const OPEN_SIDE_PANEL_EVENT = 'airhelm:open-side-panel';
+
+/** Notifies header badges and other git observers that repository working-tree state changed. Used by git-panel after stage, commit, discard, branch, or stash mutations. */
+export function notifyGitStatusChanged(projectId?: string): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<{ projectId?: string }>(GIT_STATUS_CHANGED_EVENT, {
+    detail: { projectId },
+  }));
+}
+
+/** Subscribes to git working-tree mutation notifications. Used by project-workspace's useGitBadgeCount hook. */
+export function subscribeGitStatusChanged(listener: (projectId?: string) => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const handler = (event: Event) => {
+    const customEvent = event as CustomEvent<{ projectId?: string }>;
+    listener(customEvent.detail?.projectId);
+  };
+  window.addEventListener(GIT_STATUS_CHANGED_EVENT, handler);
+  return () => window.removeEventListener(GIT_STATUS_CHANGED_EVENT, handler);
+}
+
+/** Inserts a markdown/code quote directly into the active chat composer without deep cross-module imports. Used by git-panel ("Quote to chat") and file viewers. */
+export function requestInsertComposerText(text: string): void {
+  if (typeof window === 'undefined' || !text) return;
+  window.dispatchEvent(new CustomEvent<{ text: string }>(COMPOSER_INSERT_TEXT_EVENT, {
+    detail: { text },
+  }));
+}
+
+/** Subscribes to composer text-insertion requests from companion panels. Used by chat's ChatInterface. */
+export function subscribeInsertComposerText(listener: (text: string) => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const handler = (event: Event) => {
+    const customEvent = event as CustomEvent<{ text: string }>;
+    if (customEvent.detail?.text) {
+      listener(customEvent.detail.text);
+    }
+  };
+  window.addEventListener(COMPOSER_INSERT_TEXT_EVENT, handler);
+  return () => window.removeEventListener(COMPOSER_INSERT_TEXT_EVENT, handler);
+}
+
+/** Requests opening the desktop right-side workbench panel (`git` or `files`). Used by chat turn-change summaries to jump straight to Git review. */
+export function requestOpenSidePanel(panel: 'git' | 'files'): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<{ panel: 'git' | 'files' }>(OPEN_SIDE_PANEL_EVENT, {
+    detail: { panel },
+  }));
+}
+
+/** Subscribes to requests to open the desktop right-side workbench panel. Used by project-workspace's WorkspaceMain. */
+export function subscribeOpenSidePanel(listener: (panel: 'git' | 'files') => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const handler = (event: Event) => {
+    const customEvent = event as CustomEvent<{ panel: 'git' | 'files' }>;
+    if (customEvent.detail?.panel) {
+      listener(customEvent.detail.panel);
+    }
+  };
+  window.addEventListener(OPEN_SIDE_PANEL_EVENT, handler);
+  return () => window.removeEventListener(OPEN_SIDE_PANEL_EVENT, handler);
 }

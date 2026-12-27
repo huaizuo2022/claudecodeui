@@ -42,3 +42,12 @@ export const authRoutes = createAuthRouter(authService, authenticateToken);
 export function createPairingCode(ttlMs?: number): { code: string; expiresAt: string } {
   return authService.createPairingCode(ttlMs);
 }
+
+/**
+ * Returns the process-scoped local bootstrap token written to `~/.cloudcli/local-server.json` (0600)
+ * so native desktop clients on the same machine can authenticate without manual login.
+ * Used by `server/index.ts`.
+ */
+export function getLocalBootstrapToken(): string {
+  return authService.getLocalBootstrapToken();
+}

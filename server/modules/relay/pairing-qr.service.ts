@@ -35,6 +35,21 @@ export function buildPairingUri(input: PairingUriInput): string {
 }
 
 /**
+ * Renders a scannable PNG data URL for an Airhelm pairing deep link (`airhelm://pair?...`).
+ * Used by `relay-manager.service.ts` when serving `/api/relay/pairing` sessions.
+ */
+export async function generatePairingQrDataUrl(pairUri: string): Promise<string> {
+  return QRCode.toDataURL(pairUri, {
+    width: 320,
+    margin: 1,
+    color: {
+      dark: '#111827',
+      light: '#ffffff',
+    },
+  });
+}
+
+/**
  * Formats a scannable terminal QR code block for one-step mobile onboarding.
  * Used by the server entrypoint (`server/index.ts`) when `--pair` or `--relay` is active.
  */

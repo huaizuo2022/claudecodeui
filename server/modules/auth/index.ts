@@ -1,5 +1,5 @@
-// authRoutes: used by the server entrypoint to mount public authentication endpoints.
-export { authRoutes, createPairingCode } from './auth.module.js';
+// authRoutes / createPairingCode / getLocalBootstrapToken: used by the server entrypoint.
+export { authRoutes, createPairingCode, getLocalBootstrapToken } from './auth.module.js';
 
 // authenticateToken: used by the server entrypoint to protect authenticated API modules.
 export { authenticateToken } from './auth.middleware.js';

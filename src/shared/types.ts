@@ -949,6 +949,29 @@ export type QueuedSendOptions = Record<string, unknown>;
 /** Function that turns an old/new string pair into rendered diff lines; the chat session state supplies one memoized, caching instance so each file diff is computed only once. */
 export type DiffCalculator = (oldStr: string, newStr: string) => DiffLine[];
 
+/** Semantic phase of the current turn, mirroring Kettu's turn-phase state machine for dot-matrix and jump-button feedback. */
+export type TurnPhase =
+  | 'idle'
+  | 'thinking'
+  | 'read'
+  | 'search'
+  | 'edit'
+  | 'execute'
+  | 'fetch'
+  | 'writing'
+  | 'compacting'
+  | 'waiting_background'
+  | 'approval'
+  | 'working';
+
+/** Derived snapshot of the active turn's phase, step count, live thought title, and estimated thinking tokens. */
+export type TurnPhaseSnapshot = {
+  phase: TurnPhase;
+  count: number;
+  thinkingTokens: number;
+  activeThoughtTitle: string | null;
+};
+
 /** A synthetic transcript entry standing for a run of consecutive calls to the same tool, produced by the message grouping pass and identified by its `_isGroup` flag so the message list can collapse the run into one expandable block. */
 export type ToolGroupItem = {
   _isGroup: true;
@@ -960,6 +983,17 @@ export type ToolGroupItem = {
    * JSON parsing it needs never runs during render.
    */
   preview: string;
+  /**
+   * True when this group collapses mixed thinking + tool-call steps under the
+   * user's `hideToolActivity` preference into a single expandable summary row.
+   */
+  isActivitySummary?: boolean;
+  /** Live single-line progress label shown while a step inside the group is running or streaming. */
+  activePreview?: string;
+  /** Extracted first-line heading of the most recent thought inside the group, when present. */
+  lastThoughtTitle?: string;
+  /** True when at least one child step in this group is currently running or streaming. */
+  hasRunning?: boolean;
 };
 
 /** One line of a rendered file diff, marked 'added' or 'removed', with its text and line number. */
@@ -1495,6 +1529,7 @@ export type ProviderCliUpdateResult = {
 
 /** Identifier of a boolean user preference exposed in the quick settings panel; use it as the key when reading or writing one preference. */
 export type PreferenceToggleKey =
+  | 'hideToolActivity'
   | 'showRawParameters'
   | 'showThinking'
   | 'sendByCtrlEnter'
@@ -2058,3 +2093,47 @@ type TaskStatus =
 
 /** A TaskMaster task's priority; high, medium and low are the known values and the string fallback tolerates anything else TaskMaster emits. */
 type TaskPriority = 'high' | 'medium' | 'low' | string;
+
+// ---------------------------
+
+//----------------- DESKTOP BRIDGE & FEEDBACK SOUNDS ------------
+
+/** Synthesized Web Audio feedback chime kinds modeled on Kettu's macOS audio cues. */
+export type DesktopSoundKind = 'pop' | 'glass' | 'tink' | 'basso';
+
+/** Playback policy for desktop completion & approval sounds: only when unfocused, always, or muted. */
+export type DesktopSoundMode = 'background' | 'always' | 'off';
+
+/** Live agent activity state sent from the workbench renderer to the macOS Dynamic Island overlay. */
+export type DesktopIslandPayload = {
+  phase: 'idle' | 'running' | 'approval' | 'done';
+  count?: number;
+  title?: string;
+  subtitle?: string;
+  sessionId?: string | null;
+  provider?: string | null;
+  approval?: {
+    requestId: string;
+    toolName: string;
+  };
+};
+
+/** Preload IPC surface exposed on `window.airhelmDesktop` inside the packaged Electron macOS app. */
+export type AirhelmDesktopBridge = {
+  platform?: string;
+  openTrayPanel?: () => Promise<boolean>;
+  toggleMaximize?: () => Promise<boolean>;
+  toggleAlwaysOnTop?: () => Promise<boolean>;
+  getAlwaysOnTop?: () => Promise<boolean>;
+  getSoundMode?: () => Promise<DesktopSoundMode>;
+  getZoomFactor?: () => Promise<number>;
+  setZoomFactor?: (factor: number) => Promise<number>;
+  syncTheme?: (mode: 'dark' | 'light') => void;
+  reportActivity?: (payload: DesktopIslandPayload) => void;
+  onNavigateSession?: (callback: (sessionId: string) => void) => () => void;
+  onApprovalDecision?: (
+    callback: (decision: { requestId: string; allow: boolean }) => void,
+  ) => () => void;
+  onSoundModeChanged?: (callback: (mode: DesktopSoundMode) => void) => () => void;
+  onZoomChanged?: (callback: (factor: number) => void) => () => void;
+};

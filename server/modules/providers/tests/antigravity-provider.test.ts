@@ -15,6 +15,7 @@ import type {
   AntigravityAcpClient,
   AntigravityAcpClientOptions,
 } from '@/modules/providers/list/antigravity/antigravity-acp.client.js';
+import { AntigravityForkProvider } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
 import { AntigravityMcpProvider } from '@/modules/providers/list/antigravity/antigravity-mcp.provider.js';
 import {
   parseAntigravityModelsOutput,
@@ -712,4 +713,315 @@ test('AntigravitySessionSynchronizer skips and prunes run_workflow subagents ide
     assert.equal(await synchronizer.synchronizeFile(liveWorkerTranscript), null);
     assert.equal(sessionsDb.getSessionById(liveWorkerId), null);
   });
+});
+
+test('createAntigravityRuntime reuses pooled ACP process across turns, respawns on bypass change, and supports session-wide allow', async () => {
+  const sessions = new AntigravitySessionsProvider();
+  const createdExtraArgs: string[][] = [];
+  let initializeCount = 0;
+  let newSessionCount = 0;
+  let loadSessionCount = 0;
+  let promptCount = 0;
+  let closeCount = 0;
+
+  const runtime = createAntigravityRuntime({
+    idleSessionTtlMs: 60_000,
+    createClient: (options) => {
+      createdExtraArgs.push(options.extraArgs ?? []);
+      let handlers = {
+        onSessionUpdate: options.onSessionUpdate,
+        onPermissionRequest: options.onPermissionRequest,
+        onClose: options.onClose,
+      };
+      let closed = false;
+      return {
+        isClosed: () => closed,
+        setHandlers: (next: typeof handlers) => {
+          handlers = { ...next };
+        },
+        async initialize() {
+          initializeCount += 1;
+          return { protocolVersion: 1 };
+        },
+        async newSession() {
+          newSessionCount += 1;
+          return { sessionId: 'agy-pool-1', configOptions: [] };
+        },
+        async loadSession() {
+          loadSessionCount += 1;
+          return { sessionId: 'agy-pool-1', configOptions: [] };
+        },
+        async setConfigOption() {
+          return [];
+        },
+        async prompt() {
+          promptCount += 1;
+          const permRes = await handlers.onPermissionRequest?.({
+            sessionId: 'agy-pool-1',
+            toolCall: {
+              toolCallId: `call_${promptCount}`,
+              name: promptCount === 1 ? 'run_command' : 'edit_file',
+              rawInput: promptCount === 1 ? { CommandLine: 'ls' } : { Path: '/tmp/a.ts' },
+            },
+            options: [
+              { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+              { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+            ],
+          });
+          assert.deepEqual(permRes, { outcome: { outcome: 'selected', optionId: 'allow' } });
+          handlers.onSessionUpdate?.('agy-pool-1', {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: `Reply ${promptCount}` },
+          });
+          return { stopReason: 'end_turn' };
+        },
+        cancelSession() {},
+        async close() {
+          if (!closed) {
+            closed = true;
+            closeCount += 1;
+          }
+        },
+      } as unknown as AntigravityAcpClient;
+    },
+  });
+
+  const permissionRequests: string[] = [];
+  const makeWriter = (): ProviderRuntimeWriter => ({
+    send(payload) {
+      const msg = payload as NormalizedMessage;
+      if (msg.kind === 'permission_request' && msg.requestId) {
+        permissionRequests.push(msg.toolName ?? '');
+        runtime.permissions?.resolve(msg.requestId, { allow: true, rememberEntry: '*' });
+      }
+    },
+  });
+
+  let storedProviderId: string | null = null;
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => storedProviderId,
+    resolveResumeModel: async () => undefined,
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'gemini-4-neon' }),
+    normalizeMessage: (raw, sessionId) => sessions.normalizeMessage(raw, sessionId),
+    isProviderInstalled: async () => true,
+  };
+
+  // Turn 1: spawns fresh process, prompts once for permission and remembers '*' for session.
+  await runtime.run('Turn 1', { sessionId: 'app-pool-1', cwd: '/tmp', permissionMode: 'default' }, makeWriter(), context);
+  storedProviderId = 'agy-pool-1';
+
+  // Turn 2: reuses the SAME live ACP process (no re-initialize, no loadSession) and auto-approves different tool via '*'.
+  await runtime.run('Turn 2', { sessionId: 'app-pool-1', cwd: '/tmp', permissionMode: 'default' }, makeWriter(), context);
+
+  assert.equal(createdExtraArgs.length, 1);
+  assert.equal(initializeCount, 1);
+  assert.equal(newSessionCount, 1);
+  assert.equal(loadSessionCount, 0);
+  assert.equal(promptCount, 2);
+  assert.equal(closeCount, 0);
+  assert.deepEqual(permissionRequests, ['Bash']);
+
+  // Turn 3: switching to bypassPermissions evicts old process and spawns a new one with --dangerously-skip-permissions.
+  await runtime.run('Turn 3', { sessionId: 'app-pool-1', cwd: '/tmp', permissionMode: 'bypassPermissions' }, makeWriter(), context);
+  assert.equal(createdExtraArgs.length, 2);
+  assert.deepEqual(createdExtraArgs[1], ['--dangerously-skip-permissions']);
+  assert.equal(closeCount, 1);
+  assert.equal(loadSessionCount, 1);
+});
+
+test('createAntigravityRuntime retries transient 404 mid-turn and zero-output process crashes automatically', async () => {
+  const sessions = new AntigravitySessionsProvider();
+  let spawnCount = 0;
+  const promptsReceived: string[] = [];
+
+  const runtime = createAntigravityRuntime({
+    idleSessionTtlMs: 0,
+    notFoundRetryDelaysMs: [1, 1],
+    poisonRetryBackoffMs: [1, 1],
+    createClient: (options) => {
+      spawnCount += 1;
+      const attemptSpawn = spawnCount;
+      let handlers = {
+        onSessionUpdate: options.onSessionUpdate,
+        onPermissionRequest: options.onPermissionRequest,
+        onClose: options.onClose,
+      };
+      let closed = false;
+      let callsOnClient = 0;
+      return {
+        isClosed: () => closed,
+        setHandlers: (next: typeof handlers) => {
+          handlers = { ...next };
+        },
+        async initialize() {
+          return { protocolVersion: 1 };
+        },
+        async newSession() {
+          return { sessionId: 'agy-retry-1', configOptions: [] };
+        },
+        async loadSession() {
+          return { sessionId: 'agy-retry-1', configOptions: [] };
+        },
+        async setConfigOption() {
+          return [];
+        },
+        async prompt(_sid: string, blocks: AcpPromptContentBlock[]) {
+          callsOnClient += 1;
+          const text = blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
+          promptsReceived.push(text);
+          if (attemptSpawn === 1) {
+            // Zero-output crash on first spawned process -> should evict & respawn.
+            throw new Error('Antigravity ACP server exited with code 2');
+          }
+          if (attemptSpawn === 2 && callsOnClient === 1) {
+            // Mid-turn transient 404 after emitting partial progress -> should send continuation prompt.
+            handlers.onSessionUpdate?.('agy-retry-1', {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'Part 1 ' },
+            });
+            throw new Error('NOT_FOUND (code 404): Requested entity was not found.');
+          }
+          handlers.onSessionUpdate?.('agy-retry-1', {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'Part 2 done.' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+        cancelSession() {},
+        async close() {
+          closed = true;
+        },
+      } as unknown as AntigravityAcpClient;
+    },
+  });
+
+  const emitted: NormalizedMessage[] = [];
+  const writer: ProviderRuntimeWriter = {
+    send(payload) {
+      emitted.push(payload as NormalizedMessage);
+    },
+  };
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => 'agy-retry-1',
+    resolveResumeModel: async () => undefined,
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'gemini-4-neon' }),
+    normalizeMessage: (raw, sessionId) => sessions.normalizeMessage(raw, sessionId),
+    isProviderInstalled: async () => true,
+  };
+
+  await runtime.run('Do the task', { sessionId: 'app-retry-1', cwd: '/tmp' }, writer, context);
+
+  assert.equal(spawnCount, 2);
+  assert.equal(promptsReceived.length, 3);
+  assert.equal(promptsReceived[0], 'Do the task');
+  assert.equal(promptsReceived[1], 'Do the task');
+  assert.match(promptsReceived[2], /transient 404 error\. Continue from where you left off/i);
+  assert.equal(emitted.filter((m) => m.kind === 'error').length, 0);
+  assert.equal(emitted.filter((m) => m.kind === 'complete').length, 1);
+});
+
+test('AntigravitySessionSynchronizer syncs renames from conversation_summaries.db without clobbering newer Airhelm renames', async () => {
+  await withIsolatedAntigravityDb(async (tempRoot) => {
+    const agyHome = path.join(tempRoot, 'antigravity');
+    const workspace = path.join(tempRoot, 'proj-rename');
+    const sessionId = 'aaaa1111-bbbb-2222-cccc-333344445555';
+    const transcriptDir = path.join(agyHome, 'brain', sessionId, '.system_generated', 'logs');
+    await mkdir(transcriptDir, { recursive: true });
+    await mkdir(workspace, { recursive: true });
+    await writeFile(
+      path.join(transcriptDir, 'transcript_full.jsonl'),
+      `${JSON.stringify({
+        step_index: 0,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        created_at: '2026-12-18T01:00:00Z',
+        content: '<USER_REQUEST>\nInitial question\n</USER_REQUEST>',
+      })}\n`,
+      'utf8',
+    );
+
+    createConversationSummariesDb(agyHome, [
+      {
+        conversationId: sessionId,
+        title: 'Original Antigravity Title',
+        workspaceUris: JSON.stringify([pathToFileURL(workspace).href]),
+      },
+    ]);
+
+    const synchronizer = new AntigravitySessionSynchronizer([agyHome]);
+    await synchronizer.synchronize();
+    assert.equal(sessionsDb.getSessionById(sessionId)?.custom_name, 'Original Antigravity Title');
+    assert.equal(sessionsDb.getSessionById(sessionId)?.provider_title, 'Original Antigravity Title');
+
+    // User renames the session in Antigravity -> conversation_summaries.db changes without touching transcript_full.jsonl.
+    const dbPath = path.join(agyHome, 'conversation_summaries.db');
+    const db = new Database(dbPath);
+    try {
+      db.prepare('UPDATE conversation_summaries SET title = ? WHERE conversation_id = ?')
+        .run('Renamed In Antigravity', sessionId);
+    } finally {
+      db.close();
+    }
+
+    const updatedIds = await synchronizer.synchronizeFileBatch(dbPath);
+    assert.deepEqual(updatedIds, [sessionId]);
+    assert.equal(sessionsDb.getSessionById(sessionId)?.custom_name, 'Renamed In Antigravity');
+    assert.equal(sessionsDb.getSessionById(sessionId)?.provider_title, 'Renamed In Antigravity');
+
+    // User manually renames the session inside Airhelm -> repeated summary DB sync with same provider title must keep Airhelm's name.
+    sessionsDb.updateSessionCustomName(sessionId, 'Renamed In Airhelm');
+    const noOpIds = await synchronizer.synchronizeFileBatch(dbPath);
+    assert.deepEqual(noOpIds, []);
+    assert.equal(sessionsDb.getSessionById(sessionId)?.custom_name, 'Renamed In Airhelm');
+
+    // A subsequent NEW rename in Antigravity updates Airhelm again.
+    const db2 = new Database(dbPath);
+    try {
+      db2.prepare('UPDATE conversation_summaries SET title = ? WHERE conversation_id = ?')
+        .run('Renamed Again In Antigravity', sessionId);
+    } finally {
+      db2.close();
+    }
+    const updatedAgain = await synchronizer.synchronizeFileBatch(`${dbPath}-wal`);
+    assert.deepEqual(updatedAgain, [sessionId]);
+    assert.equal(sessionsDb.getSessionById(sessionId)?.custom_name, 'Renamed Again In Antigravity');
+  });
+});
+
+test('AntigravityForkProvider invokes ACP session/fork with app-data-dir and returns forked transcript path', async () => {
+  let capturedArgs: string[] | undefined;
+  let capturedAnchor: string | undefined;
+  let closed = false;
+
+  const forkProvider = new AntigravityForkProvider({
+    createClient: (options) => {
+      capturedArgs = options.extraArgs;
+      return {
+        async initialize() {
+          return { protocolVersion: 1 };
+        },
+        async forkSession(_sid: string, _cwd: string, opts?: { upToAnchorId?: string }) {
+          capturedAnchor = opts?.upToAnchorId;
+          return { sessionId: 'forked-agy-999' };
+        },
+        async close() {
+          closed = true;
+        },
+      } as unknown as AntigravityAcpClient;
+    },
+  });
+
+  const sourcePath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', 'orig-1', '.system_generated', 'logs', 'transcript_full.jsonl');
+  const forked = await forkProvider.forkSession({
+    providerSessionId: 'orig-1',
+    jsonlPath: sourcePath,
+    projectPath: '/tmp',
+    upToAnchorId: 'step-42',
+  });
+
+  assert.deepEqual(capturedArgs, ['--app-data-dir', 'antigravity']);
+  assert.equal(capturedAnchor, 'step-42');
+  assert.equal(forked.providerSessionId, 'forked-agy-999');
+  assert.match(forked.jsonlPath, /forked-agy-999\/\.system_generated\/logs\/transcript_full\.jsonl$/);
+  assert.equal(closed, true);
 });

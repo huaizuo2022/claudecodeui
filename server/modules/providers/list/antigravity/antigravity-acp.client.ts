@@ -47,6 +47,19 @@ export type AcpConfigOption = {
   options?: AcpConfigOptionValue[];
 };
 
+export type AcpHttpMcpServer = {
+  type: 'http';
+  name: string;
+  url: string;
+  headers?: Array<{ name: string; value: string }>;
+};
+
+export type AcpSessionOpenOptions = {
+  timeoutMs?: number;
+  mcpServers?: AcpHttpMcpServer[];
+  systemPromptAppend?: string;
+};
+
 export type AcpSessionInfo = {
   sessionId: string;
   models?: {
@@ -95,16 +108,20 @@ type PendingRpcRequest = {
   timer?: ReturnType<typeof setTimeout>;
 };
 
-export type AntigravityAcpClientOptions = {
-  cwd: string;
-  extraArgs?: string[];
-  env?: NodeJS.ProcessEnv;
-  spawnProcess?: typeof spawn;
+export type AntigravityAcpClientHandlers = {
   onSessionUpdate?: (sessionId: string | null, update: AnyRecord) => void;
   onPermissionRequest?: (
     params: AcpPermissionRequestParams,
   ) => Promise<{ outcome: { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' } }>;
   onStderr?: (text: string) => void;
+  onClose?: (error: Error) => void;
+};
+
+export type AntigravityAcpClientOptions = AntigravityAcpClientHandlers & {
+  cwd: string;
+  extraArgs?: string[];
+  env?: NodeJS.ProcessEnv;
+  spawnProcess?: typeof spawn;
 };
 
 function formatRpcError(method: string, error: { code?: number; message?: string } | undefined): Error {
@@ -127,14 +144,16 @@ export class AntigravityAcpClient {
   private closed = false;
   private closeError: Error | null = null;
   private stderrBuffer = '';
-  private readonly onSessionUpdate?: (sessionId: string | null, update: AnyRecord) => void;
-  private readonly onPermissionRequest?: AntigravityAcpClientOptions['onPermissionRequest'];
-  private readonly onStderr?: (text: string) => void;
+  private onSessionUpdate?: (sessionId: string | null, update: AnyRecord) => void;
+  private onPermissionRequest?: AntigravityAcpClientOptions['onPermissionRequest'];
+  private onStderr?: (text: string) => void;
+  private onClose?: (error: Error) => void;
 
   constructor(options: AntigravityAcpClientOptions) {
     this.onSessionUpdate = options.onSessionUpdate;
     this.onPermissionRequest = options.onPermissionRequest;
     this.onStderr = options.onStderr;
+    this.onClose = options.onClose;
 
     const spawnFn = options.spawnProcess ?? spawn;
     const args = ['acp', ...(options.extraArgs ?? [])];
@@ -174,6 +193,19 @@ export class AntigravityAcpClient {
     });
   }
 
+  /** Reports whether this ACP subprocess transport is closed. */
+  isClosed(): boolean {
+    return this.closed || this.child.exitCode !== null || this.child.killed;
+  }
+
+  /** Rebinds live update/permission/close callbacks when reusing a pooled ACP session across turns. */
+  setHandlers(handlers: AntigravityAcpClientHandlers): void {
+    this.onSessionUpdate = handlers.onSessionUpdate;
+    this.onPermissionRequest = handlers.onPermissionRequest;
+    this.onStderr = handlers.onStderr;
+    this.onClose = handlers.onClose;
+  }
+
   /** Performs the ACP v1 `initialize` handshake. */
   async initialize(timeoutMs = DEFAULT_CONTROL_TIMEOUT_MS): Promise<AnyRecord> {
     const result = await this.sendRequest(
@@ -195,12 +227,25 @@ export class AntigravityAcpClient {
   }
 
   /** Creates a new ACP session rooted in `cwd`. */
-  async newSession(cwd: string, timeoutMs = DEFAULT_CONTROL_TIMEOUT_MS): Promise<AcpSessionInfo> {
-    const result = await this.sendRequest(
-      'session/new',
-      { cwd, mcpServers: [] },
-      timeoutMs,
-    );
+  async newSession(
+    cwd: string,
+    optionsOrTimeout: number | AcpSessionOpenOptions = DEFAULT_CONTROL_TIMEOUT_MS,
+  ): Promise<AcpSessionInfo> {
+    const opts: AcpSessionOpenOptions =
+      typeof optionsOrTimeout === 'number' ? { timeoutMs: optionsOrTimeout } : optionsOrTimeout;
+    const timeoutMs = opts.timeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS;
+    const params: Record<string, unknown> = {
+      cwd,
+      mcpServers: opts.mcpServers ?? [],
+    };
+    if (opts.systemPromptAppend?.trim()) {
+      params._meta = {
+        antigravity: {
+          systemPrompt: { append: opts.systemPromptAppend.trim() },
+        },
+      };
+    }
+    const result = await this.sendRequest('session/new', params, timeoutMs);
     const record = readObjectRecord(result);
     const sessionId = readOptionalString(record?.sessionId);
     if (!sessionId) {
@@ -213,17 +258,57 @@ export class AntigravityAcpClient {
   async loadSession(
     sessionId: string,
     cwd: string,
-    timeoutMs = DEFAULT_LOAD_SESSION_TIMEOUT_MS,
+    optionsOrTimeout: number | AcpSessionOpenOptions = DEFAULT_LOAD_SESSION_TIMEOUT_MS,
   ): Promise<AcpSessionInfo> {
-    const result = await this.sendRequest(
-      'session/load',
-      { sessionId, cwd, mcpServers: [] },
-      timeoutMs,
-    );
+    const opts: AcpSessionOpenOptions =
+      typeof optionsOrTimeout === 'number' ? { timeoutMs: optionsOrTimeout } : optionsOrTimeout;
+    const timeoutMs = opts.timeoutMs ?? DEFAULT_LOAD_SESSION_TIMEOUT_MS;
+    const params: Record<string, unknown> = {
+      sessionId,
+      cwd,
+      mcpServers: opts.mcpServers ?? [],
+    };
+    if (opts.systemPromptAppend?.trim()) {
+      params._meta = {
+        antigravity: {
+          systemPrompt: { append: opts.systemPromptAppend.trim() },
+        },
+      };
+    }
+    const result = await this.sendRequest('session/load', params, timeoutMs);
     const record = readObjectRecord(result) ?? {};
     return {
       ...record,
       sessionId: readOptionalString(record.sessionId) ?? sessionId,
+    } as AcpSessionInfo;
+  }
+
+  /** Forks an existing ACP session natively via `session/fork` (`agy >= 1.5.23`). */
+  async forkSession(
+    sessionId: string,
+    cwd: string,
+    options: { upToAnchorId?: string; timeoutMs?: number } = {},
+  ): Promise<AcpSessionInfo> {
+    const timeoutMs = options.timeoutMs ?? DEFAULT_LOAD_SESSION_TIMEOUT_MS;
+    const params: Record<string, unknown> = {
+      sessionId,
+      cwd,
+      mcpServers: [],
+    };
+    if (options.upToAnchorId) {
+      params._meta = {
+        jetbrains: { air: { fork: { version: 1, messageId: options.upToAnchorId } } },
+      };
+    }
+    const result = await this.sendRequest('session/fork', params, timeoutMs);
+    const record = readObjectRecord(result);
+    const forkedSessionId = readOptionalString(record?.sessionId);
+    if (!forkedSessionId) {
+      throw new Error('Antigravity ACP session/fork did not return a sessionId.');
+    }
+    return {
+      ...record,
+      sessionId: forkedSessionId,
     } as AcpSessionInfo;
   }
 
@@ -443,6 +528,7 @@ export class AntigravityAcpClient {
     this.closed = true;
     this.closeError = error;
     this.rejectAllPending(error);
+    this.onClose?.(error);
   }
 
   private rejectAllPending(error: Error): void {

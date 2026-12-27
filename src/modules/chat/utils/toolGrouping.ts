@@ -1,5 +1,6 @@
 import type { ChatMessage, ToolGroupItem } from '@/shared/types';
 import { getToolConfig } from '@/modules/chat/tools/configs/toolConfigs';
+import { extractThoughtTitle } from '@/modules/chat/utils/reasoningPresentation';
 
 export const TOOL_GROUP_THRESHOLD = 2;
 
@@ -14,9 +15,11 @@ type GroupableToolRun = (ChatMessage & { toolName: string })[];
 
 type CachedToolGroup = {
   /** The exact run the group was built from; reused only while every row keeps its identity. */
-  run: GroupableToolRun;
+  run: ChatMessage[];
   /** Hidden reasoning both joins runs and changes what the preview names, so it is part of the key. */
   showThinking: boolean;
+  /** Whether the run was collapsed as a mixed tool+thinking activity summary. */
+  hideToolActivity: boolean;
   group: ToolGroupItem;
 };
 
@@ -28,27 +31,163 @@ type CachedToolGroup = {
 // weakly on the run's first row so entries disappear with the rows themselves.
 const toolGroupCache = new WeakMap<ChatMessage, CachedToolGroup>();
 
-function isSameRun(cachedRun: GroupableToolRun, run: GroupableToolRun): boolean {
+function isSameRun(cachedRun: ChatMessage[], run: ChatMessage[]): boolean {
   return cachedRun.length === run.length
     && cachedRun.every((message, index) => message === run[index]);
+}
+
+function isMessageRunning(message: ChatMessage): boolean {
+  return Boolean(
+    message.isStreaming
+    || message.toolStatus === 'running'
+    || message.taskStatus?.status === 'running',
+  );
+}
+
+/** Finds the latest non-empty extracted thought title inside a cluster of steps. */
+function findLastThoughtTitle(messages: ChatMessage[]): string | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (!message.isThinking) continue;
+    const title = extractThoughtTitle(message.content);
+    if (title) return title;
+  }
+  return undefined;
+}
+
+/**
+ * Builds Kettu-style live progress text while a step in the group is running
+ * (e.g. `Read App.tsx · 已完成 3 步` or `思考：检查移动端滚动 · 已完成 2 步`).
+ */
+function buildActiveGroupPreview(messages: ChatMessage[], lastThoughtTitle?: string): string | undefined {
+  let runningStep: ChatMessage | null = null;
+  let completedCount = 0;
+
+  for (const message of messages) {
+    if (isMessageRunning(message)) {
+      runningStep = message;
+    } else {
+      completedCount += 1;
+    }
+  }
+
+  if (!runningStep) return undefined;
+
+  let activeLabel: string;
+  if (runningStep.isThinking) {
+    const title = extractThoughtTitle(runningStep.content) || lastThoughtTitle;
+    activeLabel = title ? `思考：${title}` : '正在思考…';
+  } else {
+    const label = runningStep.toolName
+      ? (getToolConfig(runningStep.toolName).input.label || runningStep.toolName)
+      : 'Tool';
+    const target = getToolInputPreview(runningStep);
+    activeLabel = target ? `${label} ${target}` : label;
+  }
+
+  return completedCount > 0 ? `${activeLabel} · 已完成 ${completedCount} 步` : activeLabel;
 }
 
 /** The group object for a run, reused unchanged while the run's rows are unchanged. */
 function getToolGroup(run: GroupableToolRun, showThinking: boolean): ToolGroupItem {
   const first = run[0];
   const cached = toolGroupCache.get(first);
-  if (cached && cached.showThinking === showThinking && isSameRun(cached.run, run)) {
+  if (
+    cached
+    && !cached.hideToolActivity
+    && cached.showThinking === showThinking
+    && isSameRun(cached.run, run)
+  ) {
     return cached.group;
   }
 
+  const hasRunning = run.some(isMessageRunning);
   const group: ToolGroupItem = {
     _isGroup: true,
     toolName: first.toolName,
     messages: run,
     timestamp: first.timestamp,
     preview: buildGroupPreview(run),
+    hasRunning,
+    activePreview: hasRunning ? buildActiveGroupPreview(run) : undefined,
   };
-  toolGroupCache.set(first, { run, showThinking, group });
+  toolGroupCache.set(first, { run, showThinking, hideToolActivity: false, group });
+  return group;
+}
+
+/** Whether a transcript row belongs to intermediate tool/thinking process activity. */
+function isToolActivityRow(message: ChatMessage): boolean {
+  if (message.isThinking) {
+    return true;
+  }
+  return Boolean(
+    message.isToolUse
+    && !message.isSubagentContainer
+    && message.toolName !== 'Workflow',
+  );
+}
+
+/** Builds a concise summary like `已隐藏 5 步过程（思考 · Read · Bash）` matching Airhelm mobile. */
+function buildActivitySummaryPreview(messages: ChatMessage[]): string {
+  let thinkingCount = 0;
+  const toolCounts = new Map<string, number>();
+
+  for (const message of messages) {
+    if (message.isThinking) {
+      thinkingCount += 1;
+      continue;
+    }
+    const label = message.toolName
+      ? (getToolConfig(message.toolName).input.label || message.toolName)
+      : 'Tool';
+    toolCounts.set(label, (toolCounts.get(label) ?? 0) + 1);
+  }
+
+  const parts: string[] = [];
+  if (thinkingCount > 0) {
+    parts.push(thinkingCount > 1 ? `思考 ×${thinkingCount}` : '思考');
+  }
+  const MAX_NAMED_TOOLS = 3;
+  let addedTools = 0;
+  for (const [label, count] of toolCounts.entries()) {
+    if (addedTools >= MAX_NAMED_TOOLS) {
+      parts.push(`+${toolCounts.size - addedTools} 项`);
+      break;
+    }
+    parts.push(count > 1 ? `${label} ×${count}` : label);
+    addedTools += 1;
+  }
+
+  const detail = parts.length > 0 ? `（${parts.join(' · ')}）` : '';
+  return `已隐藏 ${messages.length} 步过程${detail}`;
+}
+
+function getActivitySummaryGroup(run: ChatMessage[], showThinking: boolean): ToolGroupItem {
+  const first = run[0];
+  const cached = toolGroupCache.get(first);
+  if (
+    cached
+    && cached.hideToolActivity
+    && cached.showThinking === showThinking
+    && isSameRun(cached.run, run)
+  ) {
+    return cached.group;
+  }
+
+  const hasRunning = run.some(isMessageRunning);
+  const lastThoughtTitle = findLastThoughtTitle(run);
+  const group: ToolGroupItem = {
+    _isGroup: true,
+    isActivitySummary: true,
+    toolName: '__activity__',
+    messages: run,
+    timestamp: first.timestamp,
+    preview: buildActivitySummaryPreview(run),
+    hasRunning,
+    lastThoughtTitle,
+    activePreview: hasRunning ? buildActiveGroupPreview(run, lastThoughtTitle) : undefined,
+  };
+  toolGroupCache.set(first, { run, showThinking, hideToolActivity: true, group });
   return group;
 }
 
@@ -123,7 +262,32 @@ function buildGroupPreview(messages: ChatMessage[]): string {
 export function groupConsecutiveTools(
   messages: ChatMessage[],
   showThinking: boolean = true,
+  hideToolActivity: boolean = false,
 ): MessageListItem[] {
+  if (hideToolActivity) {
+    const items: MessageListItem[] = [];
+    let index = 0;
+
+    while (index < messages.length) {
+      const message = messages[index];
+      if (!isToolActivityRow(message)) {
+        items.push(message);
+        index += 1;
+        continue;
+      }
+
+      const cluster: ChatMessage[] = [message];
+      index += 1;
+      while (index < messages.length && isToolActivityRow(messages[index])) {
+        cluster.push(messages[index]);
+        index += 1;
+      }
+      items.push(getActivitySummaryGroup(cluster, showThinking));
+    }
+
+    return items;
+  }
+
   const items: MessageListItem[] = [];
   let index = 0;
 

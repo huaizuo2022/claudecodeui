@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
 import { usePaletteOpsRegister } from '@/modules/command-palette';
+import { getAirhelmDesktopBridge } from '@/shared/utils';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 import { useProjectEffectsState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type { LLMProvider, ProjectWorkspaceShellProps } from '@/shared/types';
@@ -53,6 +54,20 @@ export default function ProjectEffects({
     return () => {
       navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
     };
+  }, [navigate, refreshProjectsSilently, setActiveTab, setSidebarOpen]);
+
+  // Allows the macOS Menu Bar popover & Dynamic Island to jump straight to a running session.
+  useEffect(() => {
+    const desktopBridge = getAirhelmDesktopBridge();
+    if (!desktopBridge?.onNavigateSession) return undefined;
+    return desktopBridge.onNavigateSession((sessionId) => {
+      setActiveTab('chat');
+      setSidebarOpen(false);
+      void refreshProjectsSilently();
+      if (sessionId) {
+        navigate(`/session/${sessionId}`);
+      }
+    });
   }, [navigate, refreshProjectsSilently, setActiveTab, setSidebarOpen]);
 
   return null;

@@ -68,11 +68,11 @@ function buildDesktopPackageJson(copiedOptionalDependencies) {
   return {
     name: `${packageJson.name}-desktop`,
     version: packageJson.version,
-    productName: packageJson.productName,
+    productName: 'Airhelm',
     // Electron derives its Linux app_id from this, and electron-builder matches
     // StartupWMClass to it so desktop environments can associate running windows.
     desktopName: packageJson.desktopName,
-    description: `${packageJson.productName} desktop shell`,
+    description: 'Airhelm desktop workbench for local AI coding agents',
     author: packageJson.author,
     license: packageJson.license,
     // The deb target writes this into the Debian control file and fails the
@@ -82,13 +82,14 @@ function buildDesktopPackageJson(copiedOptionalDependencies) {
     main: 'electron/main.js',
     dependencies: {
       ws: packageJson.dependencies.ws,
+      qrcode: packageJson.dependencies.qrcode,
     },
     optionalDependencies: copiedOptionalDependencies,
     build: {
       appId: packageJson.build.appId,
-      productName: packageJson.build.productName,
+      productName: 'Airhelm',
       asar: packageJson.build.asar,
-      artifactName: packageJson.build.artifactName,
+      artifactName: 'Airhelm-${version}-${os}-${arch}.${ext}',
       electronVersion: getElectronVersion(),
       directories: {
         output: '../../release/desktop',
@@ -100,12 +101,24 @@ function buildDesktopPackageJson(copiedOptionalDependencies) {
         'electron/**',
         'public/**',
         'dist/**',
+        'dist-desktop/**',
         'dist-server/**',
         'node_modules/**',
         'package.json',
       ],
       protocols: packageJson.build.protocols,
-      mac: packageJson.build.mac,
+      mac: {
+        ...packageJson.build.mac,
+        extendInfo: {
+          ...packageJson.build.mac.extendInfo,
+          CFBundleName: 'Airhelm',
+          CFBundleDisplayName: 'Airhelm',
+        },
+        notarize: Boolean(
+          (process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD)
+          || process.env.APPLE_API_KEY,
+        ),
+      },
       win: packageJson.build.win,
       nsis: packageJson.build.nsis,
       linux: packageJson.build.linux,
@@ -119,13 +132,16 @@ await fs.mkdir(stageDir, { recursive: true });
 
 await copyRequired('electron');
 await copyRequired('dist');
+await copyRequired('dist-desktop');
 await copyRequired('public');
 
 const copiedRuntimeDependencies = [];
-if (await copyNodeModule('ws')) {
-  copiedRuntimeDependencies.push('ws');
-} else {
-  throw new Error('Required desktop dependency is missing from node_modules: ws');
+for (const name of ['ws', 'qrcode', 'dijkstrajs', 'pngjs']) {
+  if (await copyNodeModule(name)) {
+    copiedRuntimeDependencies.push(name);
+  } else if (name === 'ws' || name === 'qrcode') {
+    throw new Error(`Required desktop dependency is missing from node_modules: ${name}`);
+  }
 }
 
 const copiedOptionalDependencies = {};

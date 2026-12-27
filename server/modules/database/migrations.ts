@@ -2,6 +2,8 @@ import type { Database } from 'better-sqlite3';
 
 import {
   APP_CONFIG_TABLE_SCHEMA_SQL,
+  BOTS_TABLE_SCHEMA_SQL,
+  BOT_WORK_RUNS_TABLE_SCHEMA_SQL,
   LAST_SCANNED_AT_SQL,
   NOTIFICATION_CHANNEL_ENDPOINTS_TABLE_SCHEMA_SQL,
   PROJECTS_TABLE_SCHEMA_SQL,
@@ -399,13 +401,21 @@ const rebuildSessionsTableWithProjectSchema = (db: Database): void => {
 const addProviderSessionIdMapping = (db: Database): void => {
   const sessionsTableInfo = getTableInfo(db, 'sessions');
   const columnNames = sessionsTableInfo.map((column) => column.name);
+  const needsColumn = !columnNames.includes('provider_session_id');
 
   addColumnToTableIfNotExists(db, 'sessions', columnNames, 'provider_session_id', 'TEXT');
-  db.exec(`
-    UPDATE sessions
-    SET provider_session_id = session_id
-    WHERE provider_session_id IS NULL
-  `);
+  // Only backfill legacy rows when adding the column for the first time.
+  // Never overwrite NULL provider_session_id on subsequent startups, because
+  // brand-new app sessions (including Bot main sessions) and context-cleared
+  // sessions intentionally keep provider_session_id = NULL until their first
+  // provider run announces the real native session id.
+  if (needsColumn) {
+    db.exec(`
+      UPDATE sessions
+      SET provider_session_id = session_id
+      WHERE provider_session_id IS NULL
+    `);
+  }
 };
 
 /**
@@ -658,6 +668,10 @@ export const runMigrations = (db: Database) => {
     db.exec(SESSION_PINS_TABLE_SCHEMA_SQL);
     ensureProjectsForSessionPaths(db);
     db.exec(SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL);
+    db.exec(BOTS_TABLE_SCHEMA_SQL);
+    db.exec(BOT_WORK_RUNS_TABLE_SCHEMA_SQL);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_bot_work_runs_bot ON bot_work_runs(bot_id, created_at DESC)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_bot_work_runs_session ON bot_work_runs(session_id)');
 
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_ids_lookup ON sessions(session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_provider_session_id ON sessions(provider_session_id)');

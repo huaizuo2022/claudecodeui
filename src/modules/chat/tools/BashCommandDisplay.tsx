@@ -76,13 +76,14 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
   return (
     <div
       className={cn(
-        'group/cmd overflow-hidden rounded-lg border bg-muted/40 backdrop-blur-sm transition-all duration-200',
-        isError ? 'border-red-500/30' : 'border-border/60',
-        hasOutput && !open && 'hover:border-border hover:bg-muted/60',
-        open && 'bg-muted/50 shadow-sm',
+        'group/cmd transition-all duration-200',
+        open
+          ? 'k-surface-card overflow-hidden rounded-[10px]'
+          : 'rounded-[8px]',
+        isError && open && 'shadow-[0_0_0_0.5px_rgba(220,38,38,0.35),0_1px_2px_rgba(0,0,0,0.05)]',
       )}
     >
-      {/* Command header — clickable when there is output to expand */}
+      {/* Kettu .ui-tcc 30px frameless header when collapsed; sticky card header when open */}
       <div
         role={hasOutput ? 'button' : undefined}
         tabIndex={hasOutput ? 0 : undefined}
@@ -95,38 +96,31 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
           }
         }}
         className={cn(
-          'flex items-center gap-2 px-2.5 py-1.5 outline-none',
+          'flex min-h-[30px] items-center gap-2 rounded-[8px] px-2 py-1 outline-none transition-colors',
+          open
+            ? 'sticky top-0 z-10 rounded-b-none border-b border-black/[0.06] bg-[var(--k-surface-card)] px-2.5 py-1.5 dark:border-white/[0.08]'
+            : '-ml-2 hover:bg-black/[0.035] dark:hover:bg-white/[0.05]',
           hasOutput && 'cursor-pointer focus-visible:ring-1 focus-visible:ring-ring',
         )}
       >
-        <ChevronRight
-          className={cn(
-            'h-3.5 w-3.5 flex-shrink-0 text-muted-foreground/70 transition-transform duration-200',
-            open && 'rotate-90',
-            !hasOutput && 'opacity-0',
-          )}
-        />
-        <span className="flex-shrink-0 select-none font-mono text-xs font-semibold text-emerald-500 dark:text-emerald-400">
+        <span className="flex h-[18px] w-[18px] flex-shrink-0 select-none items-center justify-center rounded-[5px] bg-[var(--k-surface-card)] font-mono text-[11px] font-medium text-emerald-600 shadow-[var(--k-card-shadow)] dark:text-emerald-400">
           $
         </span>
-        {/* Not a <code> tag: the global `.chat-message code` rule forces
-            `white-space: pre-wrap !important`, which would defeat `truncate`
-            and render collapsed multi-line commands in full. */}
         <span
           className={cn(
-            'min-w-0 flex-1 font-mono text-xs text-foreground',
-            open ? 'whitespace-pre-wrap break-all' : 'truncate',
+            'min-w-0 flex-1 font-mono text-[12px] text-foreground/85',
+            open ? 'whitespace-pre-wrap break-words' : 'truncate',
+            isRunning && 'k-text-glint',
           )}
         >
           {command}
         </span>
 
-        {isRunning && (
-          <span className="h-2.5 w-2.5 flex-shrink-0 animate-spin rounded-full border-[1.5px] border-muted-foreground/30 border-t-emerald-400" />
+        {status && status !== 'running' && isError && (
+          <ToolStatusBadge status={status} className="flex-shrink-0" />
         )}
-        {status && status !== 'running' && <ToolStatusBadge status={status} className="flex-shrink-0" />}
         {!open && hasOutput && !isRunning && (
-          <span className="flex-shrink-0 text-[10px] tabular-nums text-muted-foreground/70 transition-opacity group-hover/cmd:opacity-0">
+          <span className="flex-shrink-0 text-[11px] tabular-nums text-foreground/40 transition-opacity group-hover/cmd:opacity-0">
             {outputLineCount} {outputLineCount === 1 ? 'line' : 'lines'}
           </span>
         )}
@@ -134,30 +128,39 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
         <button
           onClick={handleCopy}
           onKeyDown={(event) => event.stopPropagation()}
-          className="flex-shrink-0 rounded p-0.5 text-muted-foreground/60 opacity-0 transition-all hover:bg-foreground/10 hover:text-foreground focus:opacity-100 group-hover/cmd:opacity-100"
+          className="flex-shrink-0 rounded-md p-1 text-foreground/45 opacity-0 transition-all hover:bg-black/[0.05] hover:text-foreground focus:opacity-100 group-hover/cmd:opacity-100 dark:hover:bg-white/[0.08]"
           title={t('chat:misc.copyCommand')}
           aria-label={t('chat:misc.copyCommand')}
         >
           {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
         </button>
+
+        {hasOutput && (
+          <ChevronRight
+            className={cn(
+              'h-3.5 w-3.5 flex-shrink-0 text-foreground/40 transition-all duration-200',
+              open ? 'rotate-90 opacity-80' : 'opacity-0 group-hover/cmd:opacity-100',
+            )}
+          />
+        )}
       </div>
 
       {description && !open && (
-        <div className="truncate px-2.5 pb-1.5 pl-[2.4rem] text-[11px] italic text-muted-foreground/70">
+        <div className="truncate pb-1 pl-7 text-[11.5px] text-foreground/45">
           {description}
         </div>
       )}
 
-      {/* Expanded output */}
+      {/* Expanded output with smooth Kettu code-panel surface */}
       {open && hasOutput && (
-        <div className="settings-content-enter border-t border-border/50 bg-background/50">
+        <div className="bg-[var(--k-surface-code)]">
           {description && (
-            <div className="px-3 pt-2 text-[11px] italic text-muted-foreground/70">{description}</div>
+            <div className="px-3 pt-2 text-[11.5px] text-foreground/50">{description}</div>
           )}
           <pre
             className={cn(
-              'max-h-80 overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-mono text-xs leading-relaxed',
-              isError ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground',
+              'k-scroll-fade-y max-h-80 overflow-auto whitespace-pre px-3 py-2.5 font-mono text-[12px] leading-[1.6]',
+              isError ? 'text-red-600 dark:text-red-400' : 'text-foreground/75',
             )}
           >
             {trimmedOutput}

@@ -1,9 +1,18 @@
 import express from 'express';
 import type { RequestHandler } from 'express';
 
+import { AppError } from '@/shared/utils.js';
+
 import type { createAuthService } from './auth.service.js';
 
 type AuthenticatedRequest = express.Request & { user?: unknown };
+
+function isLoopbackRemoteAddress(remoteAddress: string | undefined): boolean {
+  if (!remoteAddress) return false;
+  return remoteAddress === '127.0.0.1'
+    || remoteAddress === '::1'
+    || remoteAddress === '::ffff:127.0.0.1';
+}
 
 /**
  * Creates the Auth transport adapter. Handlers only parse request data and
@@ -45,6 +54,21 @@ export function createAuthRouter(
     try {
       const body = req.body as { code?: unknown };
       res.json(await service.pairWithCode(body.code));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/local-exchange', async (req, res, next) => {
+    try {
+      if (!isLoopbackRemoteAddress(req.socket?.remoteAddress)) {
+        throw new AppError('Local token exchange is only allowed from loopback', {
+          code: 'AUTH_LOOPBACK_ONLY',
+          statusCode: 403,
+        });
+      }
+      const body = req.body as { token?: unknown };
+      res.json(await service.exchangeLocalToken(body.token));
     } catch (error) {
       next(error);
     }

@@ -1,4 +1,5 @@
 import React, { memo, useMemo, useState } from 'react';
+import { FileCode2, Folder } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import type { Nodes, Root } from 'mdast';
 import remarkBreaks from 'remark-breaks';
@@ -9,6 +10,7 @@ import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/pris
 import { useTranslation } from 'react-i18next';
 
 import { MermaidDiagram } from '@/modules/code-editor';
+import { HtmlArtifactPreview } from '@/modules/chat/transcript/HtmlArtifactPreview';
 import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
 import { normalizeInlineCodeFences } from '@/modules/chat/utils/chatFormatting';
 import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
@@ -25,6 +27,8 @@ type MarkdownProps = {
   className?: string;
   /** Render single newlines as hard line breaks (for user-typed messages). */
   breaks?: boolean;
+  /** True while rendering the still-streaming tail so live HTML/SVG iframes wait for closure. */
+  streaming?: boolean;
   /**
    * Makes each blockquote a link to the reply it quotes. Given only for the
    * user's own turns, where a blockquote is a quote they took from the
@@ -237,10 +241,12 @@ type CodeBlockProps = {
   children?: React.ReactNode;
   /** Set by the custom `pre` renderer: this code element is a fenced/indented block. */
   forceBlock?: boolean;
+  /** Suppresses interactive HTML/SVG iframe mounts while the enclosing block is still streaming. */
+  suppressPreview?: boolean;
 };
 
 // `node` is destructured out so react-markdown's hast node never reaches the DOM.
-const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: CodeBlockProps) => {
+const CodeBlock = ({ node: _node, className, children, forceBlock, suppressPreview, ...props }: CodeBlockProps) => {
   const { t } = useTranslation('chat');
   const [copied, setCopied] = useState(false);
   // Fenced blocks carry a trailing newline in the tree; trim it so the
@@ -253,7 +259,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
   if (shouldInline) {
     return (
       <code
-        className={`whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.875em] text-foreground ${className || ''
+        className={`whitespace-pre-wrap break-words rounded-[5px] bg-[rgba(242,88,27,0.09)] px-[0.42em] py-[0.1em] font-mono text-[0.86em] font-normal text-[#a8431c] dark:bg-[rgba(255,106,43,0.16)] dark:text-[#f2a27c] ${className || ''
           }`}
         {...props}
       >
@@ -270,8 +276,14 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
     return <MermaidDiagram code={raw} />;
   }
 
-  return (
-    <div className="group my-3 overflow-hidden rounded-xl border border-border bg-muted/50 shadow-sm dark:bg-zinc-900">
+  const normalizedLang = language.toLowerCase();
+  const isRenderableSvg = normalizedLang === 'svg' && /<svg[\s>]/i.test(raw);
+  const isRenderableHtml =
+    (normalizedLang === 'html' || normalizedLang === 'htm')
+    && /<!doctype|<html|<body|<div|<section|<main|<svg|<canvas|<style|<script|<table|<form|<h[1-6]|<p[\s>]/i.test(raw);
+
+  const codePanel = (
+    <div className="group my-3 overflow-hidden rounded-[10px] bg-[#f5f5f7] ring-1 ring-inset ring-black/[0.06] dark:bg-[#1b1b1f] dark:ring-white/[0.08]">
       {/* Label row shares the block's background — no divider, ChatGPT-style */}
       <div className="flex items-center justify-between px-4 pt-2">
         <span className="select-none text-xs text-muted-foreground">{languageLabel}</span>
@@ -323,16 +335,16 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
         customStyle={{
           margin: 0,
           borderRadius: 0,
-          fontSize: '0.8125rem',
-          lineHeight: 1.6,
-          padding: '0.5rem 1rem 1rem',
+          fontSize: 'calc(var(--airhelm-chat-font-size, 14px) - 1.5px)',
+          lineHeight: 1.65,
+          padding: '0.5rem 1rem 0.9rem',
           // The container owns the background so the label row and code read as one panel.
           background: 'transparent',
         }}
         codeTagProps={{
           style: {
             fontFamily:
-              'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+              '"JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace',
             background: 'transparent',
           },
         }}
@@ -341,6 +353,14 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
       </SyntaxHighlighter>
     </div>
   );
+
+  if (!suppressPreview && isRenderableSvg) {
+    return <HtmlArtifactPreview kind="svg" code={raw} codeView={codePanel} />;
+  }
+  if (!suppressPreview && isRenderableHtml) {
+    return <HtmlArtifactPreview kind="html" code={raw} codeView={codePanel} />;
+  }
+  return codePanel;
 };
 
 /**
@@ -385,34 +405,46 @@ const markdownComponents = {
     return <>{children}</>;
   },
   blockquote: ({ children }: { children?: React.ReactNode }) => (
-    <blockquote className="my-3 border-l-2 border-primary/50 pl-4 italic text-muted-foreground">
+    <blockquote className="my-3 border-l-2 border-black/15 pl-3.5 text-muted-foreground dark:border-white/20">
       {children}
     </blockquote>
   ),
-  hr: () => <hr className="my-4 border-t border-border" />,
-  p: ({ children }: { children?: React.ReactNode }) => <div className="mb-2 last:mb-0">{children}</div>,
+  hr: () => <hr className="my-5 border-t border-black/[0.07] dark:border-white/[0.09]" />,
+  h1: ({ children }: { children?: React.ReactNode }) => (
+    <h1 className="mb-2 mt-5 text-[1.18em] font-semibold leading-[1.35] tracking-[-0.015em] text-foreground first:mt-0">{children}</h1>
+  ),
+  h2: ({ children }: { children?: React.ReactNode }) => (
+    <h2 className="mb-2 mt-5 text-[1.06em] font-semibold leading-[1.4] tracking-[-0.012em] text-foreground first:mt-0">{children}</h2>
+  ),
+  h3: ({ children }: { children?: React.ReactNode }) => (
+    <h3 className="mb-1.5 mt-4 text-[1em] font-semibold leading-[1.45] tracking-[-0.008em] text-foreground first:mt-0">{children}</h3>
+  ),
+  strong: ({ children }: { children?: React.ReactNode }) => (
+    <strong className="font-semibold text-foreground">{children}</strong>
+  ),
+  p: ({ children }: { children?: React.ReactNode }) => <div className="mb-2.5 leading-[1.68] text-foreground/90 last:mb-0">{children}</div>,
   ul: ({ children }: { children?: React.ReactNode }) => (
-    <ul className="mb-2 list-outside list-disc space-y-1 pl-5 marker:text-current last:mb-0">{children}</ul>
+    <ul className="mb-3 list-outside list-disc space-y-1.5 pl-5 leading-[1.68] text-foreground/90 marker:text-foreground/35 last:mb-0">{children}</ul>
   ),
   ol: ({ children }: { children?: React.ReactNode }) => (
-    <ol className="mb-2 list-outside list-decimal space-y-1 pl-5 marker:text-current last:mb-0">{children}</ol>
+    <ol className="mb-3 list-outside list-decimal space-y-1.5 pl-5 leading-[1.68] text-foreground/90 marker:text-foreground/45 last:mb-0">{children}</ol>
   ),
   li: ({ children }: { children?: React.ReactNode }) => <li className="[&>div:last-child]:mb-0 [&>div]:mb-1">{children}</li>,
   table: ({ children }: { children?: React.ReactNode }) => (
-    <div className="my-3 min-w-0 max-w-full overflow-x-auto rounded-lg border border-border">
-      {/* Keep content-based column sizing; readable cell minimums overflow only this wrapper. */}
-      <table className="my-0 w-full table-auto border-collapse text-sm [&_code]:[overflow-wrap:anywhere]">{children}</table>
+    <div className="my-3.5 min-w-0 max-w-full overflow-x-auto">
+      {/* Editorial hairline table matching Kettu's borderless horizontal rhythm. */}
+      <table className="my-0 w-full table-auto border-collapse text-[length:calc(var(--airhelm-chat-font-size,14px)-0.5px)] leading-[1.6] [&_code]:[overflow-wrap:anywhere]">{children}</table>
     </div>
   ),
-  thead: ({ children }: { children?: React.ReactNode }) => <thead className="bg-muted/60">{children}</thead>,
+  thead: ({ children }: { children?: React.ReactNode }) => <thead>{children}</thead>,
   tr: ({ children }: { children?: React.ReactNode }) => (
-    <tr className="[&:last-child>td]:border-b-0">{children}</tr>
+    <tr className="transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.02] [&:last-child>td]:border-b-0">{children}</tr>
   ),
   th: ({ children, align, style }: MarkdownTableCellProps) => (
-    <th style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-32 border-b border-border px-3 py-2 text-left font-semibold text-foreground [overflow-wrap:anywhere]">{children}</th>
+    <th style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-28 border-b border-black/[0.09] py-2 pr-4 text-left text-[0.86em] font-medium text-muted-foreground/85 first:pl-0 dark:border-white/[0.10] [overflow-wrap:anywhere]">{children}</th>
   ),
   td: ({ children, align, style }: MarkdownTableCellProps) => (
-    <td style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-32 border-b border-border/60 px-3 py-2 align-top [overflow-wrap:anywhere]">{children}</td>
+    <td style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-28 border-b border-black/[0.06] py-2.5 pr-4 align-top text-foreground/80 first:pl-0 first:font-medium first:text-foreground dark:border-white/[0.08] [overflow-wrap:anywhere]">{children}</td>
   ),
 };
 
@@ -421,7 +453,7 @@ const markdownComponents = {
  * render model-authored markdown with this module's shared prose styling,
  * code highlighting and table rules.
  */
-function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<MarkdownProps, 'className'>) {
+function MarkdownBodyRenderer({ children, breaks = false, streaming = false, onQuoteClick }: Omit<MarkdownProps, 'className'>) {
   const content = useMemo(
     // The LaTeX pass runs second because it reads the code spans the fence pass
     // normalizes, and must leave the LaTeX inside them literal.
@@ -451,6 +483,15 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
   const components = useMemo(
     () => ({
       ...markdownComponents,
+      ...(streaming ? {
+        pre: ({ children: preChildren }: { children?: React.ReactNode }) => {
+          const child = Array.isArray(preChildren) ? preChildren.find(React.isValidElement) : preChildren;
+          if (React.isValidElement(child) && child.type === CodeBlock) {
+            return <CodeBlock {...(child.props as CodeBlockProps)} forceBlock suppressPreview />;
+          }
+          return <>{preChildren}</>;
+        },
+      } : {}),
       ...(onQuoteClick ? {
         blockquote: ({ children: quoteChildren }: { children?: React.ReactNode }) => (
           <SourceLinkedQuote onQuoteClick={onQuoteClick}>{quoteChildren}</SourceLinkedQuote>
@@ -490,10 +531,17 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
           : looksLikeFilePath(linkText) ? linkText : undefined;
 
         if (fileRef && !isExternalHref(href)) {
+          const reference = fileRef.trim();
+          const strippedPath = stripLineSuffix(reference);
+          const isMediaFileRef = /\.(?:png|jpe?g|webp|gif|bmp|svg|avif|mp4|m4v|webm|mov|mkv|ogv|mp3|wav|m4a|aac|ogg|oga|opus|flac|weba)$/i.test(strippedPath);
+          if (isMediaFileRef) {
+            return <MarkdownImage src={href || reference} alt={linkText || strippedPath} />;
+          }
+          const isDirectoryRef = strippedPath.endsWith('/');
           return (
             <a
               href={href || fileRef}
-              className="cursor-pointer text-blue-600 hover:underline dark:text-blue-400"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-1 py-0.5 align-baseline font-medium text-foreground/90 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08] [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit"
               onClick={(event) => {
                 event.preventDefault();
                 // Normalized once for every branch below: the href arrives
@@ -513,7 +561,12 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
                 openFileInEditor(filePath, lineFromRef(reference));
               }}
             >
-              {linkChildren}
+              {isDirectoryRef ? (
+                <Folder className="h-3.5 w-3.5 flex-shrink-0 text-sky-500/85" aria-hidden />
+              ) : (
+                <FileCode2 className="h-3.5 w-3.5 flex-shrink-0 text-sky-500/85" aria-hidden />
+              )}
+              <span>{linkChildren}</span>
             </a>
           );
         }
@@ -530,7 +583,7 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
         );
       },
     }),
-    [openFileInEditor, openDirectory, onQuoteClick],
+    [openFileInEditor, openDirectory, onQuoteClick, streaming],
   );
 
   return (

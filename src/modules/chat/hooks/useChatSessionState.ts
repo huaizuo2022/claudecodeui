@@ -874,14 +874,18 @@ export function useChatSessionState({
     void refreshCoordinatorRef.current?.flushPending(activeSessionId);
   }, [activeSessionId, isActive, sessionStore]);
 
-  // External message update (e.g. WebSocket reconnect, background refresh)
+  // External message update (e.g. WebSocket reconnect, background refresh,
+  // or an external Antigravity IDE / Claude CLI turn writing to disk without
+  // bridge stream frames)
   useEffect(() => {
     if (!externalMessageUpdate || !selectedSession || !selectedProject) return;
 
     const reloadExternalMessages = async () => {
       try {
-        // Skip store refresh during active streaming
-        if (!isProcessing) {
+        // Skip store refresh only during an active local bridge stream
+        // (`canAbortSession`); external runs (`canInterrupt: false`) emit no
+        // bridge stream frames and must reload from the persisted tail.
+        if (!canAbortSession) {
           const shouldStickToBottom = isActiveRef.current && isNearBottom();
           await requestLatestMessages(selectedSession.id);
 
@@ -905,7 +909,7 @@ export function useChatSessionState({
     scrollToBottom,
     selectedProject,
     selectedSession,
-    isProcessing,
+    canAbortSession,
   ]);
 
   // Search navigation target

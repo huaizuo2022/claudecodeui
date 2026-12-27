@@ -1,0 +1,770 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Airhelm</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --tray-sheet: rgba(255, 255, 255, 0.88);
+      --tray-hairline: rgba(20, 26, 51, 0.10);
+      --tray-divider: rgba(20, 26, 51, 0.08);
+      --tray-tile-bg: rgba(243, 246, 250, 0.92);
+      --tray-tile-hover: rgba(234, 239, 246, 0.96);
+      --tray-tile-on-bg: #e8f0fe;
+      --tray-tile-on-hover: #dde9fd;
+      --tray-ink: #141a33;
+      --tray-ink-2: rgba(20, 26, 51, 0.72);
+      --tray-ink-3: rgba(20, 26, 51, 0.48);
+      --tray-accent: #2f6fe4;
+      --tray-ok: #1f9d63;
+      --tray-warn: #d97706;
+      --tray-danger: #dc2626;
+      --tray-danger-bg: rgba(220, 38, 38, 0.10);
+      --tray-seg-track: rgba(0, 0, 0, 0.06);
+      --tray-seg-thumb: #ffffff;
+      --tray-bar-track: rgba(20, 26, 51, 0.08);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --tray-sheet: rgba(24, 24, 27, 0.86);
+        --tray-hairline: rgba(255, 255, 255, 0.12);
+        --tray-divider: rgba(255, 255, 255, 0.08);
+        --tray-tile-bg: rgba(38, 38, 42, 0.92);
+        --tray-tile-hover: rgba(48, 48, 53, 0.96);
+        --tray-tile-on-bg: rgba(47, 111, 228, 0.24);
+        --tray-tile-on-hover: rgba(47, 111, 228, 0.34);
+        --tray-ink: rgba(255, 255, 255, 0.92);
+        --tray-ink-2: rgba(255, 255, 255, 0.68);
+        --tray-ink-3: rgba(255, 255, 255, 0.44);
+        --tray-accent: #5b9aff;
+        --tray-ok: #3fbf86;
+        --tray-warn: #f59e0b;
+        --tray-danger: #f87171;
+        --tray-danger-bg: rgba(248, 113, 113, 0.14);
+        --tray-seg-track: rgba(255, 255, 255, 0.08);
+        --tray-seg-thumb: rgba(63, 63, 70, 0.95);
+        --tray-bar-track: rgba(255, 255, 255, 0.10);
+      }
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+
+    html, body {
+      width: 340px;
+      background: transparent;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      color: var(--tray-ink);
+      overflow: hidden;
+    }
+
+    .panel {
+      background: var(--tray-sheet);
+      border: 0.5px solid var(--tray-hairline);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 1px 2px 0;
+    }
+
+    .brand { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+    .brand-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13.5px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+
+    .hotkey-badge {
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--tray-ink-3);
+      background: var(--tray-tile-bg);
+      border: 0.5px solid var(--tray-hairline);
+      border-radius: 5px;
+      padding: 1px 5px;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--tray-ok);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--tray-ok) 22%, transparent);
+    }
+
+    .dot.offline {
+      background: var(--tray-warn);
+      box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22);
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--tray-ink-3);
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .open-btn {
+      border: 0.5px solid var(--tray-hairline);
+      background: var(--tray-tile-bg);
+      color: var(--tray-ink);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 120ms ease;
+      flex-shrink: 0;
+    }
+
+    .open-btn:hover { background: var(--tray-tile-hover); }
+
+    .section-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--tray-ink-3);
+      padding: 0 2px;
+    }
+
+    /* Running sessions list */
+    .sessions-card {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      background: var(--tray-tile-bg);
+      border: 0.5px solid var(--tray-hairline);
+      border-radius: 11px;
+      padding: 5px;
+    }
+
+    .session-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 7px;
+      border: none;
+      background: transparent;
+      border-radius: 8px;
+      color: var(--tray-ink);
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      transition: background 110ms ease;
+    }
+
+    .session-row:hover { background: var(--tray-tile-hover); }
+
+    .session-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--tray-accent);
+      flex-shrink: 0;
+      box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--tray-accent) 22%, transparent);
+    }
+
+    .session-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+
+    .session-name {
+      font-size: 12px;
+      font-weight: 550;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .session-sub {
+      font-size: 10.5px;
+      color: var(--tray-ink-3);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Quota bars */
+    .usage-card {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      background: var(--tray-tile-bg);
+      border: 0.5px solid var(--tray-hairline);
+      border-radius: 11px;
+      padding: 9px 10px;
+    }
+
+    .usage-row { display: flex; flex-direction: column; gap: 4px; }
+
+    .usage-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      gap: 8px;
+    }
+
+    .usage-name { font-weight: 550; color: var(--tray-ink); }
+    .usage-val { font-size: 11px; color: var(--tray-ink-2); font-variant-numeric: tabular-nums; }
+
+    .bar-track {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--tray-bar-track);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--tray-ok);
+      transition: width 240ms ease;
+    }
+
+    .bar-fill.warn { background: var(--tray-warn); }
+    .bar-fill.danger { background: var(--tray-danger); }
+
+    .usage-stats {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--tray-ink-3);
+      padding-top: 2px;
+      border-top: 0.5px solid var(--tray-divider);
+    }
+
+    /* 2x2 Tile Grid */
+    .tiles {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+    }
+
+    .tile {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 11px;
+      border: 0.5px solid var(--tray-hairline);
+      background: var(--tray-tile-bg);
+      color: var(--tray-ink);
+      cursor: pointer;
+      transition: background 120ms ease, transform 90ms ease;
+      text-align: left;
+      min-width: 0;
+    }
+
+    .tile:hover { background: var(--tray-tile-hover); }
+    .tile:active { transform: scale(0.985); }
+
+    .tile.active {
+      background: var(--tray-tile-on-bg);
+      border-color: color-mix(in srgb, var(--tray-accent) 32%, transparent);
+    }
+
+    .tile.active:hover { background: var(--tray-tile-on-hover); }
+
+    .tile-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: color-mix(in srgb, var(--tray-ink) 7%, transparent);
+      color: var(--tray-ink-2);
+      flex-shrink: 0;
+    }
+
+    .tile.active .tile-icon {
+      background: var(--tray-accent);
+      color: #ffffff;
+    }
+
+    .tile-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .tile-label { font-size: 12px; font-weight: 600; line-height: 1.2; }
+    .tile-sub {
+      font-size: 10.5px;
+      color: var(--tray-ink-3);
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* QR Drawer */
+    .qr-drawer {
+      display: none;
+      flex-direction: column;
+      gap: 9px;
+      padding: 10px;
+      border-radius: 11px;
+      background: var(--tray-tile-bg);
+      border: 0.5px solid var(--tray-hairline);
+    }
+
+    .qr-drawer.open { display: flex; }
+
+    .seg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--tray-seg-track);
+    }
+
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--tray-ink-2);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 5px 6px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .seg button.active {
+      background: var(--tray-seg-thumb);
+      color: var(--tray-ink);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+    }
+
+    .qr-box { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+
+    .qr-frame {
+      width: 164px;
+      height: 164px;
+      border-radius: 10px;
+      background: #ffffff;
+      padding: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 0.5px solid rgba(0, 0, 0, 0.08);
+    }
+
+    .qr-frame img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+
+    .qr-status { font-size: 11.5px; color: var(--tray-ink-2); text-align: center; line-height: 1.4; }
+    .qr-url {
+      width: 100%;
+      font-size: 10.5px;
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      color: var(--tray-ink-3);
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .qr-actions { display: flex; gap: 6px; width: 100%; }
+
+    .mini-btn {
+      flex: 1;
+      border: 0.5px solid var(--tray-hairline);
+      background: var(--tray-sheet);
+      color: var(--tray-ink);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 5px 7px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+
+    .mini-btn:hover { background: var(--tray-tile-hover); }
+    .mini-btn.danger { color: var(--tray-danger); background: var(--tray-danger-bg); border-color: transparent; }
+
+    .divider { height: 1px; background: var(--tray-divider); margin: 0 -2px; }
+
+    .footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+
+    .ghost-btn {
+      border: none;
+      background: transparent;
+      color: var(--tray-ink-2);
+      font-size: 11.5px;
+      padding: 5px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+
+    .ghost-btn:hover { background: var(--tray-tile-hover); color: var(--tray-ink); }
+    .ghost-btn.danger:hover { background: var(--tray-danger-bg); color: var(--tray-danger); }
+  </style>
+</head>
+<body>
+  <div class="panel" id="panel">
+    <div class="header">
+      <div class="brand">
+        <div class="brand-title">
+          <span class="dot" id="statusDot"></span>
+          <span>Airhelm</span>
+          <span class="hotkey-badge" id="hotkeyBadge">⌥Space</span>
+        </div>
+        <div class="brand-sub" id="statusSub">127.0.0.1:3001 · 本机直连</div>
+      </div>
+      <button class="open-btn" id="openBtn">打开窗口</button>
+    </div>
+
+    <div id="runningSection" style="display:none; flex-direction:column; gap:5px;">
+      <div class="section-title">
+        <span>活跃会话</span>
+        <span id="runningCount"></span>
+      </div>
+      <div class="sessions-card" id="sessionsList"></div>
+    </div>
+
+    <div id="usageSection" style="display:none; flex-direction:column; gap:5px;">
+      <div class="section-title">
+        <span>今日额度与用量</span>
+        <span id="usageTodayMeta"></span>
+      </div>
+      <div class="usage-card" id="usageCard"></div>
+    </div>
+
+    <div class="tiles">
+      <button class="tile" id="qrTile">
+        <span class="tile-icon">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
+        </span>
+        <div class="tile-text">
+          <div class="tile-label">手机扫码</div>
+          <div class="tile-sub" id="qrSub">按需配对</div>
+        </div>
+      </button>
+
+      <button class="tile" id="sleepTile">
+        <span class="tile-icon">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>
+        </span>
+        <div class="tile-text">
+          <div class="tile-label">防止休眠</div>
+          <div class="tile-sub" id="sleepSub">已关闭</div>
+        </div>
+      </button>
+
+      <button class="tile active" id="islandTile">
+        <span class="tile-icon">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="5"/><circle cx="8.5" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
+        </span>
+        <div class="tile-text">
+          <div class="tile-label">灵动岛</div>
+          <div class="tile-sub" id="islandSub">已开启</div>
+        </div>
+      </button>
+
+      <button class="tile active" id="soundTile">
+        <span class="tile-icon">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+        </span>
+        <div class="tile-text">
+          <div class="tile-label">后台提示音</div>
+          <div class="tile-sub" id="soundSub">后台播放</div>
+        </div>
+      </button>
+    </div>
+
+    <div class="qr-drawer" id="qrDrawer">
+      <div class="seg">
+        <button id="modeLan" class="active">局域网直连</button>
+        <button id="modeRelay">远程穿透 (Relay)</button>
+      </div>
+      <div class="qr-box">
+        <div class="qr-frame" id="qrFrame">
+          <span class="qr-status">正在生成配对码...</span>
+        </div>
+        <div class="qr-url" id="qrUrl">AES-256-GCM 零知识端到端加密</div>
+        <div class="qr-actions">
+          <button class="mini-btn" id="refreshQrBtn">刷新</button>
+          <button class="mini-btn" id="copyQrBtn">复制链接</button>
+          <button class="mini-btn danger" id="stopRelayBtn" style="display:none">关闭隧道</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="footer">
+      <button class="ghost-btn" id="restartBtn">重启 Bridge</button>
+      <button class="ghost-btn danger" id="quitBtn">退出 Airhelm</button>
+    </div>
+  </div>
+
+  <script>
+    const panel = document.getElementById('panel');
+    const statusDot = document.getElementById('statusDot');
+    const statusSub = document.getElementById('statusSub');
+    const hotkeyBadge = document.getElementById('hotkeyBadge');
+    const runningSection = document.getElementById('runningSection');
+    const runningCount = document.getElementById('runningCount');
+    const sessionsList = document.getElementById('sessionsList');
+    const usageSection = document.getElementById('usageSection');
+    const usageTodayMeta = document.getElementById('usageTodayMeta');
+    const usageCard = document.getElementById('usageCard');
+
+    const qrTile = document.getElementById('qrTile');
+    const qrSub = document.getElementById('qrSub');
+    const sleepTile = document.getElementById('sleepTile');
+    const sleepSub = document.getElementById('sleepSub');
+    const islandTile = document.getElementById('islandTile');
+    const islandSub = document.getElementById('islandSub');
+    const soundTile = document.getElementById('soundTile');
+    const soundSub = document.getElementById('soundSub');
+
+    const qrDrawer = document.getElementById('qrDrawer');
+    const modeLan = document.getElementById('modeLan');
+    const modeRelay = document.getElementById('modeRelay');
+    const qrFrame = document.getElementById('qrFrame');
+    const qrUrl = document.getElementById('qrUrl');
+    const stopRelayBtn = document.getElementById('stopRelayBtn');
+    const copyQrBtn = document.getElementById('copyQrBtn');
+
+    let qrOpen = false;
+    let qrMode = 'lan';
+    let lastPairUri = '';
+
+    function syncHeight() {
+      requestAnimationFrame(() => {
+        const h = Math.ceil(panel.getBoundingClientRect().height);
+        if (h > 0) window.airhelmTray.reportHeight(h);
+      });
+    }
+
+    function formatTokens(n) {
+      if (!n || n <= 0) return '0';
+      if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+      if (n >= 1_000) return `${(n / 1_000).toFixed(0)}K`;
+      return String(n);
+    }
+
+    function renderRunningSessions(sessions) {
+      if (!Array.isArray(sessions) || sessions.length === 0) {
+        runningSection.style.display = 'none';
+        return;
+      }
+      runningSection.style.display = 'flex';
+      runningCount.textContent = `${sessions.length} 个运行中`;
+      sessionsList.innerHTML = '';
+
+      for (const s of sessions.slice(0, 3)) {
+        const btn = document.createElement('button');
+        btn.className = 'session-row';
+        const title = (s.sessionTitle || s.projectDisplayName || '运行中的会话').trim();
+        const sub = [s.projectDisplayName, s.provider, s.statusText].filter(Boolean).join(' · ');
+        btn.innerHTML = `
+          <span class="session-dot"></span>
+          <span class="session-meta">
+            <span class="session-name"></span>
+            <span class="session-sub"></span>
+          </span>
+        `;
+        btn.querySelector('.session-name').textContent = title;
+        btn.querySelector('.session-sub').textContent = sub;
+        btn.addEventListener('click', () => {
+          window.airhelmTray.openMainWindow(s.sessionId || null);
+        });
+        sessionsList.appendChild(btn);
+      }
+    }
+
+    function renderUsage(summary) {
+      if (!summary || !Array.isArray(summary.providers)) {
+        usageSection.style.display = 'none';
+        return;
+      }
+
+      const rows = [];
+      for (const p of summary.providers) {
+        if (Array.isArray(p.windows) && p.windows.length > 0) {
+          for (const w of p.windows.slice(0, 2)) {
+            const rem = Math.max(0, Math.min(100, Math.round(w.remainingPercent ?? (100 - (w.usedPercent || 0)))));
+            rows.push({
+              name: `${p.displayName} · ${w.id === 'weekly' ? '7天' : '5小时'}`,
+              value: `剩余 ${rem}%`,
+              percent: rem,
+            });
+          }
+        }
+      }
+
+      const sessionsToday = summary.totalSessionsToday || 0;
+      const tokensToday = summary.totalTokensToday || 0;
+      if (rows.length === 0 && sessionsToday === 0) {
+        usageSection.style.display = 'none';
+        return;
+      }
+
+      usageSection.style.display = 'flex';
+      usageTodayMeta.textContent = `${sessionsToday} 会话 · ${formatTokens(tokensToday)} tok`;
+      usageCard.innerHTML = '';
+
+      for (const r of rows.slice(0, 3)) {
+        const div = document.createElement('div');
+        div.className = 'usage-row';
+        const barClass = r.percent <= 15 ? 'danger' : r.percent <= 35 ? 'warn' : '';
+        div.innerHTML = `
+          <div class="usage-top">
+            <span class="usage-name"></span>
+            <span class="usage-val"></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill ${barClass}" style="width:${r.percent}%"></div></div>
+        `;
+        div.querySelector('.usage-name').textContent = r.name;
+        div.querySelector('.usage-val').textContent = r.value;
+        usageCard.appendChild(div);
+      }
+
+      const activeProviders = summary.providers
+        .filter((p) => (p.sessionsToday || 0) > 0)
+        .map((p) => `${p.provider} ${p.sessionsToday}`)
+        .slice(0, 3);
+      if (activeProviders.length > 0) {
+        const footer = document.createElement('div');
+        footer.className = 'usage-stats';
+        footer.textContent = `今日活跃：${activeProviders.join(' · ')}`;
+        usageCard.appendChild(footer);
+      }
+    }
+
+    function applyState(state) {
+      if (!state) return;
+      const running = Boolean(state.bridge?.running);
+      statusDot.classList.toggle('offline', !running);
+      statusSub.textContent = running
+        ? `127.0.0.1:${state.bridge.port} · 本机直连`
+        : '本机 Bridge 未连接';
+
+      if (state.hotkeyLabel) {
+        hotkeyBadge.textContent = state.hotkeyLabel;
+      }
+
+      const sleepOn = Boolean(state.preventSleep);
+      sleepTile.classList.toggle('active', sleepOn);
+      sleepSub.textContent = sleepOn ? '保持唤醒' : '已关闭';
+
+      const islandOn = state.islandEnabled !== false;
+      islandTile.classList.toggle('active', islandOn);
+      islandSub.textContent = islandOn ? '已开启' : '已关闭';
+
+      const soundMode = state.soundMode || 'background';
+      soundTile.classList.toggle('active', soundMode !== 'off');
+      soundSub.textContent = soundMode === 'always' ? '始终播放' : soundMode === 'off' ? '已静音' : '后台播放';
+
+      const relayActive = Boolean(state.relayStatus?.active);
+      qrTile.classList.toggle('active', qrOpen || relayActive);
+      qrSub.textContent = relayActive ? 'Relay 已开' : '按需配对';
+      stopRelayBtn.style.display = relayActive ? 'inline-block' : 'none';
+
+      renderRunningSessions(state.runningSessions);
+      renderUsage(state.usageSummary);
+      syncHeight();
+    }
+
+    async function loadQr(mode) {
+      qrMode = mode;
+      modeLan.classList.toggle('active', mode === 'lan');
+      modeRelay.classList.toggle('active', mode === 'relay');
+      qrFrame.innerHTML = `<span class="qr-status">${mode === 'relay' ? '正在建立加密中继隧道...' : '正在生成二维码...'}</span>`;
+      qrUrl.textContent = 'AES-256-GCM 零知识端到端加密';
+      syncHeight();
+
+      let res;
+      try {
+        res = await window.airhelmTray.createPairing(mode);
+      } catch (err) {
+        res = { ok: false, error: err?.message || '生成失败' };
+      }
+      if (!res?.ok || !res?.qrDataUrl) {
+        qrFrame.innerHTML = `<span class="qr-status" style="color:var(--tray-danger)">${res?.error || '生成失败'}</span>`;
+        syncHeight();
+        return;
+      }
+      lastPairUri = res.pairUri || '';
+      qrFrame.innerHTML = `<img src="${res.qrDataUrl}" alt="Airhelm Pairing QR" />`;
+      qrUrl.textContent = `${res.serverUrl} · E2EE`;
+      if (res.relayActive) {
+        stopRelayBtn.style.display = 'inline-block';
+        qrSub.textContent = 'Relay 已开';
+        qrTile.classList.add('active');
+      }
+      syncHeight();
+    }
+
+    document.getElementById('openBtn').addEventListener('click', () => {
+      window.airhelmTray.openMainWindow(null);
+    });
+
+    qrTile.addEventListener('click', async () => {
+      qrOpen = !qrOpen;
+      qrDrawer.classList.toggle('open', qrOpen);
+      qrTile.classList.toggle('active', qrOpen);
+      syncHeight();
+      if (qrOpen) await loadQr(qrMode);
+    });
+
+    sleepTile.addEventListener('click', async () => {
+      applyState(await window.airhelmTray.togglePreventSleep());
+    });
+
+    islandTile.addEventListener('click', async () => {
+      applyState(await window.airhelmTray.toggleIsland());
+    });
+
+    soundTile.addEventListener('click', async () => {
+      applyState(await window.airhelmTray.toggleSound());
+    });
+
+    modeLan.addEventListener('click', () => loadQr('lan'));
+    modeRelay.addEventListener('click', () => loadQr('relay'));
+    document.getElementById('refreshQrBtn').addEventListener('click', () => loadQr(qrMode));
+
+    copyQrBtn.addEventListener('click', async () => {
+      if (!lastPairUri) return;
+      await window.airhelmTray.copyText(lastPairUri);
+      const old = copyQrBtn.textContent;
+      copyQrBtn.textContent = '已复制';
+      setTimeout(() => { copyQrBtn.textContent = old; }, 1400);
+    });
+
+    stopRelayBtn.addEventListener('click', async () => {
+      applyState(await window.airhelmTray.stopRelay());
+      if (qrOpen && qrMode === 'relay') await loadQr('lan');
+    });
+
+    document.getElementById('restartBtn').addEventListener('click', async () => {
+      statusSub.textContent = '正在重启 Bridge...';
+      applyState(await window.airhelmTray.restartBridge());
+    });
+
+    document.getElementById('quitBtn').addEventListener('click', () => {
+      window.airhelmTray.quitApp();
+    });
+
+    window.airhelmTray.onRefresh(applyState);
+    window.airhelmTray.getState().then(applyState);
+  </script>
+</body>
+</html>

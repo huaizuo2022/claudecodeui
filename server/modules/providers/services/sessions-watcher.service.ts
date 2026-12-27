@@ -55,6 +55,10 @@ const IGNORED_FILE_NAMES = new Set(['.DS_Store']);
 const IGNORED_FILE_SUFFIXES = ['.tmp', '.swp'];
 
 const ANTIGRAVITY_TRANSCRIPT_FILE_NAMES = new Set(['transcript_full.jsonl', 'transcript.jsonl']);
+const ANTIGRAVITY_SUMMARY_DB_FILE_NAMES = new Set([
+  'conversation_summaries.db',
+  'conversation_summaries.db-wal',
+]);
 
 function isIgnoredAntigravityPath(segments: string[]): boolean {
   // Expected transcript layout under brain/:
@@ -120,6 +124,122 @@ export function createWatcherIgnoredMatcher(
 
 const PROJECTS_UPDATE_DEBOUNCE_MS = 500;
 const PROJECTS_UPDATE_MAX_WAIT_MS = 2_000;
+const SUMMARY_DB_SYNC_DEBOUNCE_MS = 1_500;
+const TRANSCRIPT_SYNC_DEBOUNCE_MS = 400;
+
+type PendingFileSync = {
+  eventType: WatcherEventType;
+  provider: LLMProvider;
+  filePath: string;
+};
+
+type FileSyncScheduler = {
+  setTimeout: typeof setTimeout;
+  clearTimeout: typeof clearTimeout;
+};
+
+/**
+ * Coalesces rapid per-file watcher events (such as SQLite WAL bursts or streaming
+ * transcript writes) before running file synchronization, and ensures at most one
+ * synchronization runs per file path at a time with a single trailing rerun.
+ *
+ * Exported for `server/modules/providers/tests/sessions-watcher.test.ts` to verify
+ * debounce and in-flight coalescing behavior deterministically.
+ */
+export function createCoalescedFileSyncQueue(
+  runSync: (item: PendingFileSync) => Promise<void>,
+  getDebounceMs: (item: PendingFileSync) => number,
+  scheduler: FileSyncScheduler = { setTimeout, clearTimeout },
+): {
+  schedule: (item: PendingFileSync) => void;
+  clear: () => void;
+} {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const inFlight = new Set<string>();
+  const trailing = new Map<string, PendingFileSync>();
+
+  const execute = async (key: string, item: PendingFileSync): Promise<void> => {
+    inFlight.add(key);
+    try {
+      await runSync(item);
+    } finally {
+      inFlight.delete(key);
+      const next = trailing.get(key);
+      if (next) {
+        trailing.delete(key);
+        schedule(next);
+      }
+    }
+  };
+
+  const schedule = (item: PendingFileSync): void => {
+    const key = `${item.provider}:${item.filePath}`;
+    if (inFlight.has(key)) {
+      trailing.set(key, item);
+      return;
+    }
+
+    const existingTimer = timers.get(key);
+    if (existingTimer) {
+      scheduler.clearTimeout(existingTimer);
+    }
+
+    const delayMs = Math.max(0, getDebounceMs(item));
+    const timer = scheduler.setTimeout(() => {
+      timers.delete(key);
+      void execute(key, item);
+    }, delayMs);
+    timers.set(key, timer);
+  };
+
+  const clear = (): void => {
+    for (const timer of timers.values()) {
+      scheduler.clearTimeout(timer);
+    }
+    timers.clear();
+    trailing.clear();
+  };
+
+  return { schedule, clear };
+}
+
+function resolveFileSyncDebounceMs(item: PendingFileSync): number {
+  if (
+    item.provider === 'antigravity'
+    && ANTIGRAVITY_SUMMARY_DB_FILE_NAMES.has(path.basename(item.filePath))
+  ) {
+    return SUMMARY_DB_SYNC_DEBOUNCE_MS;
+  }
+  return TRANSCRIPT_SYNC_DEBOUNCE_MS;
+}
+
+function shouldUsePollingForDirectoryTrees(): boolean {
+  const override = process.env.CHOKIDAR_USEPOLLING?.trim().toLowerCase();
+  if (override === 'true' || override === '1') {
+    return true;
+  }
+  if (override === 'false' || override === '0') {
+    return false;
+  }
+  // Chokidar v4 removed native fsevents and opens one kqueue fd per watched
+  // directory when polling is disabled, which hits EMFILE on large provider
+  // trees (e.g. ~/.gemini/antigravity/brain and ~/.claude/projects). Polling
+  // with `ignored` pruning keeps open fds minimal across macOS, WSL, and Linux.
+  return true;
+}
+
+function shouldUsePollingForSummaryFiles(): boolean {
+  const override = process.env.CHOKIDAR_USEPOLLING?.trim().toLowerCase();
+  if (override === 'true' || override === '1') {
+    return true;
+  }
+  if (override === 'false' || override === '0') {
+    return false;
+  }
+  // The summary DB watcher tracks only two files per home directory, so native
+  // fs.watch on macOS uses negligible fds while delivering instant updates.
+  return process.platform !== 'darwin';
+}
 
 const watchers: FSWatcher[] = [];
 
@@ -148,7 +268,11 @@ function isWatcherTargetFile(provider: LLMProvider, filePath: string): boolean {
     return path.basename(filePath) === 'opencode.db';
   }
   if (provider === 'antigravity') {
-    return ANTIGRAVITY_TRANSCRIPT_FILE_NAMES.has(path.basename(filePath));
+    const baseName = path.basename(filePath);
+    return (
+      ANTIGRAVITY_TRANSCRIPT_FILE_NAMES.has(baseName)
+      || ANTIGRAVITY_SUMMARY_DB_FILE_NAMES.has(baseName)
+    );
   }
 
   return filePath.endsWith('.jsonl');
@@ -184,7 +308,7 @@ function schedulePendingWatcherFlush(): void {
 function queuePendingWatcherUpdate(
   eventType: WatcherEventType,
   provider: LLMProvider,
-  updatedSessionId: string | null
+  updatedSessionIds: string[]
 ): void {
   if (!pendingWatcherUpdate) {
     pendingWatcherUpdate = {
@@ -196,8 +320,10 @@ function queuePendingWatcherUpdate(
 
   pendingWatcherUpdate.providers.add(provider);
   pendingWatcherUpdate.changeTypes.add(eventType);
-  if (updatedSessionId) {
-    pendingWatcherUpdate.updatedSessionIds.add(updatedSessionId);
+  for (const updatedSessionId of updatedSessionIds) {
+    if (updatedSessionId) {
+      pendingWatcherUpdate.updatedSessionIds.add(updatedSessionId);
+    }
   }
 
   schedulePendingWatcherFlush();
@@ -259,8 +385,9 @@ async function onUpdate(
     console.log(`Session synchronization triggered by ${eventType} event for provider "${provider}"`, {
       filePath,
       sessionId: result.sessionId,
+      ...(result.sessionIds.length > 1 ? { sessionCount: result.sessionIds.length } : {}),
     });
-    queuePendingWatcherUpdate(eventType, provider, result.sessionId);
+    queuePendingWatcherUpdate(eventType, provider, result.sessionIds);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Session watcher sync failed for provider "${provider}"`, {
@@ -269,6 +396,24 @@ async function onUpdate(
       error: message,
     });
   }
+}
+
+const fileSyncQueue = createCoalescedFileSyncQueue(
+  async ({ eventType, filePath, provider }) => {
+    await onUpdate(eventType, filePath, provider);
+  },
+  resolveFileSyncDebounceMs,
+);
+
+function enqueueUpdate(
+  eventType: WatcherEventType,
+  filePath: string,
+  provider: LLMProvider,
+): void {
+  if (!isWatcherTargetFile(provider, filePath)) {
+    return;
+  }
+  fileSyncQueue.schedule({ eventType, filePath, provider });
 }
 
 /**
@@ -284,6 +429,9 @@ export async function initializeSessionsWatcher(): Promise<void> {
     failures: initialSync.failures,
   });
 
+  const usePollingForTrees = shouldUsePollingForDirectoryTrees();
+  const usePollingForSummaries = shouldUsePollingForSummaryFiles();
+
   for (const { provider, rootPath } of PROVIDER_WATCH_PATHS) {
     try {
       await fsPromises.mkdir(rootPath, { recursive: true });
@@ -294,21 +442,17 @@ export async function initializeSessionsWatcher(): Promise<void> {
         ignoreInitial: true,
         followSymlinks: false,
         depth: 6,
-        // Polling reaches filesystems that native events cannot: WSL's /mnt/c,
-        // network shares, some container mounts. Where native events do work,
-        // chokidar's own CHOKIDAR_USEPOLLING=false overrides this and a finished
-        // turn reaches the sidebar at once instead of up to 6 s later.
-        usePolling: true,
+        usePolling: usePollingForTrees,
         interval: 6_000,
         binaryInterval: 6_000,
       });
 
       watcher
         .on('add', (filePath: string) => {
-          void onUpdate('add', filePath, provider);
+          enqueueUpdate('add', filePath, provider);
         })
         .on('change', (filePath: string) => {
-          void onUpdate('change', filePath, provider);
+          enqueueUpdate('change', filePath, provider);
         })
         .on('error', (error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
@@ -324,12 +468,51 @@ export async function initializeSessionsWatcher(): Promise<void> {
       });
     }
   }
+
+  // Also watch Antigravity's conversation_summaries.db (and its WAL) directly so
+  // renames, workspace changes, and metadata updates made in Antigravity IDE/CLI
+  // sync to Airhelm in real time without touching transcript_full.jsonl.
+  for (const homeDir of getAntigravityHomeDirs()) {
+    const dbTargets = [
+      path.join(homeDir, 'conversation_summaries.db'),
+      path.join(homeDir, 'conversation_summaries.db-wal'),
+    ];
+    try {
+      await fsPromises.mkdir(homeDir, { recursive: true });
+      const summaryWatcher = chokidar.watch(dbTargets, {
+        persistent: true,
+        ignoreInitial: true,
+        followSymlinks: false,
+        usePolling: usePollingForSummaries,
+        interval: 6_000,
+        binaryInterval: 6_000,
+      });
+
+      summaryWatcher
+        .on('add', (filePath: string) => {
+          enqueueUpdate('add', filePath, 'antigravity');
+        })
+        .on('change', (filePath: string) => {
+          enqueueUpdate('change', filePath, 'antigravity');
+        })
+        .on('error', (error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error('Antigravity summary DB watcher error', { homeDir, error: message });
+        });
+
+      watchers.push(summaryWatcher);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('Failed to initialize Antigravity summary DB watcher', { homeDir, error: message });
+    }
+  }
 }
 
 /**
  * Stops all active provider session watchers.
  */
 export async function closeSessionsWatcher(): Promise<void> {
+  fileSyncQueue.clear();
   clearPendingWatcherFlushTimer();
 
   await Promise.all(

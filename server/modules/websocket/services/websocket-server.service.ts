@@ -21,6 +21,9 @@ type WebSocketServerDependencies = {
 /**
  * Used by this module's websocket gateway to keep active transports alive and
  * close half-open connections so their route-specific clients can reconnect.
+ * Tolerates up to `maxMissedPongs` consecutive missed pongs (default 2) so a
+ * single brief event-loop pause or macOS background-throttling tick does not
+ * drop a healthy local desktop socket.
  */
 export function attachWebSocketHeartbeat(
   ws: WebSocket,
@@ -29,12 +32,13 @@ export function attachWebSocketHeartbeat(
     setInterval,
     clearInterval,
   },
+  maxMissedPongs = 2,
 ): () => void {
-  let isAlive = true;
+  let missedPongs = 0;
   let stopped = false;
 
   const markAlive = () => {
-    isAlive = true;
+    missedPongs = 0;
   };
 
   const stopHeartbeat = () => {
@@ -45,11 +49,13 @@ export function attachWebSocketHeartbeat(
     stopped = true;
     scheduler.clearInterval(heartbeat);
     ws.off('pong', markAlive);
+    ws.off('message', markAlive);
     ws.off('close', stopHeartbeat);
     ws.off('error', stopHeartbeat);
   };
 
   ws.on('pong', markAlive);
+  ws.on('message', markAlive);
   ws.on('close', stopHeartbeat);
   ws.on('error', stopHeartbeat);
 
@@ -58,15 +64,15 @@ export function attachWebSocketHeartbeat(
       return;
     }
 
-    // A socket that did not answer the previous ping is half-open from the
-    // server's perspective. Terminating it emits close and lets clients resume.
-    if (!isAlive) {
+    // A socket that missed `maxMissedPongs` consecutive pings is half-open from
+    // the server's perspective. Terminating it emits close and lets clients resume.
+    if (missedPongs >= maxMissedPongs) {
       stopHeartbeat();
       ws.terminate();
       return;
     }
 
-    isAlive = false;
+    missedPongs += 1;
     try {
       ws.ping();
     } catch {

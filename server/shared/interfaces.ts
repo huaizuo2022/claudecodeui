@@ -79,6 +79,13 @@ export interface IProviderRuntime {
    * a runtime that keeps its CLI's input open during a turn implements this.
    */
   steer?(sessionId: string, command: string, options: AnyRecord): Promise<boolean>;
+  /**
+   * Updates the permission mode on a session's currently running turn, when the
+   * provider runtime supports live mode switches. Resolves true if an active
+   * turn received the mode update (and auto-approved any newly eligible pending
+   * tool prompts), or false when no live turn is running.
+   */
+  setPermissionMode?(sessionId: string, permissionMode: string): boolean | Promise<boolean>;
 }
 
 /**
@@ -310,4 +317,12 @@ export interface IProviderSessionSynchronizer {
    * Parses and upserts one provider artifact file without running a full scan.
    */
   synchronizeFile(filePath: string): Promise<string | null>;
+
+  /**
+   * Optional multi-session variant of `synchronizeFile` for providers whose
+   * metadata lives in a shared SQLite database (e.g. Antigravity's
+   * `conversation_summaries.db`) where a single file change can update
+   * multiple sessions at once.
+   */
+  synchronizeFileBatch?(filePath: string): Promise<string[]>;
 }

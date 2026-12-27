@@ -47,7 +47,7 @@ function createScheduler() {
   };
 }
 
-test('heartbeat terminates an open socket that does not answer its ping', () => {
+test('heartbeat tolerates one missed pong and terminates after consecutive missed pings', () => {
   const socket = createFakeSocket();
   const scheduler = createScheduler();
   attachWebSocketHeartbeat(socket as never, 30_000, scheduler);
@@ -56,12 +56,18 @@ test('heartbeat terminates an open socket that does not answer its ping', () => 
   assert.equal(socket.pingCount, 1);
   assert.equal(socket.terminateCount, 0);
 
+  // First missed pong gets a second probe before terminating.
+  scheduler.tick();
+  assert.equal(socket.pingCount, 2);
+  assert.equal(socket.terminateCount, 0);
+
+  // Second consecutive missed pong terminates the half-open socket.
   scheduler.tick();
   assert.equal(socket.terminateCount, 1);
   assert.equal(scheduler.cleared(), true);
 });
 
-test('heartbeat keeps responsive sockets open and stops after close', () => {
+test('heartbeat keeps responsive sockets open on pong or message and stops after close', () => {
   const socket = createFakeSocket();
   const scheduler = createScheduler();
   attachWebSocketHeartbeat(socket as never, 30_000, scheduler);
@@ -69,8 +75,10 @@ test('heartbeat keeps responsive sockets open and stops after close', () => {
   scheduler.tick();
   socket.emit('pong');
   scheduler.tick();
+  socket.emit('message', '{}');
+  scheduler.tick();
 
-  assert.equal(socket.pingCount, 2);
+  assert.equal(socket.pingCount, 3);
   assert.equal(socket.terminateCount, 0);
 
   socket.emit('close');

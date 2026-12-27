@@ -5,6 +5,8 @@ import path from 'node:path';
 
 import {
   AntigravityAcpClient,
+  type AcpConfigOption,
+  type AcpHttpMcpServer,
   type AcpPermissionOption,
   type AcpPermissionRequestParams,
   type AcpPromptContentBlock,
@@ -51,8 +53,24 @@ const readTimeoutFromEnv = (name: string, fallback: number): number => {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 };
 
-const TOOL_APPROVAL_TIMEOUT_MS = readTimeoutFromEnv('ANTIGRAVITY_TOOL_APPROVAL_TIMEOUT_MS', 55_000);
+// 0 = wait indefinitely for user approval (matching Kettu) so turns never
+// silently abort while the user is away from the window. Override with
+// ANTIGRAVITY_TOOL_APPROVAL_TIMEOUT_MS if a bounded timeout is desired.
+const TOOL_APPROVAL_TIMEOUT_MS = readTimeoutFromEnv('ANTIGRAVITY_TOOL_APPROVAL_TIMEOUT_MS', 0);
+const DEFAULT_IDLE_SESSION_TTL_MS = readTimeoutFromEnv('ANTIGRAVITY_SESSION_IDLE_TTL_MS', 20 * 60_000);
+const MAX_POOLED_SESSIONS = 12;
 const MAX_REMEMBERED_APPROVAL_SESSIONS = 500;
+const SESSION_WILDCARD_APPROVAL = '*';
+
+const AGY_TRANSIENT_NOT_FOUND_RE = /\bNOT_FOUND\s*\(\s*code\s*404\s*\)\s*:\s*Requested entity was not found\.?|404[^\n]*Requested entity was not found/i;
+const DEFAULT_NOT_FOUND_RETRY_DELAYS_MS = [1_000, 2_500];
+const DEFAULT_NOT_FOUND_MAX_RETRIES_PER_TURN = 6;
+const AGY_TRANSIENT_NOT_FOUND_CONTINUE_PROMPT =
+  'The previous model request failed with a transient 404 error. Continue from where you left off without repeating completed work.';
+
+const DEFAULT_POISON_RETRY_BACKOFF_MS = [2_000, 5_000];
+const RETRYABLE_ZERO_OUTPUT_ERROR_RE =
+  /Antigravity ACP server exited|Antigravity ACP client (?:is )?closed|Unknown model ID|timed out after|EPIPE|ECONNRESET/i;
 
 const IMAGE_MIME_BY_EXT: Record<string, string> = {
   '.png': 'image/png',
@@ -64,10 +82,30 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
 
 type AntigravityTurn = {
   key: string;
-  client: AntigravityAcpClient;
+  client: AntigravityAcpClient | null;
   providerSessionId: string | null;
   aborted: boolean;
   abortFinished: Promise<void> | null;
+  wakeRetryWait: (() => void) | null;
+  setPermissionMode: ((permissionMode: string) => boolean) | null;
+};
+
+type PooledAcpSession = {
+  key: string;
+  client: AntigravityAcpClient;
+  providerSessionId: string;
+  workingDir: string;
+  bypassPermissions: boolean;
+  resumeAppDataDir: string | null;
+  contextFingerprint: string;
+  sessionInfo: {
+    sessionId: string;
+    modes?: { currentModeId?: string };
+    configOptions?: AcpConfigOption[];
+  };
+  busy: boolean;
+  lastActiveAt: number;
+  idleTimer: ReturnType<typeof setTimeout> | undefined;
 };
 
 type PendingAntigravityPrompt = {
@@ -83,6 +121,7 @@ type PendingAntigravityPrompt = {
 };
 
 const activeTurns = new Map<string, AntigravityTurn>();
+const allPooledClients = new Set<AntigravityAcpClient>();
 const pendingPrompts = new Map<string, PendingAntigravityPrompt>();
 const rememberedApprovals = new Map<string, Set<string>>();
 
@@ -95,8 +134,46 @@ function installExitHook(): void {
   exitHookInstalled = true;
   process.once('exit', () => {
     for (const turn of activeTurns.values()) {
-      void turn.client.close();
+      void turn.client?.close();
     }
+    for (const client of allPooledClients) {
+      void client.close();
+    }
+    allPooledClients.clear();
+  });
+}
+
+function isAgyTransientNotFoundError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return AGY_TRANSIENT_NOT_FOUND_RE.test(message);
+}
+
+function isRetryableZeroOutputError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return RETRYABLE_ZERO_OUTPUT_ERROR_RE.test(message);
+}
+
+function supportsPersistentPooling(client: AntigravityAcpClient): boolean {
+  return typeof client.setHandlers === 'function' && typeof client.isClosed === 'function';
+}
+
+function waitForTurnDelay(turn: AntigravityTurn, delayMs: number): Promise<boolean> {
+  if (turn.aborted) {
+    return Promise.resolve(false);
+  }
+  if (delayMs <= 0) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      if (turn.wakeRetryWait === done) {
+        turn.wakeRetryWait = null;
+      }
+      resolve(!turn.aborted);
+    };
+    const timer = setTimeout(done, delayMs);
+    turn.wakeRetryWait = done;
   });
 }
 
@@ -277,10 +354,18 @@ function resolveAppDataDirForResume(providerSessionId: string | null): string | 
 
 type AntigravityRuntimeDependencies = {
   createClient: (options: ConstructorParameters<typeof AntigravityAcpClient>[0]) => AntigravityAcpClient;
+  idleSessionTtlMs?: number;
+  notFoundRetryDelaysMs?: number[];
+  notFoundMaxRetriesPerTurn?: number;
+  poisonRetryBackoffMs?: number[];
 };
 
 const defaultDependencies: AntigravityRuntimeDependencies = {
   createClient: (options) => new AntigravityAcpClient(options),
+  idleSessionTtlMs: DEFAULT_IDLE_SESSION_TTL_MS,
+  notFoundRetryDelaysMs: DEFAULT_NOT_FOUND_RETRY_DELAYS_MS,
+  notFoundMaxRetriesPerTurn: DEFAULT_NOT_FOUND_MAX_RETRIES_PER_TURN,
+  poisonRetryBackoffMs: DEFAULT_POISON_RETRY_BACKOFF_MS,
 };
 
 /**
@@ -291,6 +376,68 @@ export function createAntigravityRuntime(
   dependencyOverrides: Partial<AntigravityRuntimeDependencies> = {},
 ): IProviderRuntime {
   const dependencies = { ...defaultDependencies, ...dependencyOverrides };
+  const idleSessionTtlMs = dependencies.idleSessionTtlMs ?? DEFAULT_IDLE_SESSION_TTL_MS;
+  const notFoundRetryDelaysMs = dependencies.notFoundRetryDelaysMs ?? DEFAULT_NOT_FOUND_RETRY_DELAYS_MS;
+  const notFoundMaxRetriesPerTurn = dependencies.notFoundMaxRetriesPerTurn ?? DEFAULT_NOT_FOUND_MAX_RETRIES_PER_TURN;
+  const poisonRetryBackoffMs = dependencies.poisonRetryBackoffMs ?? DEFAULT_POISON_RETRY_BACKOFF_MS;
+  const sessionPool = new Map<string, PooledAcpSession>();
+
+  const evictPooledEntry = async (key: string, expectedClient?: AntigravityAcpClient): Promise<void> => {
+    const entry = sessionPool.get(key);
+    if (!entry) {
+      return;
+    }
+    if (expectedClient && entry.client !== expectedClient) {
+      return;
+    }
+    clearTimeout(entry.idleTimer);
+    sessionPool.delete(key);
+    allPooledClients.delete(entry.client);
+    await entry.client.close();
+  };
+
+  const evictOldestIdleSessionIfFull = async (): Promise<void> => {
+    if (sessionPool.size < MAX_POOLED_SESSIONS) {
+      return;
+    }
+    let oldestIdle: PooledAcpSession | null = null;
+    for (const entry of sessionPool.values()) {
+      if (entry.busy) {
+        continue;
+      }
+      if (!oldestIdle || entry.lastActiveAt < oldestIdle.lastActiveAt) {
+        oldestIdle = entry;
+      }
+    }
+    if (oldestIdle) {
+      await evictPooledEntry(oldestIdle.key, oldestIdle.client);
+    }
+  };
+
+  const releasePooledEntry = (entry: PooledAcpSession): void => {
+    if (entry.client.isClosed() || idleSessionTtlMs <= 0) {
+      void evictPooledEntry(entry.key, entry.client);
+      return;
+    }
+    entry.busy = false;
+    entry.lastActiveAt = Date.now();
+    entry.client.setHandlers({
+      onClose: () => {
+        if (sessionPool.get(entry.key) === entry) {
+          clearTimeout(entry.idleTimer);
+          sessionPool.delete(entry.key);
+          allPooledClients.delete(entry.client);
+        }
+      },
+    });
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = setTimeout(() => {
+      if (!entry.busy && sessionPool.get(entry.key) === entry) {
+        void evictPooledEntry(entry.key, entry.client);
+      }
+    }, idleSessionTtlMs);
+    entry.idleTimer.unref?.();
+  };
 
   const run = async (
     command: string,
@@ -306,11 +453,21 @@ export function createAntigravityRuntime(
       ?? process.cwd();
     const toolsSettings = readObjectRecord(options.toolsSettings);
     const permissionMode = readOptionalString(options.permissionMode) ?? 'default';
-    const bypassPermissions = permissionMode === 'bypassPermissions'
+    let bypassPermissions = permissionMode === 'bypassPermissions'
       || Boolean(options.skipPermissions)
       || Boolean(toolsSettings?.skipPermissions);
     const requestedEffort = readOptionalString(options.effort);
     const sessionSummary = readOptionalString(options.sessionSummary);
+    const systemPromptAppend = readOptionalString(options.systemPromptAppend);
+    const mcpServers: AcpHttpMcpServer[] = Array.isArray(options.mcpServers)
+      ? (options.mcpServers as AcpHttpMcpServer[]).filter(
+        (entry) => entry && entry.type === 'http' && typeof entry.name === 'string' && typeof entry.url === 'string',
+      )
+      : [];
+    const contextFingerprint = crypto
+      .createHash('sha256')
+      .update(JSON.stringify({ systemPromptAppend: systemPromptAppend ?? '', mcpServers }))
+      .digest('hex');
     const userId = writer.userId ?? null;
 
     const turnKey = appSessionId ?? resumeSessionId ?? crypto.randomUUID();
@@ -392,7 +549,10 @@ export function createAntigravityRuntime(
       const rawInput = toolCall.rawInput ?? toolCall.args ?? {};
       const { toolName, toolInput } = mapAntigravityToolCall(rawToolName, rawInput);
 
-      const isRemembered = rememberedApprovals.get(approvalsKey())?.has(toolName) ?? false;
+      const rememberedSet = rememberedApprovals.get(approvalsKey());
+      const isRemembered = Boolean(
+        rememberedSet?.has(SESSION_WILDCARD_APPROVAL) || rememberedSet?.has(toolName),
+      );
       if (bypassPermissions || isRemembered) {
         const allowOption = pickPermissionOption(optionsList, { allow: true });
         if (allowOption) {
@@ -440,7 +600,10 @@ export function createAntigravityRuntime(
           timer: undefined,
           answer: (decision) => {
             if (decision.allow && decision.rememberEntry) {
-              rememberToolApproval(approvalsKey(), toolName);
+              const targetKey = decision.rememberEntry === SESSION_WILDCARD_APPROVAL || decision.rememberEntry === '__session__'
+                ? SESSION_WILDCARD_APPROVAL
+                : toolName;
+              rememberToolApproval(approvalsKey(), targetKey);
             }
             const chosen = pickPermissionOption(optionsList, decision);
             if (chosen) {
@@ -504,6 +667,9 @@ export function createAntigravityRuntime(
         return;
       }
 
+      turnSawProgress = true;
+      notFoundConsecutiveRetries = 0;
+
       for (const message of normalized) {
         if (message.kind === 'stream_delta') {
           hasOpenStream = true;
@@ -523,63 +689,201 @@ export function createAntigravityRuntime(
       ...(bypassPermissions ? ['--dangerously-skip-permissions'] : []),
       ...(resumeAppDataDir ? ['--app-data-dir', resumeAppDataDir] : []),
     ];
-    const client = dependencies.createClient({
-      cwd: workingDir,
-      extraArgs,
-      onSessionUpdate: handleSessionUpdate,
-      onPermissionRequest: handlePermissionRequest,
-    });
 
     const turn: AntigravityTurn = {
       key: turnKey,
-      client,
+      client: null,
       providerSessionId: resumeSessionId,
       aborted: false,
       abortFinished: null,
+      wakeRetryWait: null,
+      setPermissionMode: (nextMode: string) => {
+        if (turn.aborted || turnEnded) {
+          return false;
+        }
+        bypassPermissions = nextMode === 'bypassPermissions'
+          || Boolean(options.skipPermissions)
+          || Boolean(toolsSettings?.skipPermissions);
+        if (bypassPermissions) {
+          for (const promptId of Array.from(turnPromptIds)) {
+            pendingPrompts.get(promptId)?.answer({ allow: true });
+          }
+        }
+        return true;
+      },
     };
 
-    activeTurns.set(turn.key, turn);
-    installExitHook();
+    let turnSawProgress = false;
+    let notFoundConsecutiveRetries = 0;
+    let notFoundTotalRetries = 0;
+    let poisonRetries = 0;
+    const poolRef: { current: PooledAcpSession | null } = { current: null };
+    let shouldCloseClientOnFinish = false;
 
-    try {
-      await client.initialize();
+    const cancelPendingTurnPrompts = (reason: string) => {
+      for (const promptId of Array.from(turnPromptIds)) {
+        pendingPrompts.get(promptId)?.settle(reason);
+      }
+    };
 
-      let sessionInfo;
-      if (resumeSessionId) {
-        isLoadingHistory = true;
-        try {
-          sessionInfo = await client.loadSession(resumeSessionId, workingDir);
-        } finally {
-          isLoadingHistory = false;
-        }
-      } else {
-        sessionInfo = await client.newSession(workingDir);
-        turn.providerSessionId = sessionInfo.sessionId;
-        if (!appSessionId && turn.key !== sessionInfo.sessionId) {
-          activeTurns.delete(turn.key);
-          turn.key = sessionInfo.sessionId;
-          activeTurns.set(turn.key, turn);
-        }
-        writer.setSessionId?.(sessionInfo.sessionId);
-        writer.send(createNormalizedMessage({
-          kind: 'session_created',
-          newSessionId: sessionInfo.sessionId,
-          sessionId: sessionInfo.sessionId,
-          provider: PROVIDER,
-        }));
+    const spawnAndPrepareClient = async (): Promise<{
+      client: AntigravityAcpClient;
+      activeProviderSessionId: string;
+      sessionInfo: PooledAcpSession['sessionInfo'];
+      reused: boolean;
+    }> => {
+      const existing = sessionPool.get(turn.key);
+      if (
+        existing
+        && !existing.busy
+        && !existing.client.isClosed()
+        && existing.workingDir === workingDir
+        && existing.bypassPermissions === bypassPermissions
+        && existing.resumeAppDataDir === resumeAppDataDir
+        && existing.contextFingerprint === contextFingerprint
+        && (!resumeSessionId || existing.providerSessionId === resumeSessionId)
+      ) {
+        clearTimeout(existing.idleTimer);
+        existing.busy = true;
+        existing.lastActiveAt = Date.now();
+        existing.client.setHandlers({
+          onSessionUpdate: handleSessionUpdate,
+          onPermissionRequest: handlePermissionRequest,
+          onClose: () => cancelPendingTurnPrompts('transport_closed'),
+        });
+        poolRef.current = existing;
+        turn.client = existing.client;
+        turn.providerSessionId = existing.providerSessionId;
+        return {
+          client: existing.client,
+          activeProviderSessionId: existing.providerSessionId,
+          sessionInfo: existing.sessionInfo,
+          reused: true,
+        };
       }
 
-      const activeProviderSessionId = turn.providerSessionId ?? sessionInfo.sessionId;
-      turn.providerSessionId = activeProviderSessionId;
+      if (existing) {
+        await evictPooledEntry(turn.key, existing.client);
+      }
+      await evictOldestIdleSessionIfFull();
 
-      // Apply permission mode, model, and thinking level on the live ACP session.
+      const client = dependencies.createClient({
+        cwd: workingDir,
+        extraArgs,
+        onSessionUpdate: handleSessionUpdate,
+        onPermissionRequest: handlePermissionRequest,
+        onClose: () => cancelPendingTurnPrompts('transport_closed'),
+      });
+      turn.client = client;
+
+      try {
+        await client.initialize();
+
+        const sessionOpenOpts = {
+          ...(mcpServers.length > 0 ? { mcpServers } : {}),
+          ...(systemPromptAppend ? { systemPromptAppend } : {}),
+        };
+        const hasSessionOpenOpts = mcpServers.length > 0 || Boolean(systemPromptAppend);
+        let sessionInfo: PooledAcpSession['sessionInfo'] | undefined;
+        const effectiveResumeId = turn.providerSessionId ?? resumeSessionId;
+        if (effectiveResumeId) {
+          isLoadingHistory = true;
+          try {
+            sessionInfo = hasSessionOpenOpts
+              ? await client.loadSession(effectiveResumeId, workingDir, sessionOpenOpts)
+              : await client.loadSession(effectiveResumeId, workingDir);
+          } catch (loadError) {
+            const loadMsg = loadError instanceof Error ? loadError.message : String(loadError);
+            // Self-heal dangling app sessions (e.g. provider_session_id mistakenly equal
+            // to appSessionId with no ACP transcript on disk) by starting a fresh ACP session.
+            if (appSessionId && effectiveResumeId === appSessionId && /session not found/i.test(loadMsg)) {
+              console.warn(`[Antigravity] Dangling session ${effectiveResumeId} not found in ACP; creating fresh session.`);
+            } else {
+              throw loadError;
+            }
+          } finally {
+            isLoadingHistory = false;
+          }
+        }
+        if (!sessionInfo) {
+          sessionInfo = hasSessionOpenOpts
+            ? await client.newSession(workingDir, sessionOpenOpts)
+            : await client.newSession(workingDir);
+          turn.providerSessionId = sessionInfo.sessionId;
+          if (!appSessionId && turn.key !== sessionInfo.sessionId) {
+            activeTurns.delete(turn.key);
+            turn.key = sessionInfo.sessionId;
+            activeTurns.set(turn.key, turn);
+          }
+          writer.setSessionId?.(sessionInfo.sessionId);
+          writer.send(createNormalizedMessage({
+            kind: 'session_created',
+            newSessionId: sessionInfo.sessionId,
+            sessionId: sessionInfo.sessionId,
+            provider: PROVIDER,
+          }));
+        }
+
+        const activeProviderSessionId = turn.providerSessionId ?? sessionInfo.sessionId;
+        turn.providerSessionId = activeProviderSessionId;
+
+        if (supportsPersistentPooling(client) && idleSessionTtlMs > 0) {
+          const entry: PooledAcpSession = {
+            key: turn.key,
+            client,
+            providerSessionId: activeProviderSessionId,
+            workingDir,
+            bypassPermissions,
+            resumeAppDataDir,
+            contextFingerprint,
+            sessionInfo,
+            busy: true,
+            lastActiveAt: Date.now(),
+            idleTimer: undefined,
+          };
+          sessionPool.set(turn.key, entry);
+          allPooledClients.add(client);
+          poolRef.current = entry;
+        } else {
+          poolRef.current = null;
+        }
+
+        return {
+          client,
+          activeProviderSessionId,
+          sessionInfo,
+          reused: false,
+        };
+      } catch (error) {
+        await client.close();
+        if (turn.client === client) {
+          turn.client = null;
+        }
+        throw error;
+      }
+    };
+
+    const syncSessionConfig = async (
+      client: AntigravityAcpClient,
+      activeProviderSessionId: string,
+      sessionInfo: PooledAcpSession['sessionInfo'],
+    ): Promise<void> => {
       const targetAcpMode = mapPermissionModeToAcpMode(permissionMode);
       const currentMode = sessionInfo.modes?.currentModeId
         ?? sessionInfo.configOptions?.find((option) => option.id === 'mode')?.currentValue;
       if (targetAcpMode && targetAcpMode !== currentMode) {
-        await client.setConfigOption(activeProviderSessionId, 'mode', targetAcpMode).catch((error) => {
+        const updated = await client.setConfigOption(activeProviderSessionId, 'mode', targetAcpMode).catch((error) => {
           console.warn('[Antigravity] Failed to set ACP mode:', error instanceof Error ? error.message : String(error));
+          return [] as AcpConfigOption[];
         });
+        if (updated.length > 0) {
+          sessionInfo.configOptions = updated;
+        }
+        if (sessionInfo.modes) {
+          sessionInfo.modes.currentModeId = targetAcpMode;
+        } else {
+          sessionInfo.modes = { currentModeId: targetAcpMode };
+        }
       }
 
       const { model: targetModel, thoughtLevel: targetThought } = resolveModelAndThoughtLevel(
@@ -595,6 +899,7 @@ export function createAntigravityRuntime(
           const updatedOptions = await client.setConfigOption(activeProviderSessionId, 'model', targetModel);
           if (updatedOptions.length > 0) {
             latestConfigOptions = updatedOptions;
+            sessionInfo.configOptions = updatedOptions;
           }
         }
       }
@@ -605,14 +910,95 @@ export function createAntigravityRuntime(
         const supportsTargetThought = !thoughtOption?.options?.length
           || thoughtOption.options.some((entry) => entry.value === targetThought);
         if (supportsTargetThought && targetThought !== currentThought) {
-          await client.setConfigOption(activeProviderSessionId, 'thought_level', targetThought).catch((error) => {
+          const updatedOptions = await client.setConfigOption(
+            activeProviderSessionId,
+            'thought_level',
+            targetThought,
+          ).catch((error) => {
             console.warn('[Antigravity] Failed to set ACP thought_level:', error instanceof Error ? error.message : String(error));
+            return [] as AcpConfigOption[];
           });
+          if (updatedOptions.length > 0) {
+            sessionInfo.configOptions = updatedOptions;
+          }
         }
       }
+    };
 
-      const promptBlocks = await buildPromptBlocks(command, options.images, options.files);
-      const result = await client.prompt(activeProviderSessionId, promptBlocks);
+    activeTurns.set(turn.key, turn);
+    installExitHook();
+
+    try {
+      const initialPromptBlocks = await buildPromptBlocks(command, options.images, options.files);
+      let nextPromptBlocks = initialPromptBlocks;
+      let prepared: Awaited<ReturnType<typeof spawnAndPrepareClient>> | null = null;
+      let result: Awaited<ReturnType<AntigravityAcpClient['prompt']>>;
+
+      for (;;) {
+        try {
+          if (!prepared || (prepared.client.isClosed?.() ?? false)) {
+            prepared = await spawnAndPrepareClient();
+            await syncSessionConfig(prepared.client, prepared.activeProviderSessionId, prepared.sessionInfo);
+          }
+          result = await prepared.client.prompt(prepared.activeProviderSessionId, nextPromptBlocks);
+          break;
+        } catch (attemptError) {
+          if (turn.aborted) {
+            throw attemptError;
+          }
+
+          // 1. Kettu-style transient upstream 404 continuation retry (mid-turn safe).
+          if (
+            isAgyTransientNotFoundError(attemptError)
+            && notFoundConsecutiveRetries < notFoundRetryDelaysMs.length
+            && notFoundTotalRetries < notFoundMaxRetriesPerTurn
+          ) {
+            const delayMs = notFoundRetryDelaysMs[notFoundConsecutiveRetries];
+            notFoundConsecutiveRetries += 1;
+            notFoundTotalRetries += 1;
+            console.warn(
+              `[Antigravity] Transient 404 on session ${turnSessionId()}, retrying (${notFoundTotalRetries}/${notFoundMaxRetriesPerTurn}) in ${delayMs}ms`,
+            );
+            const shouldContinue = await waitForTurnDelay(turn, delayMs);
+            if (!shouldContinue) {
+              throw attemptError;
+            }
+            nextPromptBlocks = [{ type: 'text', text: AGY_TRANSIENT_NOT_FOUND_CONTINUE_PROMPT }];
+            continue;
+          }
+
+          // 2. Kettu-style zero-output poisoned/crashed process eviction & respawn retry.
+          if (
+            !turnSawProgress
+            && poisonRetries < poisonRetryBackoffMs.length
+            && isRetryableZeroOutputError(attemptError)
+          ) {
+            const delayMs = poisonRetryBackoffMs[poisonRetries];
+            poisonRetries += 1;
+            console.warn(
+              `[Antigravity] Zero-output ACP failure on session ${turnSessionId()}, evicting process and retrying (${poisonRetries}/${poisonRetryBackoffMs.length}) in ${delayMs}ms:`,
+              attemptError instanceof Error ? attemptError.message : String(attemptError),
+            );
+            if (poolRef.current) {
+              await evictPooledEntry(poolRef.current.key, poolRef.current.client);
+              poolRef.current = null;
+            } else if (turn.client) {
+              await turn.client.close();
+            }
+            prepared = null;
+            turn.client = null;
+            const shouldContinue = await waitForTurnDelay(turn, delayMs);
+            if (!shouldContinue) {
+              throw attemptError;
+            }
+            nextPromptBlocks = initialPromptBlocks;
+            continue;
+          }
+
+          shouldCloseClientOnFinish = true;
+          throw attemptError;
+        }
+      }
 
       flushOpenStream();
 
@@ -651,10 +1037,12 @@ export function createAntigravityRuntime(
       flushOpenStream();
 
       if (turn.aborted) {
+        shouldCloseClientOnFinish = true;
         notifyTerminalState({ exitCode: 0, aborted: true });
         return;
       }
 
+      shouldCloseClientOnFinish = true;
       const installed = await context.isProviderInstalled();
       const message = !installed
         ? NOT_INSTALLED_MESSAGE
@@ -680,13 +1068,20 @@ export function createAntigravityRuntime(
       throw error;
     } finally {
       turnEnded = true;
-      for (const promptId of Array.from(turnPromptIds)) {
-        pendingPrompts.get(promptId)?.settle('cancelled');
-      }
+      cancelPendingTurnPrompts('cancelled');
       if (activeTurns.get(turn.key) === turn) {
         activeTurns.delete(turn.key);
       }
-      await client.close();
+
+      const clientToFinish = turn.client;
+      const pooledEntry = poolRef.current;
+      if (pooledEntry && !shouldCloseClientOnFinish && !turn.aborted && clientToFinish && !(clientToFinish.isClosed?.() ?? false)) {
+        releasePooledEntry(pooledEntry);
+      } else if (pooledEntry) {
+        await evictPooledEntry(pooledEntry.key, pooledEntry.client);
+      } else if (clientToFinish) {
+        await clientToFinish.close();
+      }
     }
   };
 
@@ -702,6 +1097,7 @@ export function createAntigravityRuntime(
     }
 
     turn.aborted = true;
+    turn.wakeRetryWait?.();
     turn.abortFinished = (async () => {
       for (const prompt of Array.from(pendingPrompts.values())) {
         if (prompt.sessionId === sessionId || prompt.sessionId === turn.providerSessionId) {
@@ -709,10 +1105,13 @@ export function createAntigravityRuntime(
         }
       }
 
-      if (turn.providerSessionId) {
+      if (turn.providerSessionId && turn.client) {
         turn.client.cancelSession(turn.providerSessionId);
       }
-      await turn.client.close();
+      await evictPooledEntry(turn.key);
+      if (turn.client) {
+        await turn.client.close();
+      }
     })();
 
     await turn.abortFinished;
@@ -721,7 +1120,7 @@ export function createAntigravityRuntime(
 
   const steer = async (sessionId: string, command: string, options: AnyRecord): Promise<boolean> => {
     const turn = activeTurns.get(sessionId);
-    if (!turn || turn.aborted || !turn.providerSessionId) {
+    if (!turn || turn.aborted || !turn.providerSessionId || !turn.client) {
       return false;
     }
 
@@ -735,10 +1134,19 @@ export function createAntigravityRuntime(
     return true;
   };
 
+  const setPermissionMode = (sessionId: string, permissionMode: string): boolean => {
+    const turn = activeTurns.get(sessionId);
+    if (!turn || turn.aborted || !turn.setPermissionMode) {
+      return false;
+    }
+    return turn.setPermissionMode(permissionMode);
+  };
+
   return {
     run,
     abort,
     steer,
+    setPermissionMode,
     permissions: {
       resolve(requestId: string, decision: ProviderPermissionDecision): void {
         pendingPrompts.get(requestId)?.answer(decision);

@@ -54,14 +54,19 @@ export default function SidebarModeTabs({
   const starredBadgeText = starredSessionsCount > 99 ? '99+' : String(starredSessionsCount);
   const moreLabel = t('search.modeMore', 'More');
 
-  /** Running and starred carry a count badge over their icon; the badge takes the tab's accent colour. */
+  /** Running and starred carry quiet inline counts/dots inside the 30px segmented track rather than overflowing badges. */
   const renderTabIcon = (tab: ModeTab, isActive: boolean) => {
     if (tab.mode === 'running') {
       return (
-        <span className="relative flex h-3 w-3 items-center justify-center">
-          <Activity className={cn('h-3 w-3', runningSessionsCount > 0 && 'text-emerald-500')} />
+        <span className="inline-flex items-center gap-1">
+          <Activity
+            className={cn(
+              'h-3.5 w-3.5',
+              runningSessionsCount > 0 ? 'text-emerald-600 dark:text-emerald-400' : '',
+            )}
+          />
           {runningSessionsCount > 0 && (
-            <span className="absolute -right-2.5 -top-2 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-emerald-500 px-0.5 text-[8px] font-semibold leading-none text-white shadow-sm ring-1 ring-background">
+            <span className="text-[10.5px] font-medium leading-none text-emerald-600 tabular-nums dark:text-emerald-400">
               {runningBadgeText}
             </span>
           )}
@@ -72,19 +77,19 @@ export default function SidebarModeTabs({
     if (tab.mode === 'starred') {
       const Icon = tab.icon;
       return (
-        <span className="relative flex h-3 w-3 items-center justify-center">
+        <span className="inline-flex items-center gap-1">
           <Icon
             className={cn(
-              'h-3 w-3',
+              'h-3.5 w-3.5',
               isActive
                 ? 'fill-amber-500 text-amber-500'
                 : starredSessionsCount > 0
-                  ? 'fill-amber-400/70 text-amber-500'
+                  ? 'text-amber-500/80'
                   : '',
             )}
           />
           {starredSessionsCount > 0 && (
-            <span className="absolute -right-2.5 -top-2 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-amber-500 px-0.5 text-[8px] font-semibold leading-none text-white shadow-sm ring-1 ring-background">
+            <span className="text-[10.5px] font-medium leading-none text-foreground/50 tabular-nums">
               {starredBadgeText}
             </span>
           )}
@@ -93,7 +98,7 @@ export default function SidebarModeTabs({
     }
 
     const Icon = tab.icon;
-    return <Icon className="h-3 w-3" />;
+    return <Icon className={cn('h-3.5 w-3.5', isActive ? 'text-foreground/85' : 'text-foreground/50')} />;
   };
 
   const renderTab = (tab: ModeTab, canGrow: boolean) => {
@@ -106,15 +111,12 @@ export default function SidebarModeTabs({
         aria-label={tab.showLabel ? undefined : tab.label}
         title={tab.showLabel ? undefined : tab.label}
         className={cn(
-          'flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-normal transition-all',
-          tab.mode === 'archived' && 'px-2.5',
+          'flex h-[26px] min-w-0 items-center justify-center gap-1.5 rounded-[6px] px-2 text-[12.5px] transition-colors',
+          !tab.showLabel && 'px-1.5',
           canGrow && tab.showLabel && 'flex-1',
           isActive
-            ? tab.mode === 'starred'
-              ? 'bg-background text-amber-500 shadow-sm ring-1 ring-amber-500/20'
-              : 'bg-background text-foreground shadow-sm'
-            : 'text-muted-foreground hover:text-foreground',
-          isActive && tab.mode === 'running' && 'ring-1 ring-emerald-500/15',
+            ? 'bg-white font-medium text-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.08),0_1px_1px_rgba(0,0,0,0.05)] dark:bg-white/[0.12] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12),0_1px_2px_rgba(0,0,0,0.4)]'
+            : 'font-normal text-foreground/60 hover:text-foreground/85',
         )}
       >
         {renderTabIcon(tab, isActive)}
@@ -136,7 +138,7 @@ export default function SidebarModeTabs({
       variant="ghost"
       size="sm"
       className="flex-none"
-      triggerClassName="h-auto rounded-md px-2 py-1.5 text-muted-foreground hover:bg-transparent hover:text-foreground [&_svg]:size-3.5"
+      triggerClassName="h-[26px] rounded-[6px] px-1.5 text-foreground/55 hover:bg-transparent hover:text-foreground [&_svg]:size-3.5"
       items={hiddenTabs.map((tab) => ({
         key: tab.mode,
         label: tab.label,
@@ -147,8 +149,8 @@ export default function SidebarModeTabs({
   );
 
   return (
-    <div className="rounded-lg bg-muted/50 p-0.5">
-      <div ref={rowRef} className="relative flex">
+    <div className="rounded-[8px] bg-black/[0.055] p-[2px] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.06)] dark:bg-white/[0.07] dark:shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.06)]">
+      <div ref={rowRef} className="relative flex items-center">
         {visibleIndexes.map((index) => (
           <Fragment key={tabs[index].mode}>{renderTab(tabs[index], true)}</Fragment>
         ))}

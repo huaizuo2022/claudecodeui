@@ -276,7 +276,7 @@ export default function SidebarContent({
         t={t}
       />
 
-      <ScrollArea className="flex-1 overflow-y-auto overscroll-contain md:px-1.5 md:py-2">
+      <ScrollArea className="airhelm-sidebar-scroll k-scroll-fade-y flex-1 overflow-y-auto overscroll-contain md:px-1 md:py-1">
         {(showPinsAboveLists || showConversationSearch) && (
           <SidebarPinnedSessions
             showSessions={showPinsAboveLists && searchMode === 'conversations'}
@@ -330,29 +330,31 @@ export default function SidebarContent({
                     return (
                       <div
                         key={`${session.provider}-${session.sessionId}`}
-                        className="flex items-center rounded-lg pr-2 transition-colors hover:bg-accent/60"
+                        className="airhelm-sb-row group relative flex items-center rounded-[8px] transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.05]"
                       >
                         <button
                           type="button"
-                          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left"
+                          className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-[8px] px-2 py-[5px] text-left"
                           onClick={() => onConversationResultClick(
                             session.projectId,
                             session.sessionId,
                             session.provider,
                           )}
                         >
-                          <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md bg-muted/60">
-                            <LLMProviderLogo provider={session.provider} className="h-3.5 w-3.5" />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13px] font-normal leading-4 text-foreground">
-                              {session.sessionTitle}
+                          <span className="airhelm-sb-row-body flex min-w-0 flex-col gap-0.5">
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center">
+                                <LLMProviderLogo provider={session.provider} className="h-[14px] w-[14px]" />
+                              </span>
+                              <span className="min-w-0 flex-1 truncate text-[13px] font-normal leading-[18px] tracking-[-0.003em] text-foreground/85">
+                                {session.sessionTitle}
+                              </span>
                             </span>
-                            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] leading-3 text-muted-foreground">
+                            <span className="flex min-w-0 items-center gap-1.5 pl-6 text-[11.5px] leading-4 text-foreground/45">
                               <span className="truncate">{session.projectDisplayName}</span>
                               {age && (
                                 <>
-                                  <span className="flex-shrink-0 text-muted-foreground/40">·</span>
+                                  <span className="flex-shrink-0 text-foreground/25">·</span>
                                   <time className="flex-shrink-0 tabular-nums" dateTime={session.lastActivity ?? undefined}>
                                     {age}
                                   </time>
@@ -361,7 +363,9 @@ export default function SidebarContent({
                             </span>
                           </span>
                         </button>
-                        <SessionPinButton sessionId={session.sessionId} sessionName={session.sessionTitle} t={t} />
+                        <div className="airhelm-sb-row-tools absolute right-1.5 top-[4px]">
+                          <SessionPinButton sessionId={session.sessionId} sessionName={session.sessionTitle} t={t} />
+                        </div>
                       </div>
                     );
                   })}
@@ -523,17 +527,15 @@ export default function SidebarContent({
               </p>
             </div>
           ) : (
-            <div className="space-y-2">
-              <div className="mx-2 flex items-center justify-between rounded-lg border border-border/60 bg-card/50 px-3 py-2 shadow-sm">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                    <Activity className="h-3.5 w-3.5" />
-                  </span>
-                  <span className="truncate text-xs font-normal text-foreground">
+            <div className="space-y-1.5">
+              <div className="mx-2 flex items-center justify-between px-1.5 py-1">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                  <span className="truncate text-[12px] font-medium text-foreground/60">
                     {t('running.title', 'Running now')}
                   </span>
                 </div>
-                <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-normal text-emerald-700 dark:text-emerald-300">
+                <span className="rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-emerald-700 dark:text-emerald-300">
                   {runningSessionsCount}
                 </span>
               </div>
@@ -619,7 +621,7 @@ export default function SidebarContent({
                 return (
                   <section
                     key={project.projectId}
-                    className="group/archive overflow-hidden rounded-xl border border-border/70 bg-card/45 shadow-[0_1px_0_hsl(var(--border)/0.2)] transition-colors hover:border-border"
+                    className="k-surface-card group/archive overflow-hidden rounded-[10px] transition-colors"
                   >
                     <div className="flex items-center gap-2.5 px-2.5 py-2.5">
                       <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/45 text-muted-foreground">
@@ -724,7 +726,7 @@ export default function SidebarContent({
               {groupedArchivedSessions.map((group) => (
                 <section
                   key={group.key}
-                  className="group/archive overflow-hidden rounded-xl border border-border/70 bg-card/45 shadow-[0_1px_0_hsl(var(--border)/0.2)] transition-colors hover:border-border"
+                  className="k-surface-card group/archive overflow-hidden rounded-[10px] transition-colors"
                 >
                   <div className="flex items-center gap-2.5 px-2.5 py-2.5">
                     <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/45 text-muted-foreground">

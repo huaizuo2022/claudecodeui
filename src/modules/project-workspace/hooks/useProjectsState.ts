@@ -3,12 +3,16 @@ import type { NavigateFunction } from 'react-router-dom';
 
 import { api } from '@/shared/api';
 import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
-import type { ServerEvent,
+import type {
   AppTab,
+  GetSessionActivity,
+  IsSessionProcessing,
   LLMProvider,
   LoadingProgress,
   Project,
-  ProjectSession,IsSessionProcessing } from '@/shared/types';
+  ProjectSession,
+  ServerEvent,
+} from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 
@@ -19,6 +23,7 @@ type UseProjectsStateArgs = {
   subscribe: (listener: (event: ServerEvent) => void) => () => void;
   isMobile: boolean;
   isSessionProcessing: IsSessionProcessing;
+  getSessionActivity?: GetSessionActivity;
 };
 
 /**
@@ -402,6 +407,7 @@ export function useProjectsState({
   subscribe,
   isMobile,
   isSessionProcessing,
+  getSessionActivity,
 }: UseProjectsStateArgs) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
@@ -808,16 +814,20 @@ export function useProjectsState({
       }
 
       // The transcript of the currently viewed session changed on disk while
-      // no run is active here (e.g. edited from another client or the CLI):
-      // signal the chat view to reload its messages.
+      // no local bridge stream is active here (idle, background-only, or an
+      // external Antigravity IDE / Claude CLI turn where `canInterrupt` is
+      // false): signal the chat view to reload its messages.
       const currentSelectedSession = selectedSessionRef.current;
-      if (
-        currentSelectedSession
-        && upsert.sessionId === currentSelectedSession.id
-        && !isSessionProcessing(upsert.sessionId)
-      ) {
+      const isViewingSession = Boolean(
+        currentSelectedSession && upsert.sessionId === currentSelectedSession.id,
+      );
+      const viewedActivity = isViewingSession ? getSessionActivity?.(upsert.sessionId) : undefined;
+      const isLocallyStreaming = getSessionActivity
+        ? Boolean(viewedActivity && !viewedActivity.background && viewedActivity.canInterrupt)
+        : isSessionProcessing(upsert.sessionId);
+      if (isViewingSession && !isLocallyStreaming) {
         setExternalMessageUpdate((prev) => prev + 1);
-      } else {
+      } else if (!isViewingSession) {
         markSessionAttention(upsert.sessionId);
       }
 
@@ -902,7 +912,7 @@ export function useProjectsState({
     };
 
     return subscribe(handleEvent);
-  }, [isSessionProcessing, markSessionAttention, navigate, refreshProjectsSilently, sessionId, subscribe]);
+  }, [getSessionActivity, isSessionProcessing, markSessionAttention, navigate, refreshProjectsSilently, sessionId, subscribe]);
 
   useEffect(() => {
     return () => {

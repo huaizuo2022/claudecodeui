@@ -5,8 +5,10 @@ import type { TFunction } from 'i18next';
 
 import { Button, LLMProviderLogo, Tooltip } from '@/shared/ui';
 import { cn } from '@/shared/utils';
+import { useGlideHighlight } from '@/shared/hooks/useGlideHighlight';
 import type { ProjectSession, RecentConversationListItem, SessionRowActions } from '@/shared/types';
 import { formatCompactAge } from '@/modules/sidebar/utils/sidebarProjectFormatting';
+import { SessionDraftPill } from '@/modules/sidebar/SessionDraftPill';
 import SessionOptions from '@/modules/sidebar/SessionOptions';
 import { useSessionPins } from '@/modules/sidebar/hooks/useSessionPins';
 
@@ -134,6 +136,7 @@ export default function SidebarRecentConversations({
   }, [canAutoLoadMore, conversationCount]);
 
   const pins = useSessionPins();
+  const glide = useGlideHighlight({ borderRadius: '8px' });
   const isPinnedList = listKind === 'pinned';
   const visibleConversations = isPinnedList || !pins || !excludePinned
     ? conversations
@@ -185,10 +188,10 @@ export default function SidebarRecentConversations({
   }
 
   return (
-    <div className="px-1" data-testid={isPinnedList ? 'pinned-conversations-list' : 'recent-conversations-list'}>
+    <div className="px-1.5" data-testid={isPinnedList ? 'pinned-conversations-list' : 'recent-conversations-list'}>
       {!isPinnedList && (
-        <div className="flex items-center justify-between px-2 pb-1.5 pt-0.5">
-          <span className="text-[11px] font-medium text-muted-foreground">
+        <div className="flex items-center justify-between px-2 pb-1 pt-2">
+          <span className="text-[12px] font-medium leading-4 text-foreground/45">
             {title || t('recent.title', 'Recent conversations')}
           </span>
           <div className="flex items-center gap-1">
@@ -196,21 +199,27 @@ export default function SidebarRecentConversations({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-5 w-5 rounded p-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="h-5 w-5 rounded-[5px] p-0 text-foreground/45 transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.07]"
                 onClick={onNewSession}
                 title={t('sessions.newSession')}
               >
                 <Plus className="h-3 w-3" />
               </Button>
             )}
-            <span className="text-[10px] tabular-nums text-muted-foreground/70">
+            <span className="text-[11px] tabular-nums text-foreground/35">
               {!excludePinned ? total : Math.max(0, total - (pins?.sessions.length ?? 0))}
             </span>
           </div>
         </div>
       )}
 
-      <div className="space-y-0.5">
+      <div
+        ref={glide.containerRef}
+        onPointerMove={glide.onPointerMove}
+        onPointerLeave={glide.onPointerLeave}
+        className="relative space-y-0.5"
+      >
+        <span ref={glide.pillRef} aria-hidden="true" className="k-glide-fill" />
         {visibleConversations.map((conversation) => {
           const isSelected = String(selectedSession?.id ?? '') === conversation.sessionId;
           const age = formatCompactAge(conversation.lastActivity, currentTime);
@@ -235,15 +244,28 @@ export default function SidebarRecentConversations({
             );
           };
 
+          const handleContextMenu = (event: MouseEvent<HTMLAnchorElement>) => {
+            if (event.shiftKey || sessionRename !== null) {
+              return;
+            }
+            const row = event.currentTarget.closest('.airhelm-sb-row');
+            const trigger = row?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+            if (!trigger) {
+              return;
+            }
+            event.preventDefault();
+            trigger.click();
+          };
+
           return (
-            <div key={conversation.sessionId} className="group relative">
+            <div key={conversation.sessionId} className="airhelm-sb-row group relative">
               {/*
                 * Only the amber "needs attention" dot, and the spinner below. The
                 * Projects row also has a green dot for a session touched recently,
                 * which carries no information in a list ordered by recency.
                 */}
               {showAttentionIndicator && (
-                <div className="absolute left-0 top-1/2 -translate-x-1 -translate-y-1/2 transform">
+                <div className="absolute left-0 top-1/2 -translate-x-0.5 -translate-y-1/2 transform">
                   <Tooltip
                     content={t('tooltips.attentionRequiredIndicator', { defaultValue: 'Session needs attention' })}
                     position="right"
@@ -251,7 +273,7 @@ export default function SidebarRecentConversations({
                     <div
                       role="status"
                       aria-label={t('tooltips.attentionRequiredIndicator', { defaultValue: 'Session needs attention' })}
-                      className="h-2 w-2 animate-pulse rounded-full bg-amber-500"
+                      className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500"
                     />
                   </Tooltip>
                 </div>
@@ -259,55 +281,55 @@ export default function SidebarRecentConversations({
 
               <a
                 href={`/session/${conversation.sessionId}`}
+                data-glide-item="true"
                 onClick={handleClick}
+                onContextMenu={handleContextMenu}
                 data-testid="recent-conversation-row"
                 className={cn(
-                  'flex min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors',
-                  pins ? 'pr-[4.5rem]' : 'pr-11',
+                  'relative z-[1] flex min-w-0 flex-col gap-0.5 rounded-[8px] px-2 py-[5px] text-left transition-colors',
                   isSelected
-                    ? 'bg-primary/10 text-foreground'
-                    : 'text-foreground hover:bg-accent/60',
+                    ? 'bg-black/[0.06] text-foreground dark:bg-white/[0.09]'
+                    : 'text-foreground/80 hover:text-foreground',
                 )}
               >
-                <span className={cn(
-                  'flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md',
-                  isSelected ? 'bg-primary/10' : 'bg-muted/60',
-                )}>
-                  <LLMProviderLogo provider={conversation.provider} className="h-3.5 w-3.5" />
-                </span>
-
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-normal leading-4">
-                    {conversation.sessionTitle}
+                <span className="airhelm-sb-row-body flex min-w-0 flex-col gap-0.5">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center">
+                      <LLMProviderLogo provider={conversation.provider} className="h-[14px] w-[14px]" />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-normal leading-[18px] tracking-[-0.003em]">
+                      {conversation.sessionTitle}
+                    </span>
+                    <SessionDraftPill sessionId={conversation.sessionId} />
                   </span>
-                  <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] leading-3 text-muted-foreground">
+                  <span className="flex min-w-0 items-center gap-1.5 pl-6 text-[11.5px] leading-4 text-foreground/45">
                     <span className="truncate">{conversation.projectDisplayName}</span>
                     {(conversation.projectId && sessionActions.isProjectStarred ? sessionActions.isProjectStarred(conversation.projectId) : conversation.isProjectStarred) && (
-                      <Star className="h-2.5 w-2.5 flex-shrink-0 fill-amber-400 text-amber-500" />
+                      <Star className="h-2.5 w-2.5 flex-shrink-0 fill-amber-400/90 text-amber-500/90" />
                     )}
                     {isProcessing ? (
                       <>
-                        <span className="flex-shrink-0 text-muted-foreground/40">·</span>
+                        <span className="flex-shrink-0 text-foreground/25">·</span>
                         <Tooltip content={t('tooltips.processingSessionIndicator', 'Processing session')} position="top">
-                          <Loader2 className="h-3 w-3 flex-shrink-0 animate-spin" />
+                          <Loader2 className="h-3 w-3 flex-shrink-0 animate-spin text-foreground/55" />
                         </Tooltip>
                       </>
                     ) : hasBackgroundWork ? (
                       // No spinner: nothing is responding. The purple of the
                       // workflow and agent cards says what is still running.
                       <>
-                        <span className="flex-shrink-0 text-muted-foreground/40">·</span>
+                        <span className="flex-shrink-0 text-foreground/25">·</span>
                         <Tooltip content={t('tooltips.backgroundWorkIndicator', 'Background work running')} position="top">
                           <span
                             role="status"
                             aria-label={t('tooltips.backgroundWorkIndicator', 'Background work running')}
-                            className="h-2 w-2 flex-shrink-0 animate-pulse rounded-full bg-purple-500 dark:bg-purple-400"
+                            className="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-purple-500 dark:bg-purple-400"
                           />
                         </Tooltip>
                       </>
                     ) : age && (
                       <>
-                        <span className="flex-shrink-0 text-muted-foreground/40">·</span>
+                        <span className="flex-shrink-0 text-foreground/25">·</span>
                         <time className="flex-shrink-0 tabular-nums" dateTime={conversation.lastActivity ?? undefined}>
                           {age}
                         </time>
@@ -318,7 +340,10 @@ export default function SidebarRecentConversations({
               </a>
 
               <SessionOptions
-                className="absolute inset-y-0 right-2"
+                className={cn(
+                  'airhelm-sb-row-tools absolute right-1.5 top-[4px]',
+                  sessionRename !== null && '!opacity-100',
+                )}
                 sessionId={conversation.sessionId}
                 sessionName={conversation.sessionTitle}
                 provider={conversation.provider}

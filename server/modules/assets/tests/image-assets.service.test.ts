@@ -10,8 +10,11 @@ import {
   buildStoredImageRecords,
   isAllowedImageMimeType,
   openReadableLocalImage,
+  openReadableLocalMedia,
+  readReadableLocalHtml,
   resolveAttachmentAssetFile,
   resolveImageAssetFile,
+  statReadableLocalMedia,
 } from '@/modules/assets/services/image-assets.service.js';
 
 const ASSETS_DIR = path.join(os.homedir(), '.cloudcli', 'assets');
@@ -107,6 +110,63 @@ test('openReadableLocalImage serves images under read-only roots and supports fi
 
     const missing = await openReadableLocalImage(path.join(dir, 'does-not-exist.png'));
     assert.equal(missing.status, 'missing');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('openReadableLocalMedia supports video/audio Range streaming and project-relative paths', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'airhelm-local-media-'));
+  const subDir = path.join(dir, 'media');
+  await fs.mkdir(subDir, { recursive: true });
+  const videoPath = path.join(subDir, 'demo clip.mp4');
+  const audioPath = path.join(subDir, 'voice.mp3');
+  const htmlPath = path.join(subDir, 'report.html');
+  const videoPayload = Buffer.from('0123456789abcdef', 'utf8');
+  await fs.writeFile(videoPath, videoPayload);
+  await fs.writeFile(audioPath, Buffer.from('ID3audio'));
+  await fs.writeFile(htmlPath, '<!doctype html><h1>Preview</h1>');
+
+  try {
+    const meta = await statReadableLocalMedia('./media/demo clip.mp4', { projectPath: dir });
+    assert.equal(meta.status, 'found');
+    assert.equal(meta.mediaKind, 'video');
+    assert.equal(meta.contentType, 'video/mp4');
+    assert.equal(meta.size, videoPayload.length);
+
+    const ranged = await openReadableLocalMedia('./media/demo clip.mp4', {
+      projectPath: dir,
+      rangeHeader: 'bytes=4-9',
+    });
+    assert.equal(ranged.status, 'found');
+    assert.deepEqual(ranged.range, { start: 4, end: 9, length: 6 });
+    const chunks: Buffer[] = [];
+    for await (const chunk of ranged.stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    assert.equal(Buffer.concat(chunks).toString('utf8'), '456789');
+
+    const badRange = await openReadableLocalMedia(videoPath, {
+      rangeHeader: 'bytes=999-1000',
+    });
+    assert.equal(badRange.status, 'unsatisfiable');
+
+    const audio = await openReadableLocalMedia(audioPath);
+    assert.equal(audio.status, 'found');
+    assert.equal(audio.mediaKind, 'audio');
+    audio.stream.destroy();
+
+    // HTML files must never stream as local media — they go through readReadableLocalHtml.
+    const rejectedHtml = await openReadableLocalMedia(htmlPath);
+    assert.equal(rejectedHtml.status, 'invalid');
+
+    const htmlDoc = await readReadableLocalHtml('./media/report.html', { projectPath: dir });
+    assert.equal(htmlDoc.status, 'found');
+    assert.equal(htmlDoc.fileName, 'report.html');
+    assert.match(htmlDoc.content, /<h1>Preview<\/h1>/);
+
+    const rejectedNonHtml = await readReadableLocalHtml(videoPath);
+    assert.equal(rejectedNonHtml.status, 'invalid');
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

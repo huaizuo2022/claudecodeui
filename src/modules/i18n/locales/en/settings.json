@@ -74,6 +74,7 @@
     },
     "darkMode": "Dark Mode",
     "showRawParameters": "Show raw parameters",
+    "hideToolActivity": "Collapse tool & thinking steps",
     "showThinking": "Show thinking",
     "sendByCtrlEnter": "Send by Ctrl+Enter",
     "voiceEnabled": "Voice (mic + read aloud)",

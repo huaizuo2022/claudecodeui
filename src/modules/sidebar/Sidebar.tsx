@@ -35,6 +35,8 @@ type SidebarProps = {
   settingsInitialTab: string;
   onCloseSettings: () => void;
   isMobile: boolean;
+  /** Forces the full sidebar content to render even while collapsed (used by the macOS hover Peek drawer). */
+  forceExpanded?: boolean;
 };
 
 type TaskMasterSidebarContext = {
@@ -62,6 +64,7 @@ function Sidebar({
   settingsInitialTab,
   onCloseSettings,
   isMobile,
+  forceExpanded = false,
 }: SidebarProps) {
   const { t } = useTranslation(['sidebar', 'common']);
   const { isPWA } = useDeviceSettings({ trackMobile: false });
@@ -282,7 +285,7 @@ function Sidebar({
         t={t}
       />
 
-      {isSidebarCollapsed ? (
+      {isSidebarCollapsed && !forceExpanded ? (
         <SidebarCollapsed
           onExpand={handleExpandSidebar}
           onShowSettings={onShowSettings}

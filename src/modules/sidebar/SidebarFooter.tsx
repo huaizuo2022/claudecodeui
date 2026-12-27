@@ -1,7 +1,7 @@
 import { Settings, ArrowUpCircle, AlertTriangle } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
-import { IS_PLATFORM } from '@/shared/utils';
+import { IS_PLATFORM, isAirhelmMacDesktop } from '@/shared/utils';
 import type { ReleaseInfo } from '@/shared/types';
 
 const GITHUB_REPO_URL = 'https://github.com/huaizuo2022/claudecodeui';
@@ -95,27 +95,27 @@ export default function SidebarFooter({
       )}
 
       {/* Community + Settings */}
-      <div className="nav-divider" />
+      <div className="border-t border-black/[0.06] dark:border-white/[0.07]" />
 
       {/* Desktop settings */}
       <div className="hidden px-2 py-1.5 md:block">
         <button
-          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+          className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-foreground/65 transition-colors hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/[0.06]"
           onClick={onShowSettings}
         >
-          <Settings className="h-3.5 w-3.5" />
-          <span className="text-sm">{t('actions.settings')}</span>
+          <Settings className="h-[15px] w-[15px] text-foreground/50" />
+          <span className="text-[13px] font-normal">{t('actions.settings')}</span>
         </button>
       </div>
 
-      {/* Desktop version brand line (OSS mode only) */}
-      {!IS_PLATFORM && (
-        <div className="hidden px-3 py-2 text-center md:block">
+      {/* Desktop version brand line (web OSS mode only — hidden in native macOS desktop sidebar) */}
+      {!IS_PLATFORM && !isAirhelmMacDesktop() && (
+        <div className="hidden px-3 pb-2 pt-0.5 text-center md:block">
           <a
             href={GITHUB_REPO_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[10px] text-muted-foreground/40 transition-colors hover:text-muted-foreground"
+            className="text-[10.5px] text-foreground/35 transition-colors hover:text-foreground/60"
           >
             Airhelm Bridge v{currentVersion} – {t('branding.openSource')}
           </a>

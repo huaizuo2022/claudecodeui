@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
@@ -17,6 +17,7 @@ import {
   useSidebarWidth,
 } from '@/shared/hooks/useSidebarWidth';
 import type { ProjectWorkspaceShellProps } from '@/shared/types';
+import { isAirhelmMacDesktop } from '@/shared/utils';
 
 /** Rendered by ProjectWorkspaceShell to host the sidebar module, docked on desktop and as a drawer on mobile. */
 function ProjectSidebarRegion({
@@ -29,10 +30,51 @@ function ProjectSidebarRegion({
   // width and the drag handle only apply while the full sidebar is on screen.
   const { sidebarVisible } = useUiPreferences();
   const isSidebarResizable = !isMobile && sidebarVisible;
+  const isMacDesktop = isAirhelmMacDesktop();
+  // Controls Kettu-style floating sidebar Peek drawer when hovering the left window edge while collapsed.
+  const [isPeekOpen, setIsPeekOpen] = useState(false);
+  const peekOpenTimerRef = useRef<number | null>(null);
+  const peekCloseTimerRef = useRef<number | null>(null);
   // Drag origin; null while no resize is in progress.
   const resizeOriginRef = useRef<{ pointerX: number; width: number } | null>(null);
   const resizeFrameRef = useRef<number | null>(null);
   const pendingWidthRef = useRef<number>(sidebarWidth);
+
+  const clearPeekTimers = useCallback(() => {
+    if (peekOpenTimerRef.current !== null) {
+      window.clearTimeout(peekOpenTimerRef.current);
+      peekOpenTimerRef.current = null;
+    }
+    if (peekCloseTimerRef.current !== null) {
+      window.clearTimeout(peekCloseTimerRef.current);
+      peekCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const handlePeekZoneEnter = useCallback(() => {
+    clearPeekTimers();
+    peekOpenTimerRef.current = window.setTimeout(() => {
+      peekOpenTimerRef.current = null;
+      setIsPeekOpen(true);
+    }, 160);
+  }, [clearPeekTimers]);
+
+  const handlePeekZoneLeave = useCallback(() => {
+    clearPeekTimers();
+    peekCloseTimerRef.current = window.setTimeout(() => {
+      peekCloseTimerRef.current = null;
+      setIsPeekOpen(false);
+    }, 200);
+  }, [clearPeekTimers]);
+
+  useEffect(() => {
+    if (sidebarVisible || isMobile) {
+      clearPeekTimers();
+      setIsPeekOpen(false);
+    }
+  }, [clearPeekTimers, isMobile, sidebarVisible]);
+
+  useEffect(() => () => clearPeekTimers(), [clearPeekTimers]);
 
   const handleBackdropClick = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -117,30 +159,55 @@ function ProjectSidebarRegion({
 
   if (!isMobile) {
     return (
-      <div
-        className="relative h-full flex-shrink-0 border-r border-border/50"
-        style={isSidebarResizable ? { width: sidebarWidth } : undefined}
-      >
-        <Sidebar {...sidebarSharedProps} />
-        {isSidebarResizable && (
+      <>
+        <div
+          className="airhelm-sidebar-region relative h-full flex-shrink-0 border-r border-black/[0.06] dark:border-white/[0.08]"
+          data-collapsed={!sidebarVisible ? 'true' : undefined}
+          style={isSidebarResizable ? { width: sidebarWidth } : undefined}
+        >
+          {/* On macOS collapsed mode, hide the 48px rail so traffic lights never collide;
+              the expand button moves into WorkspaceHeader and left-edge hover peeks the sidebar. */}
+          {sidebarVisible || !isMacDesktop ? (
+            <Sidebar {...sidebarSharedProps} />
+          ) : (
+            <div
+              className="fixed inset-y-0 left-0 z-40 w-2.5"
+              onPointerEnter={handlePeekZoneEnter}
+              onPointerLeave={handlePeekZoneLeave}
+              aria-hidden="true"
+            />
+          )}
+          {isSidebarResizable && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t('versionUpdate.ariaLabels.resizeSidebar')}
+              aria-valuenow={sidebarWidth}
+              aria-valuemin={SIDEBAR_WIDTH_MIN}
+              aria-valuemax={SIDEBAR_WIDTH_MAX}
+              tabIndex={0}
+              className="k-resizer !absolute inset-y-0 -right-1.5 !m-0"
+              onPointerDown={handleResizeStart}
+              onPointerMove={handleResizeMove}
+              onPointerUp={handleResizeEnd}
+              onPointerCancel={handleResizeEnd}
+              onDoubleClick={resetSidebarWidth}
+              onKeyDown={handleResizeKeyDown}
+            />
+          )}
+        </div>
+
+        {/* Kettu-style floating hover Peek overlay when collapsed on desktop */}
+        {!sidebarVisible && isPeekOpen && (
           <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t('versionUpdate.ariaLabels.resizeSidebar')}
-            aria-valuenow={sidebarWidth}
-            aria-valuemin={SIDEBAR_WIDTH_MIN}
-            aria-valuemax={SIDEBAR_WIDTH_MAX}
-            tabIndex={0}
-            className="absolute inset-y-0 -right-0.5 z-10 w-1 cursor-col-resize hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none"
-            onPointerDown={handleResizeStart}
-            onPointerMove={handleResizeMove}
-            onPointerUp={handleResizeEnd}
-            onPointerCancel={handleResizeEnd}
-            onDoubleClick={resetSidebarWidth}
-            onKeyDown={handleResizeKeyDown}
-          />
+            className="airhelm-sidebar-peek flex flex-col overflow-hidden"
+            onPointerEnter={clearPeekTimers}
+            onPointerLeave={handlePeekZoneLeave}
+          >
+            <Sidebar {...sidebarSharedProps} forceExpanded />
+          </div>
         )}
-      </div>
+      </>
     );
   }
 

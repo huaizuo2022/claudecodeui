@@ -45,6 +45,8 @@ type MessageComponentProps = {
    * along because the source is looked for among the replies before it.
    */
   onOpenQuoteSource?: (reference: QuoteReference, message: ChatMessage) => void;
+  /** True when rendered inside a grouped timeline rail (ToolGroupContainer). */
+  inRail?: boolean;
 };
 
 const COPY_HIDDEN_TOOL_NAMES = new Set(['Bash', 'Edit', 'Write', 'ApplyPatch']);
@@ -68,7 +70,7 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
  * Rendered by chat's ChatMessagesPane and ToolGroupContainer to draw one
  * transcript entry — user turn, assistant turn, or a tool call and its result.
  */
-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
+const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource, inRail = false }: MessageComponentProps) => {
   const { t } = useTranslation('chat');
   // A side question never groups with its neighbours: it is drawn as its own
   // tinted aside regardless of what came before or after it.
@@ -153,12 +155,12 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
               {isPendingAnswer ? (
                 <Shimmer>{t('sideQuestion.pending')}</Shimmer>
               ) : (
-                <Markdown className="prose prose-sm prose-gray max-w-none font-serif dark:prose-invert">
+                <Markdown className="prose prose-sm prose-gray max-w-none dark:prose-invert">
                   {formattedMessageContent}
                 </Markdown>
               )}
             </div>
-            <div className="mt-1 text-xs text-muted-foreground">{formattedTime}</div>
+            <div className="mt-1 text-[11px] text-foreground/40">{formattedTime}</div>
           </div>
         ) : (
           <div className={`${railClassName} rounded-t-lg pb-1.5 pt-2`}>
@@ -172,9 +174,9 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
             <div className="mt-1.5 flex justify-end">
               <div
                 dir="auto"
-                className="max-w-[85%] break-words rounded-2xl rounded-br-md border border-border bg-muted px-3 py-2 font-serif text-sm text-foreground shadow-sm dark:bg-gray-800"
+                className="max-w-[85%] break-words rounded-[14px] bg-black/[0.045] px-3.5 py-2 text-sm text-foreground dark:bg-white/[0.07]"
               >
-                <Markdown breaks className="prose prose-sm max-w-none font-serif dark:prose-invert">
+                <Markdown breaks className="prose prose-sm max-w-none dark:prose-invert">
                   {message.content}
                 </Markdown>
               </div>
@@ -189,12 +191,12 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
     <div
       ref={messageRef}
       data-message-timestamp={message.timestamp || undefined}
-      className={`chat-message ${message.type} ${isGrouped ? 'grouped' : ''} ${message.type === 'user' ? 'flex justify-end px-3 sm:px-0' : 'px-3 sm:px-0'}`}
+      className={`chat-message ${message.type} ${isGrouped ? 'grouped' : ''} ${message.type === 'user' ? 'flex justify-end px-3 sm:px-0' : inRail ? 'px-0' : 'px-3 sm:px-0'}`}
     >
       {message.type === 'user' ? (
-        /* User turn on the right: claude.ai-style attachment cards above the bubble */
-        <div className="flex w-full items-end space-x-0 sm:w-auto sm:max-w-[85%] sm:space-x-3 md:max-w-md lg:max-w-lg xl:max-w-xl">
-          <div className="flex min-w-0 flex-1 flex-col items-end gap-2 sm:flex-initial">
+        /* Kettu-style frameless right-aligned user capsule — no dated 'U' avatar, quiet hover meta below */
+        <div className="group/user flex w-full flex-col items-end sm:w-auto sm:max-w-[82%]">
+          <div className="flex min-w-0 max-w-full flex-col items-end gap-1.5">
             {message.images && message.images.length > 0 && (
               <ChatMessageImages
                 images={message.images}
@@ -205,24 +207,26 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
               <ChatMessageFiles files={message.files} />
             )}
             {userCopyContent.trim().length > 0 || (!message.images?.length && !message.files?.length) ? (
-              <div className="group max-w-full rounded-2xl rounded-br-md border border-border/60 bg-muted/60 px-3 py-2 text-foreground shadow-sm dark:bg-gray-800/60 sm:px-4">
-                <div dir="auto" className="break-words text-base">
-                  <Markdown
-                    breaks
-                    className="prose max-w-none dark:prose-invert"
-                    onQuoteClick={handleQuoteClick}
-                  >
-                    {message.content}
-                  </Markdown>
+              <>
+                <div className="max-w-full rounded-[14px] bg-black/[0.045] px-3.5 py-2 text-foreground dark:bg-white/[0.075]">
+                  <div dir="auto" className="break-words text-base leading-[1.55]">
+                    <Markdown
+                      breaks
+                      className="prose max-w-none dark:prose-invert"
+                      onQuoteClick={handleQuoteClick}
+                    >
+                      {message.content}
+                    </Markdown>
+                  </div>
                 </div>
-                <div className="mt-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">
+                <div className="k-touch-visible flex items-center justify-end gap-1 px-0.5 text-[11px] text-foreground/40 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/user:opacity-100">
                   {onEditMessage && message.transcriptAnchorId && (
                     <button
                       type="button"
                       onClick={() => onEditMessage(message)}
                       title={t('message.editAndResend')}
                       aria-label={t('message.editAndResend')}
-                      className="rounded p-1 opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100"
+                      className="rounded-md p-1 text-foreground/45 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
                     >
                       <PencilIcon className="h-3.5 w-3.5" />
                     </button>
@@ -233,7 +237,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                       onClick={() => onForkFromMessage(message)}
                       title={t('message.forkFromHere')}
                       aria-label={t('message.forkFromHere')}
-                      className="rounded p-1 opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100"
+                      className="rounded-md p-1 text-foreground/45 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
                     >
                       <GitBranchIcon className="h-3.5 w-3.5" />
                     </button>
@@ -241,21 +245,16 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                   {shouldShowUserCopyControl && (
                     <MessageCopyControl content={userCopyContent} messageType="user" />
                   )}
-                  <span>{formattedTime}</span>
+                  <span className="ml-0.5 tabular-nums">{formattedTime}</span>
                 </div>
-              </div>
+              </>
             ) : (
               /* Attachment-only turn: no text bubble, but the timestamp still shows */
-              <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
-                <span>{formattedTime}</span>
+              <div className="flex items-center justify-end gap-1 text-[11px] text-foreground/40">
+                <span className="tabular-nums">{formattedTime}</span>
               </div>
             )}
           </div>
-          {!isGrouped && (
-            <div className="hidden h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm text-white sm:flex">
-              U
-            </div>
-          )}
         </div>
       ) : message.contextCleared ? (
         /* Where the context was cleared: the model remembers nothing above this line */
@@ -305,37 +304,31 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
           </div>
         </div>
       ) : (
-        /* Claude/Error/Tool messages on the left */
-        <div className="w-full">
-          {!isGrouped && (
-            <div className="mb-2 flex items-center space-x-3">
+        /* Claude/Error/Tool messages on the left — Kettu minimal header & quiet hover action bar */
+        <div className="group/msg w-full">
+          {!isGrouped && message.type !== 'tool' && !message.isToolUse && (
+            <div className="mb-1.5 flex items-center gap-2">
               {message.type === 'error' ? (
-                <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-red-600 text-sm text-white">
+                <div className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-red-600 text-[11px] font-semibold text-white">
                   !
                 </div>
-              ) : message.type === 'tool' ? (
-                <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-gray-600 text-sm text-white dark:bg-gray-700">
-                  🔧
-                </div>
               ) : (
-                <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full p-1 text-sm text-foreground">
-                  <LLMProviderLogo provider={provider} className="h-full w-full" />
+                <div className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-foreground/80">
+                  <LLMProviderLogo provider={provider} className="h-4 w-4" />
                 </div>
               )}
-              <div className="text-sm font-medium text-gray-900 dark:text-white">
+              <div className="text-[12.5px] font-medium text-foreground/75">
                 {message.type === 'error'
                   ? t('messageTypes.error')
-                  : message.type === 'tool'
-                    ? t('messageTypes.tool')
-                    : (provider === 'cursor'
-                        ? t('messageTypes.cursor')
-                        : provider === 'codex'
-                          ? t('messageTypes.codex')
-                          : provider === 'opencode'
-                              ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
-                              : provider === 'antigravity'
-                                ? t('messageTypes.antigravity', { defaultValue: 'Antigravity' })
-                                : t('messageTypes.claude'))}
+                  : (provider === 'cursor'
+                      ? t('messageTypes.cursor')
+                      : provider === 'codex'
+                        ? t('messageTypes.codex')
+                        : provider === 'opencode'
+                            ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
+                            : provider === 'antigravity'
+                              ? t('messageTypes.antigravity', { defaultValue: 'Antigravity' })
+                              : t('messageTypes.claude'))}
               </div>
             </div>
           )}
@@ -430,15 +423,20 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                 )}
               </>
             ) : message.isThinking ? (
-              /* Thinking messages — Reasoning component (ai-elements pattern) */
-              <Reasoning defaultOpen={isExporting}>
+              /* Thinking messages — pass raw content for live semantic heading & Kettu rail/clamp UX */
+              <Reasoning
+                isStreaming={Boolean(message.isStreaming)}
+                defaultOpen={isExporting || Boolean(message.isStreaming)}
+                content={String(message.content || '')}
+                inRail={inRail}
+              >
                 <ReasoningTrigger />
                 <ReasoningContent>
                   <Markdown className="prose prose-gray max-w-none dark:prose-invert">
                     {message.content}
                   </Markdown>
                   {!isExporting && (
-                    <div className="mt-3 flex items-center text-[11px]">
+                    <div className="mt-2 flex items-center text-[11px]">
                       <MessageCopyControl content={String(message.content || '')} messageType="assistant" />
                     </div>
                   )}
@@ -451,7 +449,13 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                 ) : null}
                 {/* Reasoning accordion */}
                 {showThinking && message.reasoning && (
-                  <Reasoning className="mb-3" defaultOpen={false}>
+                  <Reasoning
+                    className="mb-3"
+                    isStreaming={Boolean(message.isStreaming && !message.content)}
+                    defaultOpen={false}
+                    content={String(message.reasoning || '')}
+                    inRail={inRail}
+                  >
                     <ReasoningTrigger />
                     <ReasoningContent>
                       <div className="whitespace-pre-wrap">
@@ -501,7 +505,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                     <StreamingMarkdown
                       content={content}
                       isStreaming={Boolean(message.isStreaming)}
-                      className="prose prose-gray max-w-none dark:prose-invert"
+                      className={`prose prose-gray max-w-none dark:prose-invert${message.isStreaming ? ' k-streaming-prose' : ''}`}
                     />
                   ) : (
                     <div className="whitespace-pre-wrap">
@@ -518,8 +522,8 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
               <MemoryCitations citations={message.memoryCitations} />
             )}
 
-            {(shouldShowAssistantCopyControl || !isGrouped) && (
-              <div className="mt-1 flex w-full items-center gap-2 text-[11px] text-gray-400 dark:text-gray-500">
+            {(shouldShowAssistantCopyControl || (!isGrouped && !message.isToolUse && message.type !== 'tool')) && (
+              <div className="k-touch-visible mt-1.5 flex w-full items-center gap-1.5 text-[11.5px] text-foreground/40 opacity-55 transition-opacity duration-200 focus-within:opacity-100 group-hover/msg:opacity-100">
                 {shouldShowAssistantCopyControl && (
                   <MessageCopyControl content={assistantCopyContent} messageType="assistant" />
                 )}
@@ -531,7 +535,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                     copy and speak it is not gated on the copy control, and an
                     exported transcript keeps it wherever the footer renders. */}
                 <MessageModelLabel model={message.model} />
-                {!isGrouped && <span>{formattedTime}</span>}
+                {!isGrouped && <span className="tabular-nums">{formattedTime}</span>}
               </div>
             )}
           </div>

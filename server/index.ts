@@ -9,6 +9,7 @@ import http from 'http';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 
+import { DEFAULT_RELAY_URL } from '@/shared/index.js';
 import { AppError, findApplicationRoot, getModuleDirectory, IS_PLATFORM, terminalTextStyles } from '@/shared/utils.js';
 import {
     closeSessionsWatcher,
@@ -16,7 +17,7 @@ import {
     providerRuntimeService,
     reapOrphanedOpenCodeServers,
 } from '@/modules/providers/index.js';
-import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
+import { chatRunRegistry, createWebSocketServer, registerRuntimeOptionsEnricher } from '@/modules/websocket/index.js';
 
 import { getConnectableHost } from '../shared/networkHosts.js';
 
@@ -26,15 +27,16 @@ import {
     authenticateWebSocket,
     authRoutes,
     createPairingCode,
+    getLocalBootstrapToken,
     validateApiKey,
 } from './modules/auth/index.js';
 import {
     createE2eeKeyStore,
     createE2eeRoutes,
     createE2eeWebSocketHandler,
+    createRelayControlRoutes,
+    createRelayManagerService,
     formatPairingTerminalBlock,
-    startRelayTunnel,
-    type RelayTunnelHandle,
 } from './modules/relay/index.js';
 import { taskmasterRoutes } from './modules/taskmaster/index.js';
 import { commandsRoutes } from './modules/commands/index.js';
@@ -51,6 +53,7 @@ import {
     stopAllPlugins,
 } from './modules/plugins/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
+import { botMcpRoutes, botMcpService, botsRoutes, botsService } from './modules/bots/index.js';
 import { createDefaultUsageRoutes } from './modules/usage/index.js';
 import { voiceRoutes } from './modules/voice/index.js';
 import {
@@ -186,6 +189,29 @@ app.get('/health', (req, res) => {
     });
 });
 
+const resolveLanUrl = (port: number | string): string => {
+    const interfaces = os.networkInterfaces();
+    for (const entries of Object.values(interfaces)) {
+        if (!entries) continue;
+        for (const entry of entries) {
+            if (entry.family === 'IPv4' && !entry.internal) {
+                return `http://${entry.address}:${port}`;
+            }
+        }
+    }
+    return `http://${getConnectableHost(process.env.HOST || '0.0.0.0')}:${port}`;
+};
+
+const relayManager = createRelayManagerService({
+    getLocalPort: getBoundServerPort,
+    getLanUrl: () => resolveLanUrl(getBoundServerPort()),
+    createPairingCode,
+    keyStore: e2eeKeyStore,
+    defaultRelayUrl: process.env.AIRHELM_RELAY_URL || DEFAULT_RELAY_URL,
+    relayToken: process.env.AIRHELM_RELAY_TOKEN || undefined,
+    tunnelId: process.env.AIRHELM_TUNNEL_ID || undefined,
+});
+
 // End-to-end encrypted RPC gateway (decrypts locally and forwards to loopback /api/*,
 // where validateApiKey and authenticateToken still run on the inner request).
 app.use('/api/e2ee', createE2eeRoutes({
@@ -193,11 +219,22 @@ app.use('/api/e2ee', createE2eeRoutes({
     getLocalPort: getBoundServerPort,
 }));
 
+// Built-in loopback-only Streamable HTTP MCP server for Airhelm Bots (token-protected).
+botsService.configureRuntime({
+    getServerBaseUrl: () => `http://127.0.0.1:${getBoundServerPort()}`,
+    getMcpToken: () => botMcpService.getBearerToken(),
+});
+registerRuntimeOptionsEnricher((ctx) => botsService.enrichRuntimeOptions(ctx));
+app.use('/mcp/bot', botMcpRoutes);
+
 // Optional API key validation (if configured)
 app.use('/api', validateApiKey);
 
 // Authentication routes (public)
 app.use('/api/auth', parsePublicBody, authRoutes);
+
+// On-demand mobile QR pairing & outbound relay tunnel control (protected)
+app.use('/api/relay', authenticateToken, parseAuthenticatedBody, createRelayControlRoutes(relayManager));
 
 // File Tree API Routes (protected)
 app.use('/api/file-tree', authenticateToken, parseAuthenticatedBody, fileTreeRoutes);
@@ -242,6 +279,7 @@ app.use('/api/browser-use', authenticateToken, parseAuthenticatedBody, browserUs
 // Unified provider MCP routes (protected)
 app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);
 app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, scheduledMessagesRoutes);
+app.use('/api/bots', authenticateToken, parseAuthenticatedBody, botsRoutes);
 
 // Agent API Routes (uses API key authentication)
 app.use('/api/agent', parsePublicBody, agentRoutes);
@@ -251,6 +289,20 @@ app.use('/api/usage', authenticateToken, parseAuthenticatedBody, createDefaultUs
 
 // Serve public files (like api-docs.html)
 app.use(express.static(path.join(APP_ROOT, 'public')));
+
+// Serve standalone Kettu-style desktop renderer at /desktop when built.
+const DESKTOP_DIST_DIR = path.join(APP_ROOT, 'dist-desktop');
+app.use('/desktop', express.static(DESKTOP_DIST_DIR, {
+    setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+        } else if (filePath.match(/\.(js|css|woff2?|ttf|eot|svg|png|jpg|jpeg|gif|ico)$/)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+    }
+}));
 
 // Static files served after API routes
 // Add cache control: HTML files should not be cached, but assets can be cached
@@ -274,6 +326,21 @@ app.use(express.static(path.join(APP_ROOT, 'dist'), {
 
 // Chat uploads live under /api/assets (server/modules/assets), which stores
 // images and general files in the global ~/.cloudcli/assets folder.
+
+// Serve standalone desktop renderer SPA routes under /desktop
+app.get(['/desktop', '/desktop/*'], (req, res) => {
+    if (path.extname(req.path)) {
+        return res.status(404).send('Not found');
+    }
+    const desktopIndexPath = path.join(DESKTOP_DIST_DIR, 'index.html');
+    if (fs.existsSync(desktopIndexPath)) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        return res.sendFile(desktopIndexPath);
+    }
+    return res.redirect('/');
+});
 
 // Serve React app for all other routes (excluding static files)
 app.get('*', (req, res) => {
@@ -363,13 +430,18 @@ async function writeLocalServerMarker() {
         host: HOST,
         port: Number.parseInt(String(SERVER_PORT), 10),
         url: `http://${DISPLAY_HOST}:${SERVER_PORT}`,
+        localToken: getLocalBootstrapToken(),
         installMode,
         appRoot: APP_ROOT,
         updatedAt: new Date().toISOString(),
     };
 
     await fsPromises.mkdir(path.dirname(LOCAL_SERVER_MARKER_PATH), { recursive: true });
-    await fsPromises.writeFile(LOCAL_SERVER_MARKER_PATH, JSON.stringify(marker, null, 2), 'utf8');
+    await fsPromises.writeFile(LOCAL_SERVER_MARKER_PATH, JSON.stringify(marker, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+    });
+    await fsPromises.chmod(LOCAL_SERVER_MARKER_PATH, 0o600).catch(() => undefined);
 }
 
 async function removeLocalServerMarker() {
@@ -412,21 +484,6 @@ async function startServer() {
         }
 
         console.log(`${terminalTextStyles.info('[INFO]')} To run in development mode with hot-module replacement, go to http://${DISPLAY_HOST}:${VITE_PORT}`);
-   
-        let activeRelayTunnel: RelayTunnelHandle | null = null;
-
-        const resolveLanUrl = (port: number | string): string => {
-            const interfaces = os.networkInterfaces();
-            for (const entries of Object.values(interfaces)) {
-                if (!entries) continue;
-                for (const entry of entries) {
-                    if (entry.family === 'IPv4' && !entry.internal) {
-                        return `http://${entry.address}:${port}`;
-                    }
-                }
-            }
-            return `http://${DISPLAY_HOST}:${port}`;
-        };
 
         server.listen(SERVER_PORT, HOST, async () => {
             const appInstallPath = APP_ROOT;
@@ -445,12 +502,11 @@ async function startServer() {
             console.log('');
 
             if (process.env.AIRHELM_RELAY === '1') {
-                const relayUrl = process.env.AIRHELM_RELAY_URL || 'wss://relay.huaizuo2029.cn';
+                const relayUrl = process.env.AIRHELM_RELAY_URL || DEFAULT_RELAY_URL;
                 let printedQrForTunnelId: string | null = null;
                 console.log(`${terminalTextStyles.info('[Relay]')} Connecting to ${relayUrl}...`);
-                activeRelayTunnel = startRelayTunnel({
+                void relayManager.startRelay({
                     relayUrl,
-                    localPort: Number(SERVER_PORT),
                     relayToken: process.env.AIRHELM_RELAY_TOKEN || undefined,
                     tunnelId: process.env.AIRHELM_TUNNEL_ID || undefined,
                     onReady: (info) => {
@@ -476,6 +532,8 @@ async function startServer() {
                     onError: (error) => {
                         console.warn(`${terminalTextStyles.warn('[Relay]')} Error: ${error.message}`);
                     },
+                }).catch((error: unknown) => {
+                    console.warn(`${terminalTextStyles.warn('[Relay]')} Startup failed: ${getErrorMessage(error)}`);
                 });
             } else if (process.env.AIRHELM_PAIR === '1') {
                 const lanUrl = resolveLanUrl(SERVER_PORT);
@@ -521,12 +579,10 @@ async function startServer() {
         // Clean up plugin processes and relay tunnel on shutdown
         const shutdownRuntimeServices = async () => {
             e2eeWsHandler.close();
-            if (activeRelayTunnel) {
-                try {
-                    await activeRelayTunnel.stop();
-                } catch (err) {
-                    console.error('[Relay] Error stopping relay tunnel during shutdown:', getErrorMessage(err));
-                }
+            try {
+                await relayManager.stopRelay();
+            } catch (err) {
+                console.error('[Relay] Error stopping relay tunnel during shutdown:', getErrorMessage(err));
             }
             try {
                 await browserUseService.stopAllSessions();

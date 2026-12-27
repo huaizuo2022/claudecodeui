@@ -30,6 +30,8 @@ export type UserPreferences = {
   uiPreferences: unknown;
   selectedProvider: string;
   conversationTitleFilter: unknown;
+  chatFontSize: number;
+  uiZoom: number;
 };
 
 export type UserPreferenceKey = keyof UserPreferences;
@@ -71,6 +73,8 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   uiPreferences: 'uiPreferences',
   selectedProvider: 'selected-provider',
   conversationTitleFilter: '',
+  chatFontSize: '',
+  uiZoom: '',
 };
 
 const PREFERENCE_KEYS = Object.keys(LEGACY_STORAGE_KEYS) as UserPreferenceKey[];

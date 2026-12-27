@@ -105,9 +105,9 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, 
         aria-expanded={isOpen}
         aria-label={triggerLabel}
         title={triggerLabel}
-        className="h-10 w-10 shrink-0 rounded-lg"
+        className="h-7 w-7 shrink-0 rounded-full bg-foreground text-background shadow-none hover:bg-foreground/85 active:scale-[0.94]"
       >
-        <ChevronUpIcon className="h-5 w-5" />
+        <ChevronUpIcon className="h-4 w-4" />
       </Button>
 
       {isOpen && anchor && createPortal(

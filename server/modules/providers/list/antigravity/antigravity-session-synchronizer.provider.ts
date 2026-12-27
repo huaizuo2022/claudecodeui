@@ -43,8 +43,67 @@ type ConversationSummaryRow = {
 
 const UUID_LIKE_PATTERN = /^[a-zA-Z0-9._-]{8,120}$/;
 const SUMMARY_DB_FILENAME = 'conversation_summaries.db';
-const SUMMARY_DB_BUSY_TIMEOUT_MS = 2_000;
+const SUMMARY_DB_WAL_FILENAME = 'conversation_summaries.db-wal';
+// Fail fast instead of blocking the Node.js event loop synchronously while
+// Antigravity holds a write lock; the watcher will re-sync on the next event.
+const SUMMARY_DB_BUSY_TIMEOUT_MS = 0;
 const FALLBACK_SESSION_NAME = 'Untitled Antigravity Session';
+
+function isSummaryDbPath(filePath: string, homeDir: string): boolean {
+  const resolvedFile = path.resolve(filePath);
+  const resolvedHome = path.resolve(homeDir);
+  return (
+    resolvedFile === path.join(resolvedHome, SUMMARY_DB_FILENAME)
+    || resolvedFile === path.join(resolvedHome, SUMMARY_DB_WAL_FILENAME)
+  );
+}
+
+function resolveTranscriptFileForSession(homeDir: string, sessionId: string): string | null {
+  const logsDir = path.join(homeDir, 'brain', sessionId, '.system_generated', 'logs');
+  const fullPath = path.join(logsDir, 'transcript_full.jsonl');
+  if (fsSync.existsSync(fullPath)) {
+    return fullPath;
+  }
+  const compactPath = path.join(logsDir, 'transcript.jsonl');
+  if (fsSync.existsSync(compactPath)) {
+    return compactPath;
+  }
+  return null;
+}
+
+function shouldAdoptAntigravitySummaryTitle(
+  existing: ReturnType<typeof sessionsDb.getSessionById>,
+  normalizedSummaryTitle: string,
+  summaryUpdatedAt?: string,
+): boolean {
+  if (!normalizedSummaryTitle || isUntitledSessionName(normalizedSummaryTitle)) {
+    return false;
+  }
+  if (!existing) {
+    return true;
+  }
+  const existingName = existing.custom_name;
+  if (!existingName || isUntitledSessionName(existingName)) {
+    return true;
+  }
+  if (existingName === normalizedSummaryTitle) {
+    return false;
+  }
+  // If we previously recorded the provider title and it changed in Antigravity,
+  // adopt the new title immediately (same baseline reconciliation as Claude).
+  if (existing.provider_title) {
+    return existing.provider_title !== normalizedSummaryTitle;
+  }
+  // Legacy rows without `provider_title`: if the user never renamed the row in
+  // Airhelm, or Antigravity's metadata timestamp is newer than Airhelm's rename,
+  // adopt Antigravity's title.
+  const localRenameMs = parseTimestampMillis(existing.custom_name_updated_at);
+  if (localRenameMs <= 0) {
+    return true;
+  }
+  const summaryMs = parseTimestampMillis(summaryUpdatedAt);
+  return summaryMs > localRenameMs;
+}
 
 function parseWorkspaceUri(candidate: unknown): string | undefined {
   const raw = readOptionalString(candidate);
@@ -177,7 +236,9 @@ function readConversationSummaryLookup(homeDir: string): Map<string, SummaryMeta
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.warn('[AntigravityProvider] Failed to read conversation_summaries.db:', message);
+    if (!message.includes('SQLITE_BUSY') && !message.includes('database is locked')) {
+      console.warn('[AntigravityProvider] Failed to read conversation_summaries.db:', message);
+    }
   } finally {
     db?.close();
   }
@@ -207,7 +268,9 @@ function readConversationSummaryById(homeDir: string, sessionId: string): Summar
     return row ? toSummaryMetadata(row) : undefined;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.warn('[AntigravityProvider] Failed to query conversation_summaries.db:', message);
+    if (!message.includes('SQLITE_BUSY') && !message.includes('database is locked')) {
+      console.warn('[AntigravityProvider] Failed to query conversation_summaries.db:', message);
+    }
     return undefined;
   } finally {
     db?.close();
@@ -309,6 +372,7 @@ function normalizeHomeDirs(homeDirs: string | string[]): string[] {
 export class AntigravitySessionSynchronizer implements IProviderSessionSynchronizer {
   private readonly provider = 'antigravity' as const;
   private readonly homeDirs: string[];
+  private readonly lastSummarySignatureByHome = new Map<string, Map<string, string>>();
 
   constructor(homeDirs: string | string[] = getAntigravityHomeDirs()) {
     this.homeDirs = normalizeHomeDirs(homeDirs);
@@ -329,6 +393,14 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
 
       const summaryLookup = readConversationSummaryLookup(homeDir);
       const historyLookup = await readHistoryLookup(homeDir);
+      const seededSignatures = new Map<string, string>();
+      for (const [conversationId, summaryMeta] of summaryLookup) {
+        seededSignatures.set(
+          conversationId,
+          `${summaryMeta.isSubagent ? '1' : '0'}\0${summaryMeta.title ?? ''}\0${summaryMeta.workspace ?? ''}\0${summaryMeta.lastModifiedAt ?? ''}`,
+        );
+      }
+      this.lastSummarySignatureByHome.set(homeDir, seededSignatures);
 
       for (const [conversationId, summaryMeta] of summaryLookup) {
         if (summaryMeta.isSubagent) {
@@ -346,15 +418,7 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
           continue;
         }
 
-        const logsDir = path.join(brainDir, entry.name, '.system_generated', 'logs');
-        const fullPath = path.join(logsDir, 'transcript_full.jsonl');
-        const compactPath = path.join(logsDir, 'transcript.jsonl');
-        const transcriptPath = fsSync.existsSync(fullPath)
-          ? fullPath
-          : fsSync.existsSync(compactPath)
-            ? compactPath
-            : null;
-
+        const transcriptPath = resolveTranscriptFileForSession(homeDir, entry.name);
         if (!transcriptPath) {
           continue;
         }
@@ -363,9 +427,18 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
           ?? sessionsDb.getSessionById(entry.name);
         const timestamps = await readFileTimestamps(transcriptPath);
         const effectiveUpdatedAt = pickLatestIsoTimestamp(timestamps.updatedAt, summaryMeta?.lastModifiedAt);
+        const normalizedSummaryTitle = summaryMeta?.title
+          ? normalizeSessionName(summaryMeta.title, FALLBACK_SESSION_NAME)
+          : '';
+        const titleChanged = shouldAdoptAntigravitySummaryTitle(
+          existing,
+          normalizedSummaryTitle,
+          summaryMeta?.lastModifiedAt,
+        );
         // Skip unchanged already-indexed sessions (including archived rows),
-        // while still backfilling newly-discovered sessions whose mtime predates `since`.
-        if (existing && since && effectiveUpdatedAt && new Date(effectiveUpdatedAt) < since) {
+        // while still syncing sessions whose Antigravity title changed or whose
+        // mtime is newer than `since`.
+        if (existing && !titleChanged && since && effectiveUpdatedAt && new Date(effectiveUpdatedAt) < since) {
           seenSessionIds.add(entry.name);
           continue;
         }
@@ -389,6 +462,20 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
   }
 
   async synchronizeFile(filePath: string): Promise<string | null> {
+    const batch = await this.synchronizeFileBatch(filePath);
+    return batch[0] ?? null;
+  }
+
+  async synchronizeFileBatch(filePath: string): Promise<string[]> {
+    // 1. Handle Antigravity's conversation_summaries.db (or -wal) changing:
+    //    renames, workspace updates, subagent flags, and metadata updates live here.
+    for (const homeDir of this.homeDirs) {
+      if (isSummaryDbPath(filePath, homeDir)) {
+        return this.synchronizeSummaryDb(homeDir);
+      }
+    }
+
+    // 2. Handle individual brain/<id>/.system_generated/logs/transcript*.jsonl updates.
     let matchedHomeDir: string | null = null;
     let sessionId: string | null = null;
 
@@ -402,21 +489,21 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
     }
 
     if (!matchedHomeDir || !sessionId) {
-      return null;
+      return [];
     }
 
     // Prefer transcript_full.jsonl when both files exist to avoid double-indexing the compact mirror.
     if (path.basename(filePath) === 'transcript.jsonl') {
       const fullPath = path.join(path.dirname(filePath), 'transcript_full.jsonl');
       if (fsSync.existsSync(fullPath)) {
-        return null;
+        return [];
       }
     }
 
     const summaryMeta = readConversationSummaryById(matchedHomeDir, sessionId);
     if (summaryMeta?.isSubagent) {
       this.pruneIndexedSubagent(sessionId);
-      return null;
+      return [];
     }
 
     const historyMeta = summaryMeta?.workspace
@@ -425,7 +512,78 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
     const existing = sessionsDb.getSessionByProviderSessionId(sessionId)
       ?? sessionsDb.getSessionById(sessionId);
     const timestamps = await readFileTimestamps(filePath);
-    return this.upsertTranscript(sessionId, filePath, summaryMeta, historyMeta, timestamps, existing);
+    const synced = await this.upsertTranscript(sessionId, filePath, summaryMeta, historyMeta, timestamps, existing);
+    return synced ? [synced] : [];
+  }
+
+  private async synchronizeSummaryDb(homeDir: string): Promise<string[]> {
+    const summaryLookup = readConversationSummaryLookup(homeDir);
+    if (summaryLookup.size === 0) {
+      return [];
+    }
+
+    const previousSignatures = this.lastSummarySignatureByHome.get(homeDir);
+    const nextSignatures = new Map<string, string>();
+    const changedIds: string[] = [];
+
+    for (const [conversationId, summaryMeta] of summaryLookup) {
+      const signature = `${summaryMeta.isSubagent ? '1' : '0'}\0${summaryMeta.title ?? ''}\0${summaryMeta.workspace ?? ''}\0${summaryMeta.lastModifiedAt ?? ''}`;
+      nextSignatures.set(conversationId, signature);
+
+      // Fast path: skip rows unchanged since the last summary DB pass so a
+      // 1,700+ row database never triggers thousands of disk/SQLite lookups on
+      // every WAL flush.
+      if (previousSignatures && previousSignatures.get(conversationId) === signature) {
+        continue;
+      }
+
+      if (summaryMeta.isSubagent) {
+        this.pruneIndexedSubagent(conversationId);
+        continue;
+      }
+
+      const transcriptPath = resolveTranscriptFileForSession(homeDir, conversationId);
+      if (!transcriptPath) {
+        continue;
+      }
+
+      const existing = sessionsDb.getSessionByProviderSessionId(conversationId)
+        ?? sessionsDb.getSessionById(conversationId);
+      const normalizedSummaryTitle = summaryMeta.title
+        ? normalizeSessionName(summaryMeta.title, FALLBACK_SESSION_NAME)
+        : '';
+      const titleChanged = shouldAdoptAntigravitySummaryTitle(
+        existing,
+        normalizedSummaryTitle,
+        summaryMeta.lastModifiedAt,
+      );
+      const workspaceChanged = Boolean(
+        summaryMeta.workspace && existing && existing.project_path !== summaryMeta.workspace,
+      );
+      const existingUpdatedMs = parseTimestampMillis(existing?.updated_at);
+      const summaryUpdatedMs = parseTimestampMillis(summaryMeta.lastModifiedAt);
+      const timestampAdvanced = summaryUpdatedMs > existingUpdatedMs + 1_000;
+
+      if (existing && !titleChanged && !workspaceChanged && !timestampAdvanced) {
+        continue;
+      }
+
+      const timestamps = await readFileTimestamps(transcriptPath);
+      const synced = await this.upsertTranscript(
+        conversationId,
+        transcriptPath,
+        summaryMeta,
+        undefined,
+        timestamps,
+        existing,
+      );
+      if (synced) {
+        changedIds.push(synced);
+      }
+    }
+
+    this.lastSummarySignatureByHome.set(homeDir, nextSignatures);
+    return changedIds;
   }
 
   private pruneIndexedSubagent(sessionId: string): void {
@@ -455,9 +613,20 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
       return null;
     }
 
+    const normalizedSummaryTitle = summaryMeta?.title
+      ? normalizeSessionName(summaryMeta.title, FALLBACK_SESSION_NAME)
+      : '';
+    const adoptSummaryTitle = shouldAdoptAntigravitySummaryTitle(
+      existing,
+      normalizedSummaryTitle,
+      summaryMeta?.lastModifiedAt,
+    );
+
     const existingName = existing?.custom_name;
     let sessionName: string;
-    if (existingName && !isUntitledSessionName(existingName)) {
+    if (adoptSummaryTitle) {
+      sessionName = normalizedSummaryTitle;
+    } else if (existingName && !isUntitledSessionName(existingName)) {
       sessionName = existingName;
     } else {
       const rawTitle = summaryMeta?.title
@@ -468,7 +637,7 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
     }
 
     const effectiveUpdatedAt = pickLatestIsoTimestamp(timestamps.updatedAt, summaryMeta?.lastModifiedAt);
-    return sessionsDb.createSession(
+    const sessionRowId = sessionsDb.createSession(
       sessionId,
       this.provider,
       projectPath,
@@ -477,5 +646,20 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
       effectiveUpdatedAt,
       transcriptPath,
     );
+
+    if (normalizedSummaryTitle && !isUntitledSessionName(normalizedSummaryTitle)) {
+      if (adoptSummaryTitle && existing && existing.custom_name !== normalizedSummaryTitle) {
+        sessionsDb.updateSessionCustomName(
+          sessionRowId,
+          normalizedSummaryTitle,
+          summaryMeta?.lastModifiedAt ?? effectiveUpdatedAt ?? new Date().toISOString(),
+        );
+      }
+      if (existing?.provider_title !== normalizedSummaryTitle) {
+        sessionsDb.updateSessionProviderTitle(sessionRowId, normalizedSummaryTitle);
+      }
+    }
+
+    return sessionRowId;
   }
 }

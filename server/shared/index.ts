@@ -43,3 +43,6 @@ export type { BedrockFoundationModel, BedrockInferenceProfile, BedrockTarget } f
 
 // Assets uses read-only root and workspace containment checks when serving local inline images.
 export { resolvePathUnderRoots, resolveReadOnlyRootPath, WORKSPACES_ROOT } from './utils.js';
+
+// Server bootstrap, Relay, and CLI share the default Airhelm Relay endpoint.
+export { DEFAULT_RELAY_URL } from './utils.js';

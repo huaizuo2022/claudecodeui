@@ -161,3 +161,40 @@ test('pairWithCode enforces brute-force rate limiting after repeated invalid att
     (error: unknown) => error instanceof AppError && error.code === 'AUTH_PAIR_RATE_LIMITED',
   );
 });
+
+test('exchangeLocalToken signs in the local owner and rejects invalid tokens', async () => {
+  let hasUser = false;
+  let createdUsername = '';
+  const service = createAuthService(createDependencies({
+    users: {
+      hasUsers: () => hasUser,
+      createUser: (username, passwordHash) => {
+        hasUser = true;
+        createdUsername = username;
+        return { id: 1, username, password_hash: passwordHash };
+      },
+      getUserByUsername: () => undefined,
+      getFirstUser: () => (hasUser ? { id: 1, username: createdUsername } : undefined),
+      updateLastLogin: () => undefined,
+    },
+  }));
+
+  await assert.rejects(
+    service.exchangeLocalToken('wrong-token'),
+    (error: unknown) => error instanceof AppError && error.code === 'AUTH_LOCAL_TOKEN_INVALID',
+  );
+
+  const localToken = service.getLocalBootstrapToken();
+  assert.equal(localToken.length, 64);
+
+  const first = await service.exchangeLocalToken(localToken);
+  assert.equal(first.success, true);
+  assert.equal(first.user.username, 'owner');
+  assert.equal(first.token, 'signed-token');
+
+  // Local bootstrap token stays valid for the lifetime of the Bridge process
+  // so the desktop client can reconnect seamlessly.
+  const second = await service.exchangeLocalToken(localToken);
+  assert.equal(second.success, true);
+  assert.equal(second.user.username, 'owner');
+});
