@@ -1,6 +1,6 @@
 import { Composer, type ComposerAttachment } from '@desktop/components/Composer';
 import { ProviderBadge } from '@desktop/components/ProviderBadge';
-import { formatRelativeAge } from '@desktop/lib/prefs';
+import { formatRelativeAge, PROVIDER_META } from '@desktop/lib/prefs';
 import type {
   ConversationItem,
   ProjectRecord,
@@ -8,6 +8,12 @@ import type {
   ProviderId,
   ProviderModelOption,
 } from '@desktop/lib/types';
+
+const START_PROVIDERS: ProviderId[] = ['claude', 'codex', 'antigravity', 'cursor', 'opencode'];
+
+function startProviderLabel(provider: ProviderId): string {
+  return provider === 'claude' ? 'Claude' : PROVIDER_META[provider].name;
+}
 
 function greetingByHour(): string {
   const h = new Date().getHours();
@@ -78,8 +84,28 @@ export function StartScreen({
   return (
     <div className="k-start">
       <div className="k-start__inner">
-        <div className="k-start__hero" style={{ marginBottom: 4 }}>
+        <div className="k-start__hero">
           <h1 className="k-start__title">{greetingByHour()}</h1>
+          <div className="k-start-providers" role="radiogroup" aria-label="选择智能体引擎">
+            {START_PROVIDERS.map((p) => {
+              const active = p === provider;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className="k-start-providers__btn"
+                  data-active={active ? 'true' : undefined}
+                  title={`使用 ${PROVIDER_META[p].name} 开始新对话`}
+                  onClick={() => onProviderChange(p)}
+                >
+                  <ProviderBadge provider={p} size={15} />
+                  <span>{startProviderLabel(p)}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <Composer

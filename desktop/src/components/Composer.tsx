@@ -230,6 +230,61 @@ function isUploadableImageMime(file: File): boolean {
   );
 }
 
+type PopoverLayout = {
+  direction: 'up' | 'down';
+  maxHeight: number;
+};
+
+const POPOVER_GAP_PX = 8;
+const POPOVER_EDGE_MARGIN_PX = 12;
+const POPOVER_MAX_HEIGHT_PX = 440;
+const POPOVER_MIN_HEIGHT_PX = 160;
+
+/**
+ * Measures available space above and below an anchor relative to its nearest
+ * clipping/scrollable container (such as `.k-start` or `.k-main`) intersected
+ * with the viewport, so popovers automatically flip downward on StartScreen
+ * instead of clipping above the topbar.
+ */
+function computePopoverLayout(anchorEl: HTMLElement | null, preferredHeight: number): PopoverLayout {
+  if (!anchorEl || typeof window === 'undefined') {
+    return { direction: 'up', maxHeight: 380 };
+  }
+
+  let clipTop = 0;
+  let clipBottom = window.innerHeight;
+  let parent = anchorEl.parentElement;
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    const style = window.getComputedStyle(parent);
+    if (/(auto|scroll|hidden|clip)/.test(style.overflowY)) {
+      const parentRect = parent.getBoundingClientRect();
+      clipTop = Math.max(clipTop, parentRect.top);
+      clipBottom = Math.min(clipBottom, parentRect.bottom);
+    }
+    parent = parent.parentElement;
+  }
+
+  const rect = anchorEl.getBoundingClientRect();
+  const spaceAbove = rect.top - clipTop - POPOVER_GAP_PX - POPOVER_EDGE_MARGIN_PX;
+  const spaceBelow = clipBottom - rect.bottom - POPOVER_GAP_PX - POPOVER_EDGE_MARGIN_PX;
+
+  let direction: 'up' | 'down';
+  if (spaceAbove >= preferredHeight) {
+    direction = 'up';
+  } else if (spaceBelow >= spaceAbove) {
+    direction = 'down';
+  } else {
+    direction = 'up';
+  }
+
+  const available = direction === 'down' ? spaceBelow : spaceAbove;
+  const maxHeight = Math.max(
+    POPOVER_MIN_HEIGHT_PX,
+    Math.min(POPOVER_MAX_HEIGHT_PX, Math.floor(available)),
+  );
+  return { direction, maxHeight };
+}
+
 function formatCompactCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1)}K`;
@@ -271,6 +326,10 @@ export function Composer({
   );
   const [composerError, setComposerError] = useState<string | null>(null);
   const [openMenu, setOpenMenu] = useState<'model' | 'project' | null>(null);
+  const [popoverLayout, setPopoverLayout] = useState<PopoverLayout>({
+    direction: 'up',
+    maxHeight: 380,
+  });
   const [projectSearch, setProjectSearch] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
 
@@ -296,6 +355,8 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const slashMenuRef = useRef<HTMLDivElement | null>(null);
   const mentionMenuRef = useRef<HTMLDivElement | null>(null);
+  const modelAnchorRef = useRef<HTMLDivElement | null>(null);
+  const projectAnchorRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const dragDepthRef = useRef(0);
   const activeDraftKeyRef = useRef(draftKey);
@@ -390,6 +451,22 @@ export function Composer({
   useEffect(() => {
     if (openMenu === 'model') onModelMenuOpen();
   }, [openMenu, onModelMenuOpen]);
+
+  useLayoutEffect(() => {
+    if (!openMenu) return;
+    const anchor = openMenu === 'model' ? modelAnchorRef.current : projectAnchorRef.current;
+    const preferredHeight = openMenu === 'model' ? 360 : 320;
+    const updateLayout = () => {
+      setPopoverLayout(computePopoverLayout(anchor, preferredHeight));
+    };
+    updateLayout();
+    window.addEventListener('resize', updateLayout);
+    window.addEventListener('scroll', updateLayout, true);
+    return () => {
+      window.removeEventListener('resize', updateLayout);
+      window.removeEventListener('scroll', updateLayout, true);
+    };
+  }, [openMenu]);
 
   // Close popovers on outside click or Escape
   useEffect(() => {
@@ -1237,7 +1314,7 @@ export function Composer({
 
           <div className="k-composer__card-right">
             {/* Compact Agent + Model + Effort Trigger */}
-            <div className="k-popover-anchor">
+            <div className="k-popover-anchor" ref={modelAnchorRef}>
               <button
                 type="button"
                 className="k-model-trigger"
@@ -1254,30 +1331,42 @@ export function Composer({
               </button>
 
               {openMenu === 'model' && (
-                <div className="k-popover" role="menu">
+                <div
+                  className={
+                    popoverLayout.direction === 'down'
+                      ? 'k-popover k-popover--down'
+                      : 'k-popover'
+                  }
+                  style={{ maxHeight: popoverLayout.maxHeight }}
+                  role="menu"
+                >
                   {canChangeProvider && (
-                    <>
+                    <div className="k-popover__pinned">
                       <div className="k-popover__section">智能体引擎</div>
-                      <div className="k-popover__scroll" style={{ maxHeight: 160 }}>
-                        {PROVIDERS.map((p) => (
-                          <button
-                            key={p}
-                            type="button"
-                            className="k-popover__item"
-                            role="menuitemradio"
-                            aria-checked={p === provider}
-                            onClick={() => {
-                              onProviderChange(p);
-                            }}
-                          >
-                            <ProviderBadge provider={p} size={16} />
-                            <span style={{ flex: 1 }}>{PROVIDER_META[p].name}</span>
-                            {p === provider && <Check size={13.5} style={{ color: 'var(--accent)' }} />}
-                          </button>
-                        ))}
+                      <div className="k-provider-grid" role="group" aria-label="智能体引擎">
+                        {PROVIDERS.map((p) => {
+                          const checked = p === provider;
+                          return (
+                            <button
+                              key={p}
+                              type="button"
+                              className="k-provider-chip"
+                              role="menuitemradio"
+                              aria-checked={checked}
+                              data-active={checked ? 'true' : undefined}
+                              title={PROVIDER_META[p].name}
+                              onClick={() => {
+                                onProviderChange(p);
+                              }}
+                            >
+                              <ProviderBadge provider={p} size={14} />
+                              <span>{p === 'claude' ? 'Claude' : PROVIDER_META[p].name}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                       <div className="k-popover__sep" />
-                    </>
+                    </div>
                   )}
 
                   {models.length > 0 && (
@@ -1325,7 +1414,7 @@ export function Composer({
                   )}
 
                   {effortValues.length > 0 && (
-                    <>
+                    <div className="k-popover__pinned">
                       <div className="k-popover__sep" />
                       <div className="k-popover__section">思考深度</div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: '4px 4px 2px' }}>
@@ -1357,7 +1446,7 @@ export function Composer({
                           </button>
                         ))}
                       </div>
-                    </>
+                    </div>
                   )}
                 </div>
               )}
@@ -1415,7 +1504,7 @@ export function Composer({
           </span>
 
           {activeProject && (
-            <div className="k-popover-anchor">
+            <div className="k-popover-anchor" ref={projectAnchorRef}>
               {canChangeProject ? (
                 <button
                   type="button"
@@ -1439,12 +1528,20 @@ export function Composer({
               )}
 
               {openMenu === 'project' && canChangeProject && (
-                <div className="k-popover k-popover--left" role="menu" style={{ width: 290 }}>
+                <div
+                  className={
+                    popoverLayout.direction === 'down'
+                      ? 'k-popover k-popover--left k-popover--down'
+                      : 'k-popover k-popover--left'
+                  }
+                  role="menu"
+                  style={{ width: 290, maxHeight: popoverLayout.maxHeight }}
+                >
                   <div className="k-popover__section">
                     {projectSwitchHint || '切换工作目录'}
                   </div>
                   {selectableProjects.length > 6 && (
-                    <div style={{ padding: '4px 4px 6px' }}>
+                    <div style={{ padding: '4px 4px 6px', flex: 'none' }}>
                       <input
                         type="text"
                         value={projectSearch}
@@ -1465,7 +1562,7 @@ export function Composer({
                       />
                     </div>
                   )}
-                  <div className="k-popover__scroll" style={{ maxHeight: 260 }}>
+                  <div className="k-popover__scroll">
                     {recentProjects.length > 0 && (
                       <>
                         <div className="k-popover__section" style={{ fontSize: 10.5, paddingTop: 2 }}>

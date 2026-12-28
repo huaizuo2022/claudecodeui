@@ -875,7 +875,43 @@ html:not([data-airhelm-desktop='mac']) .k-side__head {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 8px;
+  gap: 14px;
+}
+
+.k-start-providers {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--line);
+}
+
+.k-start-providers__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.k-start-providers__btn:hover {
+  color: var(--ink);
+  background: var(--bg-hover);
+}
+
+.k-start-providers__btn[data-active='true'] {
+  background: var(--segment-thumb);
+  color: var(--ink);
+  box-shadow: var(--segment-thumb-shadow);
 }
 
 .k-start__logo {
@@ -1675,8 +1711,8 @@ html:not([data-airhelm-desktop='mac']) .k-side__head {
   bottom: calc(100% + 8px);
   right: 0;
   z-index: 60;
-  width: 300px;
-  max-height: 380px;
+  width: 316px;
+  max-height: 400px;
   display: flex;
   flex-direction: column;
   border-radius: 13px;
@@ -1686,13 +1722,56 @@ html:not([data-airhelm-desktop='mac']) .k-side__head {
   overflow: hidden;
 }
 
+.k-popover--down {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+
 .k-popover--left {
   left: 0;
   right: auto;
   width: 260px;
 }
 
+.k-popover__pinned {
+  flex: none;
+}
+
+.k-provider-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 4px 2px;
+}
+
+.k-provider-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--row);
+  background: var(--bg-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--line-soft);
+  transition: background-color 100ms ease, color 100ms ease, box-shadow 100ms ease;
+}
+
+.k-provider-chip:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.k-provider-chip[data-active='true'] {
+  background: var(--bg-selected);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
 .k-popover__section {
+  flex: none;
   padding: 4px 6px 2px;
   font-size: 11px;
   font-weight: 500;
@@ -1700,8 +1779,9 @@ html:not([data-airhelm-desktop='mac']) .k-side__head {
 }
 
 .k-popover__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  max-height: 220px;
   display: flex;
   flex-direction: column;
   gap: 1px;
