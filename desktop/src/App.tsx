@@ -204,13 +204,42 @@ export function App() {
   const [botCreateSignal, setBotCreateSignal] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Composer selection state
+  // Composer selection state (scoped per-provider so switching providers never leaks an incompatible model ID)
   const [selectedProvider, setSelectedProvider] = useState<ProviderId>(() => loadPrefs().defaultProvider);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [modelsByProvider, setModelsByProvider] = useState<Partial<Record<ProviderId, ProviderModelOption[]>>>({});
-  const [selectedModel, setSelectedModel] = useState('');
-  const [selectedEffort, setSelectedEffort] = useState('');
+  const [selectedModelByProvider, setSelectedModelByProvider] = useState<Partial<Record<ProviderId, string>>>({});
+  const [selectedEffortByProvider, setSelectedEffortByProvider] = useState<Partial<Record<ProviderId, string>>>({});
   const [isCreatingSession, setIsCreatingSession] = useState(false);
+
+  const resolveProviderModel = useCallback(
+    (provider: ProviderId, fallback?: string | null): string | undefined => {
+      const candidate = (selectedModelByProvider[provider] || fallback || '').trim();
+      if (!candidate) return undefined;
+      const known = modelsByProvider[provider];
+      if (known && known.length > 0 && !known.some((m) => m.value === candidate)) {
+        return undefined;
+      }
+      return candidate;
+    },
+    [modelsByProvider, selectedModelByProvider],
+  );
+
+  const resolveProviderEffort = useCallback(
+    (provider: ProviderId, fallback?: string | null): string | undefined => {
+      const candidate = (selectedEffortByProvider[provider] || fallback || '').trim();
+      return candidate || undefined;
+    },
+    [selectedEffortByProvider],
+  );
+
+  const setProviderModel = useCallback((provider: ProviderId, model: string) => {
+    setSelectedModelByProvider((prev) => ({ ...prev, [provider]: model }));
+  }, []);
+
+  const setProviderEffort = useCallback((provider: ProviderId, effort: string) => {
+    setSelectedEffortByProvider((prev) => ({ ...prev, [provider]: effort }));
+  }, []);
 
   // Active thread state
   const [messages, setMessages] = useState<NormalizedMessage[]>([]);
@@ -1144,13 +1173,15 @@ export function App() {
   const handleStartWithMessage = async (text: string, attachments: ComposerAttachment[]) => {
     const project = projects.find((p) => p.projectId === selectedProjectId) ?? projects[0];
     if (!project) return;
+    const effectiveModel = resolveProviderModel(selectedProvider);
+    const effectiveEffort = resolveProviderEffort(selectedProvider);
     setIsCreatingSession(true);
     try {
       const created = await bridgeApi.createSession({
         provider: selectedProvider,
         projectPath: project.fullPath,
-        model: selectedModel || undefined,
-        effort: selectedEffort || undefined,
+        model: effectiveModel,
+        effort: effectiveEffort,
         permissionMode,
       });
       const sid = created.sessionId;
@@ -1187,8 +1218,8 @@ export function App() {
       ]);
       socketRef.current?.subscribe(sid, 0);
       socketRef.current?.sendMessage(sid, text, {
-        model: selectedModel || undefined,
-        effort: selectedEffort || undefined,
+        model: effectiveModel,
+        effort: effectiveEffort,
         permissionMode,
         ...buildSocketAttachmentOptions(attachments),
       });
@@ -1228,8 +1259,8 @@ export function App() {
       },
     ]);
     socketRef.current?.sendMessage(sid, text, {
-      model: selectedModel || undefined,
-      effort: selectedEffort || undefined,
+      model: resolveProviderModel(screen.provider),
+      effort: resolveProviderEffort(screen.provider),
       permissionMode,
       ...buildSocketAttachmentOptions(attachments),
     });
@@ -1347,8 +1378,8 @@ export function App() {
       } else {
         socketRef.current?.subscribe(sid, lastSeqBySessionRef.current.get(sid) ?? 0);
       }
-      const effectiveModel = selectedModel || bot.model || undefined;
-      const effectiveEffort = selectedEffort || bot.effort || undefined;
+      const effectiveModel = resolveProviderModel(bot.provider, bot.model);
+      const effectiveEffort = resolveProviderEffort(bot.provider, bot.effort);
       optimisticBusyAtRef.current.set(sid, Date.now());
       setBusySessionIds((prev) => new Set(prev).add(sid));
       setSendSeq((n) => n + 1);
@@ -1446,8 +1477,8 @@ export function App() {
     setBusySessionIds((prev) => new Set(prev).add(sid));
     setSendSeq((n) => n + 1);
     socketRef.current.editAndResend(sid, anchorId, nextContent, {
-      model: selectedModel || undefined,
-      effort: selectedEffort || undefined,
+      model: resolveProviderModel(screen.provider),
+      effort: resolveProviderEffort(screen.provider),
       permissionMode,
     });
     notify('已修改并重新生成该轮回复');
@@ -1462,7 +1493,7 @@ export function App() {
       { id: sqId, question, answer: '', status: 'running', createdAt: new Date().toISOString() },
     ]);
     socketRef.current.askSideQuestion(sid, sqId, question, {
-      model: selectedModel || undefined,
+      model: resolveProviderModel(screen.provider),
     });
   };
 
@@ -2188,8 +2219,8 @@ export function App() {
             projects={projects}
             capabilities={capabilities}
             modelsByProvider={modelsByProvider}
-            selectedModel={selectedModel}
-            selectedEffort={selectedEffort}
+            selectedModel={activeBot ? resolveProviderModel(activeBot.provider, activeBot.model) ?? '' : ''}
+            selectedEffort={activeBot ? resolveProviderEffort(activeBot.provider, activeBot.effort) ?? '' : ''}
             permissionMode={permissionMode}
             messages={messages}
             hasMoreMessages={hasMoreMessages}
@@ -2213,8 +2244,12 @@ export function App() {
             onAbortBot={handleAbortBot}
             onResetBotSession={(botId) => void handleResetBotSession(botId)}
             onModelMenuOpen={refreshGatewayModels}
-            onModelChange={setSelectedModel}
-            onEffortChange={setSelectedEffort}
+            onModelChange={(m) => {
+              if (activeBot) setProviderModel(activeBot.provider, m);
+            }}
+            onEffortChange={(e) => {
+              if (activeBot) setProviderEffort(activeBot.provider, e);
+            }}
             onPermissionModeChange={setPermissionMode}
             onResolveApproval={handleResolveApproval}
             onNotify={notify}
@@ -2228,20 +2263,18 @@ export function App() {
             recent={recent}
             capabilities={capabilities}
             models={modelsByProvider[selectedProvider] ?? []}
-            selectedModel={selectedModel}
-            selectedEffort={selectedEffort}
+            selectedModel={resolveProviderModel(selectedProvider) ?? ''}
+            selectedEffort={resolveProviderEffort(selectedProvider) ?? ''}
             permissionMode={permissionMode}
             isCreating={isCreatingSession}
             onProviderChange={(p) => {
               setSelectedProvider(p);
-              setSelectedModel('');
-              setSelectedEffort('');
               updatePrefs({ defaultProvider: p });
             }}
             onProjectChange={(id) => setSelectedProjectId(id)}
             onModelMenuOpen={refreshGatewayModels}
-            onModelChange={setSelectedModel}
-            onEffortChange={setSelectedEffort}
+            onModelChange={(m) => setProviderModel(selectedProvider, m)}
+            onEffortChange={(e) => setProviderEffort(selectedProvider, e)}
             onPermissionModeChange={setPermissionMode}
             onStartWithMessage={(t, atts) => void handleStartWithMessage(t, atts)}
             onSelectSession={(item) =>
@@ -2304,8 +2337,8 @@ export function App() {
                 gitBranch={activeGitBranch}
                 capabilities={capabilities}
                 models={modelsByProvider[screen.provider] ?? []}
-                selectedModel={selectedModel}
-                selectedEffort={selectedEffort}
+                selectedModel={resolveProviderModel(screen.provider) ?? ''}
+                selectedEffort={resolveProviderEffort(screen.provider) ?? ''}
                 permissionMode={permissionMode}
                 isBusy={activeThreadBusy}
                 tokenUsage={tokenUsage}
@@ -2320,8 +2353,8 @@ export function App() {
                   setScreen({ kind: 'start', projectId: pid });
                 }}
                 onModelMenuOpen={refreshGatewayModels}
-                onModelChange={setSelectedModel}
-                onEffortChange={setSelectedEffort}
+                onModelChange={(m) => setProviderModel(screen.provider, m)}
+                onEffortChange={(e) => setProviderEffort(screen.provider, e)}
                 onPermissionModeChange={setPermissionMode}
                 onSend={handleSendInThread}
                 onSteer={handleSteerInThread}
