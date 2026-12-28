@@ -1984,9 +1984,9 @@ export function Composer({
                 className="k-foot-link k-foot-limit"
                 data-level={level}
                 title={`${tightestUsage.label} 额度已用 ${pct}%，点击查看用量概览`}
+                aria-label={`${tightestUsage.label} 额度已用 ${pct}%`}
                 onClick={onOpenUsage}
               >
-                <span>{tightestUsage.label}</span>
                 <span className="k-mini-bar" data-level={level}>
                   <i style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
                 </span>
