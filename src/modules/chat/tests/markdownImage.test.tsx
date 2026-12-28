@@ -5,6 +5,10 @@ import { beforeEach, test, vi } from 'vitest';
 
 import { Markdown } from '@/modules/chat/transcript/Markdown';
 import { MarkdownWorkspaceContext } from '@/modules/chat/context/MarkdownWorkspaceContext';
+import {
+  clearImageBlobCache,
+  setImageCacheGracePeriodMsForTest,
+} from '@/shared/utils';
 
 const readFileBlob = vi.fn();
 vi.mock('@/shared/api', () => ({
@@ -29,6 +33,7 @@ URL.createObjectURL = createObjectURL;
 URL.revokeObjectURL = revokeObjectURL;
 
 beforeEach(() => {
+  clearImageBlobCache();
   readFileBlob.mockReset();
   createObjectURL.mockClear();
   revokeObjectURL.mockClear();
@@ -86,7 +91,26 @@ test('without a project the path cannot be resolved and the alt text is shown', 
   assert.equal(readFileBlob.mock.calls.length, 0);
 });
 
-test('the image is revoked when the markdown unmounts', async () => {
+test('remounting within the grace period reuses the cached image without refetching or revoking', async () => {
+  readFileBlob.mockResolvedValue({ ok: true, blob: async () => new Blob(['png']) });
+
+  const first = renderInProject('![gato](imagenes/gato.png)');
+  await first.findByRole('img');
+  first.unmount();
+
+  // Unmounting keeps the ObjectURL warm so streaming block settlement or scroll
+  // remounts paint immediately without flashing a loading placeholder.
+  assert.equal(revokeObjectURL.mock.calls.length, 0);
+
+  const second = renderInProject('![gato](imagenes/gato.png)');
+  const img = second.getByRole('img') as HTMLImageElement;
+  assert.equal(img.getAttribute('src'), OBJECT_URL);
+  assert.equal(readFileBlob.mock.calls.length, 1);
+  second.unmount();
+});
+
+test('the image is revoked after the idle grace period expires', async () => {
+  setImageCacheGracePeriodMsForTest(10);
   readFileBlob.mockResolvedValue({ ok: true, blob: async () => new Blob(['png']) });
 
   const { findByRole, unmount } = renderInProject('![gato](imagenes/gato.png)');

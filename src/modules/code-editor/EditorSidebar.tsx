@@ -1,10 +1,12 @@
 import { useCallback, useState, useEffect, useRef } from 'react';
 import type { MouseEvent, MutableRefObject } from 'react';
+import { FileCode2, FileText, X } from 'lucide-react';
 
 import type { CodeEditorFile } from '@/shared/types';
 import CodeEditor from '@/modules/code-editor/CodeEditor';
 
 type EditorSidebarProps = {
+  openFiles?: CodeEditorFile[];
   editingFile: CodeEditorFile | null;
   isMobile: boolean;
   editorExpanded: boolean;
@@ -12,6 +14,8 @@ type EditorSidebarProps = {
   hasManualWidth: boolean;
   resizeHandleRef: MutableRefObject<HTMLDivElement | null>;
   onResizeStart: (event: MouseEvent<HTMLDivElement>) => void;
+  onSelectTab?: (file: CodeEditorFile) => void;
+  onCloseTab?: (file: CodeEditorFile) => void;
   onCloseEditor: () => void;
   onToggleEditorExpand: () => void;
   // Forwarded to CodeEditor so useEditorSidebar can refuse to swap a dirty
@@ -21,6 +25,15 @@ type EditorSidebarProps = {
   fillSpace?: boolean;
 };
 
+function getTabKey(file: CodeEditorFile): string {
+  return `${file.projectId ?? ''}::${file.path}::${file.diffInfo ? 'diff' : 'file'}`;
+}
+
+function isMarkdownTab(name: string): boolean {
+  const ext = name.split('.').pop()?.toLowerCase();
+  return ext === 'md' || ext === 'markdown' || ext === 'mdx';
+}
+
 // Minimum width for the left content (file tree, chat, etc.)
 const MIN_LEFT_CONTENT_WIDTH = 200;
 // Minimum width for the editor sidebar
@@ -28,6 +41,7 @@ const MIN_EDITOR_WIDTH = 280;
 
 /** Used by the project-workspace module to dock the code editor beside the workspace content, with drag-to-resize and pop-out behaviour. */
 export default function EditorSidebar({
+  openFiles = [],
   editingFile,
   isMobile,
   editorExpanded,
@@ -35,6 +49,8 @@ export default function EditorSidebar({
   hasManualWidth,
   resizeHandleRef,
   onResizeStart,
+  onSelectTab,
+  onCloseTab,
   onCloseEditor,
   onToggleEditorExpand,
   onUnsavedChangesChange,
@@ -133,19 +149,80 @@ export default function EditorSidebar({
       <div
         className={isFloating
           ? 'contents'
-          : `h-full overflow-hidden border-l border-gray-200 dark:border-gray-700 ${useFlexLayout ? 'min-w-0 flex-1' : ''}`}
+          : `flex h-full flex-col overflow-hidden border-l border-gray-200 dark:border-gray-700 ${useFlexLayout ? 'min-w-0 flex-1' : ''}`}
         style={isFloating || useFlexLayout ? undefined : { width: `${effectiveWidth}px`, minWidth: `${MIN_EDITOR_WIDTH}px` }}
       >
-        <CodeEditor
-          file={editingFile}
-          onClose={handleClose}
-          onUnsavedChangesChange={onUnsavedChangesChange}
-          projectPath={projectPath}
-          isSidebar={!isFloating}
-          isExpanded={!isFloating && editorExpanded}
-          onToggleExpand={isFloating ? null : onToggleEditorExpand}
-          onPopOut={isFloating ? null : handlePopOut}
-        />
+        {!isFloating && openFiles.length > 1 && onSelectTab && onCloseTab && (
+          <div
+            role="tablist"
+            aria-label="Open documents"
+            className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border/70 bg-muted/35 px-1.5 py-1 scrollbar-hide"
+          >
+            {openFiles.map((tab) => {
+              const tabKey = getTabKey(tab);
+              const isActive = getTabKey(editingFile) === tabKey;
+              const isMd = isMarkdownTab(tab.name);
+              return (
+                <div
+                  key={tabKey}
+                  role="tab"
+                  aria-selected={isActive}
+                  onAuxClick={(event) => {
+                    if (event.button === 1) {
+                      event.preventDefault();
+                      onCloseTab(tab);
+                    }
+                  }}
+                  className={`group flex max-w-[180px] shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors ${
+                    isActive
+                      ? 'bg-background font-medium text-foreground shadow-sm ring-1 ring-border/70'
+                      : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab(tab)}
+                    title={tab.path}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                  >
+                    {isMd ? (
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-sky-500/85" aria-hidden="true" />
+                    ) : (
+                      <FileCode2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    )}
+                    <span className="truncate">{tab.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onCloseTab(tab);
+                    }}
+                    aria-label={`Close ${tab.name}`}
+                    className={`rounded p-0.5 transition-opacity hover:bg-muted ${
+                      isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover:opacity-70 hover:!opacity-100'
+                    }`}
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className={isFloating ? 'contents' : 'min-h-0 flex-1 overflow-hidden'}>
+          <CodeEditor
+            file={editingFile}
+            onClose={handleClose}
+            onUnsavedChangesChange={onUnsavedChangesChange}
+            projectPath={projectPath}
+            isSidebar={!isFloating}
+            isExpanded={!isFloating && editorExpanded}
+            onToggleExpand={isFloating ? null : onToggleEditorExpand}
+            onPopOut={isFloating ? null : handlePopOut}
+          />
+        </div>
       </div>
     </div>
   );

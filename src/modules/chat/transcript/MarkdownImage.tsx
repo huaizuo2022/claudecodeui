@@ -3,8 +3,15 @@ import { useTranslation } from 'react-i18next';
 import { Film, ImageOff, Music } from 'lucide-react';
 
 import { api } from '@/shared/api';
+import {
+  acquireCachedImageUrl,
+  getCachedImageDimensions,
+  invalidateCachedImageUrl,
+  peekCachedImageUrl,
+  rememberImageDimensions,
+} from '@/shared/utils';
+import { ImageLightbox } from '@/shared/ui';
 import { useMarkdownWorkspaceProjectId } from '@/modules/chat/context/MarkdownWorkspaceContext';
-import { ImageLightbox } from '@/modules/chat/transcript/ChatMessageImages';
 
 type MarkdownImageProps = {
   node?: unknown;
@@ -44,65 +51,81 @@ type LoadedImage = { key: string; url: string | null; failed: boolean };
 /**
  * Resolves a markdown image src to something an <img> can display. Web, data
  * and blob URLs pass through untouched; workspace paths are fetched as blobs
- * (a bare <img src> cannot carry the auth header) and exposed as object URLs.
+ * through the module-level ref-counted LRU cache so remounting across stream
+ * ticks or scroll boundaries paints synchronously on frame 1 without flicker.
  */
-function useMarkdownImageSrc(src: string, projectId: string | null): { src: string | null; failed: boolean } {
+function useMarkdownImageSrc(
+  src: string,
+  projectId: string | null,
+): { src: string | null; failed: boolean; cacheKey: string; fromCache: boolean } {
   const passthrough = isBrowserLoadableSrc(src);
-  // Keyed by what was requested so a src change reads as "loading" until the
-  // new fetch settles, without resetting state synchronously in the effect.
   const key = `${projectId ?? ''}:${src}`;
-  // Tracks the latest fetched object URL and failure state for the active key.
-  const [loaded, setLoaded] = useState<LoadedImage | null>(null);
+  const cachedSync = !passthrough && src ? peekCachedImageUrl(key) : null;
+
+  // Holds the latest fetched ObjectURL and failure status for the active key;
+  // seeded from the synchronous cache so remounts never regress to a skeleton.
+  const [loaded, setLoaded] = useState<LoadedImage | null>(() => (
+    cachedSync ? { key, url: cachedSync, failed: false } : null
+  ));
 
   useEffect(() => {
     if (passthrough || !src) {
       return;
     }
 
-    let objectUrl: string | null = null;
-    const controller = new AbortController();
-
-    const load = async () => {
-      try {
-        let response: Response | null = null;
-        if (projectId) {
-          response = await api.readFileBlob(projectId, toWorkspacePath(src), { signal: controller.signal });
-        }
-        // Fall back to `/api/assets/local-media` for absolute / file:// paths outside
-        // the current workspace (e.g. Antigravity brain screenshots or /tmp captures).
-        if (!response || !response.ok) {
-          response = await api.assets.localMedia(src, { signal: controller.signal });
-        }
-        if (!response.ok) {
-          setLoaded({ key, url: null, failed: true });
-          return;
-        }
-        const blob = await response.blob();
-        objectUrl = URL.createObjectURL(blob);
-        setLoaded({ key, url: objectUrl, failed: false });
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') {
-          return;
-        }
-        setLoaded({ key, url: null, failed: true });
+    let cancelled = false;
+    const handle = acquireCachedImageUrl(key, async (signal) => {
+      let response: Response | null = null;
+      if (projectId) {
+        response = await api.readFileBlob(projectId, toWorkspacePath(src), { signal });
       }
-    };
+      // Fall back to `/api/assets/local-media` for absolute / file:// paths outside
+      // the current workspace (e.g. Antigravity brain screenshots or /tmp captures).
+      if ((!response || !response.ok) && api.assets?.localMedia) {
+        response = await api.assets.localMedia(src, { signal });
+      }
+      if (!response || !response.ok) {
+        return null;
+      }
+      return response.blob();
+    });
 
-    void load();
+    if (handle.url) {
+      setLoaded((prev) => (prev?.key === key && prev.url === handle.url && !prev.failed
+        ? prev
+        : { key, url: handle.url, failed: false }));
+    } else {
+      void handle.promise.then((url) => {
+        if (cancelled) {
+          return;
+        }
+        if (url) {
+          setLoaded({ key, url, failed: false });
+        } else {
+          setLoaded({ key, url: null, failed: true });
+        }
+      });
+    }
 
     return () => {
-      controller.abort();
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
+      cancelled = true;
+      handle.release();
     };
   }, [key, passthrough, projectId, src]);
 
   if (passthrough) {
-    return { src, failed: false };
+    return { src, failed: false, cacheKey: src, fromCache: true };
+  }
+  if (cachedSync) {
+    return { src: cachedSync, failed: false, cacheKey: key, fromCache: true };
   }
   const current = loaded && loaded.key === key ? loaded : null;
-  return { src: current?.url ?? null, failed: current?.failed ?? false };
+  return {
+    src: current?.url ?? null,
+    failed: current?.failed ?? false,
+    cacheKey: key,
+    fromCache: false,
+  };
 }
 
 function MarkdownMediaPlayer({ kind, source, label }: { kind: 'video' | 'audio'; source: string; label: string }) {
@@ -169,8 +192,9 @@ function MarkdownMediaPlayer({ kind, source, label }: { kind: 'video' | 'audio';
 
 /**
  * `img` renderer for chat markdown. Shows images, videos, and audio the model
- * references by workspace or local path inline, with click-to-expand lightbox
- * for images and Range-streamed playback for video/audio. Used by Markdown.
+ * references by workspace or local path inline, with Kettu-style zero-flicker
+ * LRU caching, 200ms delayed skeleton, aspect-ratio memory, and click-to-expand
+ * lightbox. Used by Markdown.
  */
 export function MarkdownImage({ node: _node, src, alt, title }: MarkdownImageProps) {
   const { t } = useTranslation();
@@ -178,9 +202,20 @@ export function MarkdownImage({ node: _node, src, alt, title }: MarkdownImagePro
   const source = src ?? '';
   const isVideo = VIDEO_EXT_PATTERN.test(source);
   const isAudio = !isVideo && AUDIO_EXT_PATTERN.test(source);
-  const { src: resolved, failed } = useMarkdownImageSrc(isVideo || isAudio ? '' : source, projectId);
+  const { src: resolved, failed, cacheKey, fromCache } = useMarkdownImageSrc(
+    isVideo || isAudio ? '' : source,
+    projectId,
+  );
   // Controls whether the full-screen image lightbox modal is open.
   const [expanded, setExpanded] = useState(false);
+  // Tracks the cacheKey whose <img> failed at runtime so broken blobs degrade cleanly.
+  const [brokenKey, setBrokenKey] = useState<string | null>(null);
+  // Remembers natural dimensions once decoded so subsequent mounts lock aspect-ratio immediately.
+  const cachedDims = cacheKey ? getCachedImageDimensions(cacheKey) : null;
+  // Tracks whether this image has decoded once (already-cached images skip fade-in to avoid blink).
+  const [decodedKey, setDecodedKey] = useState<string | null>(() => (
+    fromCache && cachedDims ? cacheKey : null
+  ));
 
   if (!source) {
     return null;
@@ -196,7 +231,7 @@ export function MarkdownImage({ node: _node, src, alt, title }: MarkdownImagePro
     return <MarkdownMediaPlayer kind="audio" source={source} label={label} />;
   }
 
-  if (failed) {
+  if (failed || brokenKey === cacheKey) {
     return (
       <span
         className="my-1 inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/60 bg-muted px-2 py-1 text-xs text-muted-foreground"
@@ -209,8 +244,17 @@ export function MarkdownImage({ node: _node, src, alt, title }: MarkdownImagePro
   }
 
   if (!resolved) {
-    return <span className="my-2 block h-40 max-w-md animate-pulse rounded-xl border border-border/50 bg-muted" />;
+    return (
+      <span
+        className="k-img-skeleton my-2 block max-w-md rounded-xl border border-border/50 bg-muted"
+        style={cachedDims
+          ? { aspectRatio: `${cachedDims.width} / ${cachedDims.height}`, maxHeight: '24rem' }
+          : { height: '10rem' }}
+      />
+    );
   }
+
+  const isDecoded = decodedKey === cacheKey || (fromCache && Boolean(cachedDims));
 
   return (
     <>
@@ -218,14 +262,33 @@ export function MarkdownImage({ node: _node, src, alt, title }: MarkdownImagePro
         type="button"
         onClick={() => setExpanded(true)}
         aria-label={t('chat:misc.expandImage', { name: label })}
-        className="my-2 block max-w-full overflow-hidden rounded-xl border border-border/50 bg-muted/30 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/60"
+        style={cachedDims
+          ? { aspectRatio: `${cachedDims.width} / ${cachedDims.height}`, maxHeight: '24rem' }
+          : undefined}
+        className="relative my-2 block max-w-full overflow-hidden rounded-xl border border-border/50 bg-muted/30 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/60"
       >
         <img
           src={resolved}
           alt={alt ?? ''}
           title={title}
           loading="lazy"
-          className="block max-h-96 max-w-full cursor-zoom-in object-contain"
+          decoding="async"
+          width={cachedDims?.width}
+          height={cachedDims?.height}
+          onLoad={(event) => {
+            const { naturalWidth, naturalHeight } = event.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              rememberImageDimensions(cacheKey, { width: naturalWidth, height: naturalHeight });
+            }
+            setDecodedKey(cacheKey);
+          }}
+          onError={() => {
+            invalidateCachedImageUrl(cacheKey);
+            setBrokenKey(cacheKey);
+          }}
+          className={`block max-h-96 max-w-full cursor-zoom-in object-contain transition-opacity duration-150 ${
+            isDecoded ? 'opacity-100' : 'opacity-95'
+          }`}
         />
       </button>
       {expanded && <ImageLightbox src={resolved} alt={label} onClose={() => setExpanded(false)} />}

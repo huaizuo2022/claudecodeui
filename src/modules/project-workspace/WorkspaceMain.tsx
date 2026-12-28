@@ -128,12 +128,15 @@ function WorkspaceMain({
   const shouldShowBrowserTab = browserUseEnabled;
 
   const {
+    openFiles,
     editingFile,
     editorWidth,
     editorExpanded,
     hasManualWidth,
     resizeHandleRef,
     handleFileOpen,
+    handleSelectTab,
+    handleCloseTab,
     handleCloseEditor,
     handleToggleEditorExpand,
     handleResizeStart,
@@ -422,6 +425,7 @@ function WorkspaceMain({
         )}
 
         <EditorSidebar
+          openFiles={openFiles}
           editingFile={editingFile}
           isMobile={isMobile}
           editorExpanded={editorExpanded}
@@ -429,6 +433,8 @@ function WorkspaceMain({
           hasManualWidth={hasManualWidth}
           resizeHandleRef={resizeHandleRef}
           onResizeStart={handleResizeStart}
+          onSelectTab={handleSelectTab}
+          onCloseTab={handleCloseTab}
           onCloseEditor={handleCloseEditor}
           onToggleEditorExpand={handleToggleEditorExpand}
           onUnsavedChangesChange={handleUnsavedChangesChange}

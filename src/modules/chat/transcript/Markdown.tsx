@@ -1,5 +1,6 @@
-import React, { memo, useMemo, useState } from 'react';
-import { FileCode2, Folder } from 'lucide-react';
+import React, { createContext, memo, useContext, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Check, Copy, Download, FileCode2, FileText, Folder, Maximize2, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import type { Nodes, Root } from 'mdast';
 import remarkBreaks from 'remark-breaks';
@@ -14,7 +15,7 @@ import { HtmlArtifactPreview } from '@/modules/chat/transcript/HtmlArtifactPrevi
 import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
 import { normalizeInlineCodeFences } from '@/modules/chat/utils/chatFormatting';
 import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
-import { copyTextToClipboard } from '@/shared/utils';
+import { copyTextToClipboard, downloadBlob } from '@/shared/utils';
 import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { usePaletteOps } from '@/modules/command-palette';
 import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
@@ -245,9 +246,182 @@ type CodeBlockProps = {
   suppressPreview?: boolean;
 };
 
+/** Tracks when rendering inside an `<a>` so inline code inside links stays non-interactive. */
+const InsideLinkContext = createContext(false);
+
+const KNOWN_INLINE_FILE_EXT = '(?:md|markdown|mdx|ts|tsx|js|jsx|mjs|cjs|json|ya?ml|toml|css|scss|less|html?|py|go|rs|java|kt|swift|dart|rb|sh|zsh|bash|sql|txt|xml|vue|svelte|c|cc|cpp|h|hpp|plist|gradle)';
+const INLINE_PATH_WITH_SLASH_RE = new RegExp(`^(?:\\.{0,2}/|~/|/)?[^\\s<>'"()\\[\\]{};=*|?]+/[^\\s<>'"()\\[\\]{};=*|?]+\\.${KNOWN_INLINE_FILE_EXT}(?::\\d+(?::\\d+)?)?$`, 'i');
+const INLINE_BARE_MARKDOWN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:md|markdown|mdx)(?::\d+(?::\d+)?)?$/i;
+
+function parseInlineFileChip(raw: string): { path: string; line: number | null; isMarkdown: boolean } | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 260 || /^(?:https?:|mailto:|tel:|\/\/|#|-|@)/i.test(trimmed)) {
+    return null;
+  }
+  if (!INLINE_PATH_WITH_SLASH_RE.test(trimmed) && !INLINE_BARE_MARKDOWN_RE.test(trimmed)) {
+    return null;
+  }
+  const line = lineFromRef(trimmed);
+  const path = stripLineSuffix(trimmed);
+  const isMarkdown = /\.(?:md|markdown|mdx)$/i.test(path);
+  return { path, line, isMarkdown };
+}
+
+function serializeTableAsMarkdown(table: HTMLTableElement): string {
+  const rows = Array.from(table.rows).map((row) =>
+    Array.from(row.cells).map((cell) =>
+      (cell.textContent ?? '').replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim(),
+    ),
+  );
+  if (rows.length === 0) {
+    return '';
+  }
+  const [header, ...body] = rows;
+  const divider = header.map(() => '---');
+  return [
+    `| ${header.join(' | ')} |`,
+    `| ${divider.join(' | ')} |`,
+    ...body.map((row) => `| ${row.join(' | ')} |`),
+  ].join('\n');
+}
+
+function serializeTableAsCsv(table: HTMLTableElement): string {
+  const escapeCell = (value: string) => {
+    const clean = value.replace(/\s+/g, ' ').trim();
+    return /[",\n]/.test(clean) ? `"${clean.replace(/"/g, '""')}"` : clean;
+  };
+  return Array.from(table.rows)
+    .map((row) => Array.from(row.cells).map((cell) => escapeCell(cell.textContent ?? '')).join(','))
+    .join('\n');
+}
+
+function MarkdownTable({ children }: { children?: React.ReactNode }) {
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  // Tracks temporary "Copied" confirmation state on the table Copy Markdown button.
+  const [copied, setCopied] = useState(false);
+  // Controls whether the wide-table fullscreen dialog is open.
+  const [expanded, setExpanded] = useState(false);
+
+  const handleCopyMarkdown = () => {
+    if (!tableRef.current) return;
+    const md = serializeTableAsMarkdown(tableRef.current);
+    if (!md) return;
+    void copyTextToClipboard(md).then((ok) => {
+      if (ok) {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1600);
+      }
+    });
+  };
+
+  const handleDownloadCsv = () => {
+    if (!tableRef.current) return;
+    const csv = serializeTableAsCsv(tableRef.current);
+    if (!csv) return;
+    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'table.csv');
+  };
+
+  return (
+    <div className="group/table relative my-3.5 min-w-0 max-w-full">
+      <div className="pointer-events-none absolute -top-2 right-0 z-10 flex items-center gap-0.5 rounded-md border border-border/70 bg-popover/95 p-0.5 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/table:pointer-events-auto group-hover/table:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+        <button
+          type="button"
+          onClick={handleCopyMarkdown}
+          title={copied ? '已复制 Markdown' : '复制表格 Markdown'}
+          aria-label={copied ? '已复制 Markdown' : '复制表格 Markdown'}
+          className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+        </button>
+        <button
+          type="button"
+          onClick={handleDownloadCsv}
+          title="导出 CSV"
+          aria-label="导出 CSV"
+          className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Download className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          title="放大查看表格"
+          aria-label="放大查看表格"
+          className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Maximize2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div className="min-w-0 max-w-full overflow-x-auto">
+        {/* Editorial hairline table matching Kettu's borderless horizontal rhythm. */}
+        <table
+          ref={tableRef}
+          className="my-0 w-full table-auto border-collapse text-[length:calc(var(--airhelm-chat-font-size,14px)-0.5px)] leading-[1.6] [&_code]:[overflow-wrap:anywhere]"
+        >
+          {children}
+        </table>
+      </div>
+
+      {expanded && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="表格详情"
+          onClick={() => setExpanded(false)}
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm"
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="flex max-h-[86vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+              <span className="text-sm font-medium text-foreground">表格视图</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCopyMarkdown}
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                >
+                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                  <span>{copied ? '已复制' : '复制 Markdown'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadCsv}
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>导出 CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExpanded(false)}
+                  aria-label="关闭表格视图"
+                  className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto p-5">
+              <table className="w-full table-auto border-collapse text-sm leading-[1.6]">
+                {children}
+              </table>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
 // `node` is destructured out so react-markdown's hast node never reaches the DOM.
 const CodeBlock = ({ node: _node, className, children, forceBlock, suppressPreview, ...props }: CodeBlockProps) => {
   const { t } = useTranslation('chat');
+  const insideLink = useContext(InsideLinkContext);
+  const { openFileInEditor } = usePaletteOps();
   const [copied, setCopied] = useState(false);
   // Fenced blocks carry a trailing newline in the tree; trim it so the
   // highlighter doesn't render an empty final line.
@@ -257,6 +431,27 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, suppressPrevi
   const shouldInline = !forceBlock && !/[\r\n]/.test(raw);
 
   if (shouldInline) {
+    const fileChip = !insideLink ? parseInlineFileChip(raw) : null;
+    if (fileChip) {
+      return (
+        <button
+          type="button"
+          onClick={() => openFileInEditor(fileChip.path, fileChip.line)}
+          title={fileChip.line ? `在当前窗口打开 ${fileChip.path}:${fileChip.line}` : `在当前窗口打开 ${fileChip.path}`}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] bg-black/[0.045] px-1.5 py-[0.06em] align-baseline text-[0.86em] font-medium text-foreground/90 transition-colors hover:bg-black/[0.08] hover:text-foreground dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
+        >
+          {fileChip.isMarkdown ? (
+            <FileText className="h-3 w-3 shrink-0 text-sky-500/85" aria-hidden="true" />
+          ) : (
+            <FileCode2 className="h-3 w-3 shrink-0 text-sky-500/85" aria-hidden="true" />
+          )}
+          <code className={`font-mono font-normal text-inherit ${className || ''}`} {...props}>
+            {children}
+          </code>
+        </button>
+      );
+    }
+
     return (
       <code
         className={`whitespace-pre-wrap break-words rounded-[5px] bg-[rgba(242,88,27,0.09)] px-[0.42em] py-[0.1em] font-mono text-[0.86em] font-normal text-[#a8431c] dark:bg-[rgba(255,106,43,0.16)] dark:text-[#f2a27c] ${className || ''
@@ -430,12 +625,7 @@ const markdownComponents = {
     <ol className="mb-3 list-outside list-decimal space-y-1.5 pl-5 leading-[1.68] text-foreground/90 marker:text-foreground/45 last:mb-0">{children}</ol>
   ),
   li: ({ children }: { children?: React.ReactNode }) => <li className="[&>div:last-child]:mb-0 [&>div]:mb-1">{children}</li>,
-  table: ({ children }: { children?: React.ReactNode }) => (
-    <div className="my-3.5 min-w-0 max-w-full overflow-x-auto">
-      {/* Editorial hairline table matching Kettu's borderless horizontal rhythm. */}
-      <table className="my-0 w-full table-auto border-collapse text-[length:calc(var(--airhelm-chat-font-size,14px)-0.5px)] leading-[1.6] [&_code]:[overflow-wrap:anywhere]">{children}</table>
-    </div>
-  ),
+  table: ({ children }: { children?: React.ReactNode }) => <MarkdownTable>{children}</MarkdownTable>,
   thead: ({ children }: { children?: React.ReactNode }) => <thead>{children}</thead>,
   tr: ({ children }: { children?: React.ReactNode }) => (
     <tr className="transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.02] [&:last-child>td]:border-b-0">{children}</tr>
@@ -538,48 +728,55 @@ function MarkdownBodyRenderer({ children, breaks = false, streaming = false, onQ
             return <MarkdownImage src={href || reference} alt={linkText || strippedPath} />;
           }
           const isDirectoryRef = strippedPath.endsWith('/');
+          const isMarkdownRef = /\.(?:md|markdown|mdx)$/i.test(strippedPath);
           return (
-            <a
-              href={href || fileRef}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-1 py-0.5 align-baseline font-medium text-foreground/90 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08] [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit"
-              onClick={(event) => {
-                event.preventDefault();
-                // Normalized once for every branch below: the href arrives
-                // trimmed from the parser, but the link-text fallback keeps a
-                // trailing space (``[`src/foo.ts:12` ]()``), and that space
-                // defeats the `$`-anchored suffix strip.
-                const reference = fileRef.trim();
-                // Strip line metadata before decoding so an encoded colon in
-                // a filename is not mistaken for a line suffix. Link text is
-                // already literal text and must not be URL-decoded.
-                const path = stripLineSuffix(reference);
-                const filePath = href === fileRef ? decodeFileHref(path) : path;
-                if (filePath.endsWith('/')) {
-                  openDirectory(filePath);
-                  return;
-                }
-                openFileInEditor(filePath, lineFromRef(reference));
-              }}
-            >
-              {isDirectoryRef ? (
-                <Folder className="h-3.5 w-3.5 flex-shrink-0 text-sky-500/85" aria-hidden />
-              ) : (
-                <FileCode2 className="h-3.5 w-3.5 flex-shrink-0 text-sky-500/85" aria-hidden />
-              )}
-              <span>{linkChildren}</span>
-            </a>
+            <InsideLinkContext.Provider value>
+              <a
+                href={href || fileRef}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] px-1 py-0.5 align-baseline font-medium text-foreground/90 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08] [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit"
+                onClick={(event) => {
+                  event.preventDefault();
+                  // Normalized once for every branch below: the href arrives
+                  // trimmed from the parser, but the link-text fallback keeps a
+                  // trailing space (``[`src/foo.ts:12` ]()``), and that space
+                  // defeats the `$`-anchored suffix strip.
+                  const reference = fileRef.trim();
+                  // Strip line metadata before decoding so an encoded colon in
+                  // a filename is not mistaken for a line suffix. Link text is
+                  // already literal text and must not be URL-decoded.
+                  const path = stripLineSuffix(reference);
+                  const filePath = href === fileRef ? decodeFileHref(path) : path;
+                  if (filePath.endsWith('/')) {
+                    openDirectory(filePath);
+                    return;
+                  }
+                  openFileInEditor(filePath, lineFromRef(reference));
+                }}
+              >
+                {isDirectoryRef ? (
+                  <Folder className="h-3.5 w-3.5 flex-shrink-0 text-sky-500/85" aria-hidden />
+                ) : isMarkdownRef ? (
+                  <FileText className="h-3.5 w-3.5 flex-shrink-0 text-sky-500/85" aria-hidden />
+                ) : (
+                  <FileCode2 className="h-3.5 w-3.5 flex-shrink-0 text-sky-500/85" aria-hidden />
+                )}
+                <span>{linkChildren}</span>
+              </a>
+            </InsideLinkContext.Provider>
           );
         }
 
         return (
-          <a
-            href={href}
-            className="text-blue-600 hover:underline dark:text-blue-400"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {linkChildren}
-          </a>
+          <InsideLinkContext.Provider value>
+            <a
+              href={href}
+              className="text-blue-600 hover:underline dark:text-blue-400"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {linkChildren}
+            </a>
+          </InsideLinkContext.Provider>
         );
       },
     }),

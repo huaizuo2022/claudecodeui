@@ -125,18 +125,48 @@ export default function CodeEditorHeader({
       {/* Buttons - don't shrink, always visible */}
       <div className="flex shrink-0 items-center gap-0.5">
         {isMarkdownFile && (
-          <button
-            type="button"
-            onClick={onToggleMarkdownPreview}
-            className={`flex items-center justify-center rounded-md p-1.5 transition-colors ${
-              markdownPreview
-                ? 'bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
-                : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white'
-            }`}
-            title={markdownPreview ? labels.editMarkdown : labels.previewMarkdown}
+          <div
+            role="group"
+            aria-label="Markdown view mode"
+            className="mr-1 inline-flex items-center rounded-md border border-border/70 bg-muted/50 p-0.5 text-[11px] font-medium"
           >
-            {markdownPreview ? <Code2 className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!markdownPreview) {
+                  onToggleMarkdownPreview();
+                }
+              }}
+              aria-pressed={markdownPreview}
+              title={labels.previewMarkdown}
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors ${
+                markdownPreview
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Eye className="h-3 w-3" aria-hidden="true" />
+              <span>预览</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (markdownPreview) {
+                  onToggleMarkdownPreview();
+                }
+              }}
+              aria-pressed={!markdownPreview}
+              title={labels.editMarkdown}
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors ${
+                !markdownPreview
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Code2 className="h-3 w-3" aria-hidden="true" />
+              <span>编辑</span>
+            </button>
+          </div>
         )}
 
         {isHtmlPreviewFile && (

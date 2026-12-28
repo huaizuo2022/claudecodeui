@@ -33,6 +33,15 @@ type CodeEditorProps = {
   onPopOut?: (() => void) | null;
 };
 
+function isMarkdownFileName(name: string): boolean {
+  const extension = name.split('.').pop()?.toLowerCase();
+  return extension === 'md' || extension === 'markdown' || extension === 'mdx';
+}
+
+function shouldDefaultMarkdownPreview(file: CodeEditorFile): boolean {
+  return isMarkdownFileName(file.name) && !file.line && !file.diffInfo;
+}
+
 /** Rendered by the code-editor module's own EditorSidebar, and re-exported on the module barrel, as the full CodeMirror editor for one open file. */
 export default function CodeEditor({
   file,
@@ -48,7 +57,23 @@ export default function CodeEditor({
   const paletteOps = usePaletteOps();
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showDiff, setShowDiff] = useState(Boolean(file.diffInfo));
-  const [markdownPreview, setMarkdownPreview] = useState(false);
+  // Tracks the active document's preview/edit view; defaults Markdown files without
+  // an explicit `:line` jump or diff payload to rendered Preview mode (Kettu-style).
+  const fileModeKey = `${file.projectId ?? ''}::${file.path}::${file.line ?? ''}::${file.diffInfo ? 'diff' : 'file'}`;
+  const [markdownViewState, setMarkdownViewState] = useState<{ key: string; preview: boolean }>(() => ({
+    key: fileModeKey,
+    preview: shouldDefaultMarkdownPreview(file),
+  }));
+  const markdownPreview = markdownViewState.key === fileModeKey
+    ? markdownViewState.preview
+    : shouldDefaultMarkdownPreview(file);
+  const setMarkdownPreview = useCallback((next: boolean | ((previous: boolean) => boolean)) => {
+    setMarkdownViewState((previous) => {
+      const current = previous.key === fileModeKey ? previous.preview : shouldDefaultMarkdownPreview(file);
+      const resolved = typeof next === 'function' ? next(current) : next;
+      return { key: fileModeKey, preview: resolved };
+    });
+  }, [file, fileModeKey]);
 
   // The code editor follows the app-wide theme; it has no theme of its own.
   const { isDarkMode } = useTheme();
@@ -118,10 +143,7 @@ export default function CodeEditor({
     [file],
   );
 
-  const isMarkdownFile = useMemo(() => {
-    const extension = file.name.split('.').pop()?.toLowerCase();
-    return extension === 'md' || extension === 'markdown';
-  }, [file.name]);
+  const isMarkdownFile = useMemo(() => isMarkdownFileName(file.name), [file.name]);
 
   const isHtmlPreviewFile = useMemo(() => {
     const extension = file.name.split('.').pop()?.toLowerCase();
@@ -352,6 +374,8 @@ export default function CodeEditor({
               fontSize={fontSize}
               showLineNumbers={showLineNumbers}
               extensions={extensions}
+              filePath={file.path}
+              projectId={fileProjectId}
               gotoTarget={gotoTarget}
             />
           </div>

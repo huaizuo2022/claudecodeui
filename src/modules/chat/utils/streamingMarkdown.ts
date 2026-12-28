@@ -150,6 +150,93 @@ export function splitStreamingMarkdown(content: string): StreamingMarkdownSplit 
   };
 }
 
+/**
+ * Splits an already-settled markdown prefix into an append-only list of
+ * independent top-level blocks at every safe blank-line boundary.
+ *
+ * Rendering each settled chunk in its own memoized <MarkdownBody key={index}>
+ * means newly completed paragraphs append a new chunk instead of forcing
+ * earlier blocks (and any images or code blocks inside them) to re-parse.
+ */
+export function splitSettledMarkdownBlocks(settled: string): string[] {
+  if (!settled) {
+    return [];
+  }
+
+  const lines = settled.split('\n');
+  let openFence: OpenFence | null = null;
+  let insideMath = false;
+  let insideLatexDisplay = false;
+
+  let offset = 0;
+  const lineOffsets: number[] = [];
+  for (const line of lines) {
+    lineOffsets.push(offset);
+    offset += line.length + 1;
+  }
+
+  const chunks: string[] = [];
+  let chunkStart = 0;
+
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+
+    const fence = readFence(line);
+    if (fence) {
+      if (!openFence) {
+        openFence = fence;
+      } else if (closesFence(openFence, fence, line)) {
+        openFence = null;
+      }
+      continue;
+    }
+
+    if (!openFence && !insideLatexDisplay && MATH_DELIMITER_PATTERN.test(line)) {
+      if (countMathDelimiters(line) % 2 === 1) {
+        insideMath = !insideMath;
+      }
+      continue;
+    }
+
+    if (insideLatexDisplay) {
+      if (LATEX_DISPLAY_CLOSE_PATTERN.test(line)) {
+        insideLatexDisplay = false;
+      }
+      continue;
+    }
+    if (!openFence && !insideMath && LATEX_DISPLAY_OPEN_PATTERN.test(line)) {
+      insideLatexDisplay = !LATEX_DISPLAY_CLOSE_PATTERN.test(line);
+      continue;
+    }
+
+    if (openFence || insideMath || line.trim() !== '') {
+      continue;
+    }
+
+    const previous = previousNonBlank(lines, index);
+    if (previous === null || CONTEXT_SENSITIVE_LINE.test(lines[previous])) {
+      continue;
+    }
+
+    const next = nextNonBlank(lines, index);
+    if (next !== null && CONTEXT_SENSITIVE_LINE.test(lines[next])) {
+      continue;
+    }
+
+    const splitAt = lineOffsets[index] + line.length + 1;
+    if (splitAt > chunkStart && splitAt < settled.length) {
+      chunks.push(settled.slice(chunkStart, splitAt));
+      chunkStart = splitAt;
+    }
+  }
+
+  if (chunkStart < settled.length) {
+    chunks.push(settled.slice(chunkStart));
+  }
+
+  return chunks;
+}
+
 function countMathDelimiters(line: string): number {
   return line.split('$$').length - 1;
 }

@@ -17,6 +17,10 @@ type CodeEditorSurfaceProps = {
   fontSize: number;
   showLineNumbers: boolean;
   extensions: Extension[];
+  /** Active document path so MarkdownPreview can resolve relative `.md` and image links. */
+  filePath?: string;
+  /** Active project identifier for authenticated workspace image previews. */
+  projectId?: string | null;
   // Line to reveal once the document is loaded (`path:line` references).
   gotoTarget?: CodeEditorGotoTarget | null;
 };
@@ -31,6 +35,8 @@ export default function CodeEditorSurface({
   fontSize,
   showLineNumbers,
   extensions,
+  filePath,
+  projectId,
   gotoTarget = null,
 }: CodeEditorSurfaceProps) {
   // Tracked as state, not a ref: the editor view is created after the first
@@ -59,10 +65,8 @@ export default function CodeEditorSurface({
 
   if (markdownPreview && isMarkdownFile) {
     return (
-      <div className="h-full overflow-y-auto bg-white dark:bg-gray-900">
-        <div className="prose prose-sm mx-auto max-w-4xl px-8 py-6 dark:prose-invert prose-headings:font-semibold prose-a:text-blue-600 prose-code:text-sm prose-pre:bg-gray-900 prose-img:rounded-lg dark:prose-a:text-blue-400">
-          <MarkdownPreview content={content} />
-        </div>
+      <div className="h-full overflow-hidden">
+        <MarkdownPreview content={content} filePath={filePath} projectId={projectId} />
       </div>
     );
   }

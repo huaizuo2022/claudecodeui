@@ -10,12 +10,21 @@ type UseEditorSidebarOptions = {
   initialWidth?: number;
 };
 
+const MAX_OPEN_TABS = 12;
+
+function getEditorTabKey(file: CodeEditorFile): string {
+  return `${file.projectId ?? ''}::${file.path}::${file.diffInfo ? 'diff' : 'file'}`;
+}
+
 export const useEditorSidebar = ({
   selectedProject,
   isMobile,
   initialWidth = 600,
 }: UseEditorSidebarOptions) => {
   const { t } = useTranslation('codeEditor');
+  // Ordered list of open document tabs in the split pane so users can inspect
+  // multiple `.md` or source files alongside chat without replacing previous ones.
+  const [openFiles, setOpenFiles] = useState<CodeEditorFile[]>([]);
   const [editingFile, setEditingFile] = useState<CodeEditorFile | null>(null);
   const [editorWidth, setEditorWidth] = useState(initialWidth);
   const [editorExpanded, setEditorExpanded] = useState(false);
@@ -65,8 +74,7 @@ export const useEditorSidebar = ({
 
       const normalizedPath = filePath.replace(/\\/g, '/');
       const fileName = normalizedPath.split('/').pop() || filePath;
-
-      setEditingFile({
+      const nextFile: CodeEditorFile = {
         name: fileName,
         path: filePath,
         // DB projectId is forwarded to the editor so it can read/save files
@@ -74,15 +82,92 @@ export const useEditorSidebar = ({
         projectId: selectedProject?.projectId,
         diffInfo,
         line,
+      };
+      const nextKey = getEditorTabKey(nextFile);
+
+      setOpenFiles((previous) => {
+        const existingIndex = previous.findIndex((item) => getEditorTabKey(item) === nextKey);
+        if (existingIndex >= 0) {
+          const updated = previous.slice();
+          updated[existingIndex] = nextFile;
+          return updated;
+        }
+        const appended = [...previous, nextFile];
+        if (appended.length > MAX_OPEN_TABS) {
+          return appended.slice(appended.length - MAX_OPEN_TABS);
+        }
+        return appended;
       });
+      setEditingFile(nextFile);
       return true;
     },
     [selectedProject?.projectId, t],
   );
 
+  const handleSelectTab = useCallback((target: CodeEditorFile): boolean => {
+    const openFile = editingFileRef.current;
+    const isSame = openFile !== null && getEditorTabKey(openFile) === getEditorTabKey(target);
+    if (isSame) {
+      return true;
+    }
+    if (
+      openFile !== null
+      && hasUnsavedChangesRef.current
+      && !window.confirm(t('unsavedChanges.confirmClose'))
+    ) {
+      return false;
+    }
+    setEditingFile(target);
+    return true;
+  }, [t]);
+
+  const handleCloseTab = useCallback((target: CodeEditorFile) => {
+    const targetKey = getEditorTabKey(target);
+    const openFile = editingFileRef.current;
+    const isClosingActive = openFile !== null && getEditorTabKey(openFile) === targetKey;
+    if (
+      isClosingActive
+      && hasUnsavedChangesRef.current
+      && !window.confirm(t('unsavedChanges.confirmClose'))
+    ) {
+      return;
+    }
+
+    setOpenFiles((previous) => {
+      const index = previous.findIndex((item) => getEditorTabKey(item) === targetKey);
+      if (index < 0) {
+        return previous;
+      }
+      const remaining = previous.filter((item) => getEditorTabKey(item) !== targetKey);
+      if (isClosingActive) {
+        const fallback = remaining[index] ?? remaining[index - 1] ?? null;
+        setEditingFile(fallback);
+        if (!fallback) {
+          setEditorExpanded(false);
+        }
+      }
+      return remaining;
+    });
+  }, [t]);
+
   const handleCloseEditor = useCallback(() => {
-    setEditingFile(null);
-    setEditorExpanded(false);
+    const openFile = editingFileRef.current;
+    if (!openFile) {
+      setEditingFile(null);
+      setEditorExpanded(false);
+      return;
+    }
+    const activeKey = getEditorTabKey(openFile);
+    setOpenFiles((previous) => {
+      const index = previous.findIndex((item) => getEditorTabKey(item) === activeKey);
+      const remaining = previous.filter((item) => getEditorTabKey(item) !== activeKey);
+      const fallback = index >= 0 ? (remaining[index] ?? remaining[index - 1] ?? null) : null;
+      setEditingFile(fallback);
+      if (!fallback) {
+        setEditorExpanded(false);
+      }
+      return remaining;
+    });
   }, []);
 
   const handleToggleEditorExpand = useCallback(() => {
@@ -180,12 +265,15 @@ export const useEditorSidebar = ({
   }, [isResizing]);
 
   return {
+    openFiles,
     editingFile,
     editorWidth,
     editorExpanded,
     hasManualWidth,
     resizeHandleRef,
     handleFileOpen,
+    handleSelectTab,
+    handleCloseTab,
     handleCloseEditor,
     handleToggleEditorExpand,
     handleResizeStart,

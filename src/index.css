@@ -1847,3 +1847,52 @@ html[data-airhelm-desktop="mac"].dark ::-webkit-scrollbar-thumb {
 html[data-airhelm-desktop="mac"].dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
 }
+
+/* Kettu-style 200ms delayed image skeleton: fast local/cached loads never flash a grey box */
+@keyframes k-skeleton-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.k-img-skeleton {
+  opacity: 0;
+  animation:
+    k-skeleton-reveal 160ms ease-out 200ms forwards,
+    pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 200ms infinite;
+}
+
+/* Kettu-style subtle breathing streaming caret at the end of live assistant prose */
+@keyframes k-streaming-caret {
+  50% {
+    opacity: 0.28;
+  }
+}
+
+.prose.k-streaming-prose > :is(div, p, h1, h2, h3, h4, h5, h6):last-child::after,
+.prose.k-streaming-prose > :is(ul, ol):last-child > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 2px;
+  vertical-align: 0.12em;
+  background-color: var(--k-fox, #f2581b);
+  animation: k-streaming-caret 1s steps(10, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .k-img-skeleton {
+    opacity: 1;
+    animation: none;
+  }
+
+  .prose.k-streaming-prose > :is(div, p, h1, h2, h3, h4, h5, h6):last-child::after,
+  .prose.k-streaming-prose > :is(ul, ol):last-child > li:last-child::after {
+    animation: none;
+  }
+}

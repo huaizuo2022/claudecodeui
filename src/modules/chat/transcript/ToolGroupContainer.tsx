@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ChevronUp } from 'lucide-react';
 
 import type {
@@ -36,27 +36,26 @@ type ToolGroupContainerProps = {
 /**
  * Totals the lines a run of file edits added and removed.
  *
- * A collapsed group hides every individual diff behind `x4`, so without this
- * the one thing the row could usefully say about a batch of edits — how big it
- * is — is the one thing it did not. Returns null for groups of tools that do
- * not render a diff at all.
+ * Works for both single-tool edit groups and mixed turn-activity summaries so
+ * collapsed desktop timelines always surface total `+added -removed` impact.
  */
 function useGroupDiffStats(
-  toolName: string,
   messages: ChatMessage[],
   createDiff: (oldStr: string, newStr: string) => DiffLine[],
 ): DiffStats | null {
   return useMemo(() => {
-    const config = getToolConfig(toolName).input;
-    if (config.contentType !== 'diff' || !config.getContentProps) {
-      return null;
-    }
-
     let added = 0;
     let removed = 0;
     let counted = 0;
 
     for (const message of messages) {
+      if (!message.toolName) {
+        continue;
+      }
+      const config = getToolConfig(message.toolName).input;
+      if (config.contentType !== 'diff' || !config.getContentProps) {
+        continue;
+      }
       const contentProps = config.getContentProps(parseToolPayload(message.toolInput) ?? {});
       if (typeof contentProps?.oldContent !== 'string' || typeof contentProps?.newContent !== 'string') {
         continue;
@@ -69,8 +68,11 @@ function useGroupDiffStats(
     }
 
     return counted > 0 ? { added, removed } : null;
-  }, [createDiff, messages, toolName]);
+  }, [createDiff, messages]);
 }
+
+const LARGE_GROUP_THRESHOLD = 48;
+const LARGE_GROUP_INITIAL_BATCH = 24;
 
 function getToolGroupIcon(icon: string | undefined, toolName: string): string {
   if (icon === 'terminal') {
@@ -119,10 +121,20 @@ function ToolGroupContainer({
   const [isExpanded, setIsExpanded] = useState(false);
   // Lazy-mount latch so collapsed tool groups never mount child DOM until opened.
   const [hasOpened, setHasOpened] = useState(false);
+  // Caps initial rendered rows when opening huge (>48 step) runs, then fills the rest in a transition.
+  const [renderedLimit, setRenderedLimit] = useState(Number.POSITIVE_INFINITY);
   const showChildren = isExpanded || isExporting;
   if (showChildren && !hasOpened) {
     setHasOpened(true);
   }
+
+  useEffect(() => {
+    if (renderedLimit < group.messages.length && showChildren && !isExporting) {
+      startTransition(() => {
+        setRenderedLimit(Number.POSITIVE_INFINITY);
+      });
+    }
+  }, [group.messages.length, isExporting, renderedLimit, showChildren]);
 
   useEffect(() => () => {
     cancelAnchorRef.current?.();
@@ -140,10 +152,13 @@ function ToolGroupContainer({
     } else {
       cancelAnchorRef.current?.();
       cancelAnchorRef.current = null;
+      if (!hasOpened && group.messages.length > LARGE_GROUP_THRESHOLD) {
+        setRenderedLimit(LARGE_GROUP_INITIAL_BATCH);
+      }
       setHasOpened(true);
       setIsExpanded(true);
     }
-  }, [collapseWithAnchor, isExpanded]);
+  }, [collapseWithAnchor, group.messages.length, hasOpened, isExpanded]);
 
   const { sticky, stuck } = useStickyDisclosure({
     kind: 'group',
@@ -168,11 +183,7 @@ function ToolGroupContainer({
     ? group.activePreview
     : group.preview;
 
-  const groupDiffStats = useGroupDiffStats(
-    isActivitySummary ? '' : group.toolName,
-    group.messages,
-    createDiff,
-  );
+  const groupDiffStats = useGroupDiffStats(group.messages, createDiff);
 
   // Build up to 3 stacked mini tool icons (Kettu `.ui-tcc-group__stack`) for activity summary rows.
   const stackedIcons = useMemo(() => {
@@ -261,8 +272,9 @@ function ToolGroupContainer({
               · {group.lastThoughtTitle}
             </span>
           )}
+          {groupDiffStats && <DiffStatsBadge stats={groupDiffStats} className="ml-auto pl-1.5" />}
           <ChevronRight
-            className={`k-disclosure-chevron ml-auto h-3.5 w-3.5 flex-shrink-0 text-foreground/40 transition-transform duration-200 sm:ml-0 ${
+            className={`k-disclosure-chevron ${groupDiffStats ? '' : 'ml-auto'} h-3.5 w-3.5 flex-shrink-0 text-foreground/40 transition-transform duration-200 sm:ml-0 ${
               isExpanded ? 'rotate-90 opacity-85' : ''
             }`}
             aria-hidden
@@ -319,7 +331,10 @@ function ToolGroupContainer({
               ref={contentRef}
               className="k-step-rail relative ml-2 mt-1 space-y-1.5 pl-4 sm:space-y-2"
             >
-              {group.messages.map((message, index) => {
+              {(isExporting || renderedLimit >= group.messages.length
+                ? group.messages
+                : group.messages.slice(0, renderedLimit)
+              ).map((message, index) => {
                 const dotState = getStepDotState(message);
                 return (
                   <div

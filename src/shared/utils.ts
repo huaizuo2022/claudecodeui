@@ -5,6 +5,8 @@ import { twMerge } from 'tailwind-merge';
 import { PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
 import type {
   AirhelmDesktopBridge,
+  CachedImageDimensions,
+  CachedImageHandle,
   DesktopSoundKind,
   DesktopSoundMode,
   Plugin,
@@ -635,4 +637,245 @@ export function subscribeOpenSidePanel(listener: (panel: 'git' | 'files') => voi
   };
   window.addEventListener(OPEN_SIDE_PANEL_EVENT, handler);
   return () => window.removeEventListener(OPEN_SIDE_PANEL_EVENT, handler);
+}
+
+// ---------------------------
+//----------------- IMAGE BLOB CACHE ------------
+
+type ImageCacheEntry = {
+  key: string;
+  objectUrl: string | null;
+  promise: Promise<string | null>;
+  users: number;
+  bytes: number;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  controller: AbortController | null;
+  dropped: boolean;
+};
+
+const DEFAULT_IMAGE_IDLE_GRACE_MS = 60_000;
+const MAX_IDLE_IMAGE_ENTRIES = 64;
+const MAX_IDLE_IMAGE_BYTES = 96 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION_ENTRIES = 256;
+
+let imageIdleGraceMs = DEFAULT_IMAGE_IDLE_GRACE_MS;
+
+const imageCacheEntries = new Map<string, ImageCacheEntry>();
+const idleImagePool = new Set<ImageCacheEntry>();
+let idleImageBytes = 0;
+
+const imageDimensionCache = new Map<string, CachedImageDimensions>();
+
+function dropImageCacheEntry(entry: ImageCacheEntry): void {
+  if (entry.idleTimer !== null) {
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = null;
+  }
+  if (idleImagePool.delete(entry)) {
+    idleImageBytes = Math.max(0, idleImageBytes - entry.bytes);
+  }
+  if (imageCacheEntries.get(entry.key) === entry) {
+    imageCacheEntries.delete(entry.key);
+  }
+  if (entry.dropped) {
+    return;
+  }
+  entry.dropped = true;
+  if (entry.controller) {
+    entry.controller.abort();
+    entry.controller = null;
+  }
+  const url = entry.objectUrl;
+  entry.objectUrl = null;
+  if (url) {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function evictIdleImageOverflow(): void {
+  while (idleImagePool.size > MAX_IDLE_IMAGE_ENTRIES || idleImageBytes > MAX_IDLE_IMAGE_BYTES) {
+    const oldest = idleImagePool.values().next().value;
+    if (!oldest) {
+      break;
+    }
+    dropImageCacheEntry(oldest);
+  }
+}
+
+function releaseImageCacheEntry(entry: ImageCacheEntry): void {
+  entry.users = Math.max(0, entry.users - 1);
+  if (entry.dropped || entry.users > 0 || imageCacheEntries.get(entry.key) !== entry) {
+    return;
+  }
+
+  // Cancel in-flight fetches that no longer have any mounted consumers.
+  if (entry.objectUrl === null) {
+    dropImageCacheEntry(entry);
+    return;
+  }
+
+  if (idleImagePool.delete(entry)) {
+    idleImageBytes = Math.max(0, idleImageBytes - entry.bytes);
+  }
+  idleImagePool.add(entry);
+  idleImageBytes += entry.bytes;
+
+  if (entry.idleTimer !== null) {
+    clearTimeout(entry.idleTimer);
+  }
+
+  if (imageIdleGraceMs <= 0) {
+    dropImageCacheEntry(entry);
+    return;
+  }
+
+  entry.idleTimer = setTimeout(() => {
+    dropImageCacheEntry(entry);
+  }, imageIdleGraceMs);
+  evictIdleImageOverflow();
+}
+
+/**
+ * Synchronously peeks an already-resolved ObjectURL from the image LRU cache.
+ * Used by chat and code-editor image renderers so remounts paint on frame 1 with zero flicker.
+ */
+export function peekCachedImageUrl(cacheKey: string): string | null {
+  const entry = imageCacheEntries.get(cacheKey);
+  if (!entry || entry.dropped) {
+    return null;
+  }
+  return entry.objectUrl;
+}
+
+/**
+ * Acquires a reference-counted ObjectURL for `cacheKey`, keeping resolved URLs warm
+ * in an idle LRU pool (60s grace period) across streaming/scroll remounts.
+ * Used by chat's MarkdownImage/ChatMessageImages and code-editor's MarkdownPreview.
+ */
+export function acquireCachedImageUrl(
+  cacheKey: string,
+  fetcher: (signal: AbortSignal) => Promise<Blob | null>,
+): CachedImageHandle {
+  let entry = imageCacheEntries.get(cacheKey);
+
+  if (!entry || entry.dropped) {
+    const controller = new AbortController();
+    const nextEntry: ImageCacheEntry = {
+      key: cacheKey,
+      objectUrl: null,
+      promise: Promise.resolve(null),
+      users: 0,
+      bytes: 0,
+      idleTimer: null,
+      controller,
+      dropped: false,
+    };
+
+    const promise = (async () => {
+      try {
+        const blob = await fetcher(controller.signal);
+        if (nextEntry.dropped || imageCacheEntries.get(cacheKey) !== nextEntry) {
+          return null;
+        }
+        if (!blob) {
+          dropImageCacheEntry(nextEntry);
+          return null;
+        }
+        const objectUrl = URL.createObjectURL(blob);
+        nextEntry.objectUrl = objectUrl;
+        nextEntry.bytes = blob.size;
+        nextEntry.controller = null;
+        if (nextEntry.users === 0) {
+          releaseImageCacheEntry(nextEntry);
+        }
+        return objectUrl;
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          return null;
+        }
+        dropImageCacheEntry(nextEntry);
+        return null;
+      }
+    })();
+
+    nextEntry.promise = promise;
+    imageCacheEntries.set(cacheKey, nextEntry);
+    entry = nextEntry;
+  }
+
+  if (entry.idleTimer !== null) {
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = null;
+  }
+  if (idleImagePool.delete(entry)) {
+    idleImageBytes = Math.max(0, idleImageBytes - entry.bytes);
+  }
+
+  entry.users += 1;
+  const boundEntry = entry;
+  let released = false;
+
+  return {
+    url: boundEntry.objectUrl,
+    promise: boundEntry.promise,
+    release: () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      releaseImageCacheEntry(boundEntry);
+    },
+  };
+}
+
+/** Immediately drops and revokes a cached ObjectURL entry (e.g. when an image fails to decode). */
+export function invalidateCachedImageUrl(cacheKey: string): void {
+  const entry = imageCacheEntries.get(cacheKey);
+  if (entry) {
+    dropImageCacheEntry(entry);
+  }
+}
+
+/** Stores decoded natural image dimensions so remounts lock aspect-ratio without layout shift. */
+export function rememberImageDimensions(cacheKey: string, dimensions: CachedImageDimensions): void {
+  if (
+    !Number.isFinite(dimensions.width)
+    || !Number.isFinite(dimensions.height)
+    || dimensions.width <= 0
+    || dimensions.height <= 0
+  ) {
+    return;
+  }
+  if (imageDimensionCache.has(cacheKey)) {
+    imageDimensionCache.delete(cacheKey);
+  }
+  imageDimensionCache.set(cacheKey, dimensions);
+  if (imageDimensionCache.size > MAX_IMAGE_DIMENSION_ENTRIES) {
+    const oldestKey = imageDimensionCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      imageDimensionCache.delete(oldestKey);
+    }
+  }
+}
+
+/** Returns previously remembered natural dimensions for `cacheKey`, or null if unseen. */
+export function getCachedImageDimensions(cacheKey: string): CachedImageDimensions | null {
+  return imageDimensionCache.get(cacheKey) ?? null;
+}
+
+/** Overrides the idle grace period before cached image ObjectURLs are revoked; used by unit tests. */
+export function setImageCacheGracePeriodMsForTest(ms: number): void {
+  imageIdleGraceMs = ms;
+}
+
+/** Revokes and clears all cached image ObjectURLs and remembered dimensions; used by unit tests. */
+export function clearImageBlobCache(): void {
+  for (const entry of Array.from(imageCacheEntries.values())) {
+    dropImageCacheEntry(entry);
+  }
+  imageCacheEntries.clear();
+  idleImagePool.clear();
+  idleImageBytes = 0;
+  imageDimensionCache.clear();
+  imageIdleGraceMs = DEFAULT_IMAGE_IDLE_GRACE_MS;
 }

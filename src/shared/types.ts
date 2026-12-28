@@ -2137,3 +2137,22 @@ export type AirhelmDesktopBridge = {
   onSoundModeChanged?: (callback: (mode: DesktopSoundMode) => void) => () => void;
   onZoomChanged?: (callback: (factor: number) => void) => () => void;
 };
+
+// ---------------------------
+//----------------- IMAGE BLOB CACHE TYPES ------------
+
+/** Natural pixel dimensions remembered for a decoded image so remounts lock aspect-ratio immediately. */
+export type CachedImageDimensions = {
+  width: number;
+  height: number;
+};
+
+/** Reference-counted handle returned by `acquireCachedImageUrl` in `src/shared/utils.ts`. */
+export type CachedImageHandle = {
+  /** Synchronously available ObjectURL when already resolved in cache. */
+  url: string | null;
+  /** Resolves to the cached ObjectURL or null when the fetch fails. */
+  promise: Promise<string | null>;
+  /** Decrements active consumer count and schedules idle eviction when zero. */
+  release: () => void;
+};
