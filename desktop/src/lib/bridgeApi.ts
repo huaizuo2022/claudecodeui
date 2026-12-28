@@ -1,4 +1,5 @@
 import type {
+  ArchivedSessionItem,
   BotNoteEntry,
   BotProjectGrant,
   BotRecord,
@@ -217,6 +218,20 @@ export const bridgeApi = {
     return res.project ?? res;
   },
 
+  async renameProject(projectId: string, displayName: string): Promise<void> {
+    await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/rename`, {
+      method: 'PUT',
+      body: JSON.stringify({ displayName }),
+    });
+  },
+
+  async toggleProjectStar(projectId: string): Promise<{ isStarred?: boolean }> {
+    return apiFetch<{ isStarred?: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/toggle-star`,
+      { method: 'POST' },
+    );
+  },
+
   async listRecentConversations(
     limit = 100,
     offset = 0,
@@ -259,10 +274,38 @@ export const bridgeApi = {
     });
   },
 
-  async deleteSession(sessionId: string): Promise<void> {
+  async deleteSession(sessionId: string, options?: { force?: boolean }): Promise<void> {
+    const forceQuery = options?.force ? '?force=true' : '';
+    await apiFetch(`/api/providers/sessions/${encodeURIComponent(sessionId)}${forceQuery}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async archiveSession(sessionId: string): Promise<void> {
     await apiFetch(`/api/providers/sessions/${encodeURIComponent(sessionId)}`, {
       method: 'DELETE',
     });
+  },
+
+  async restoreSession(sessionId: string): Promise<void> {
+    await apiFetch(`/api/providers/sessions/${encodeURIComponent(sessionId)}/restore`, {
+      method: 'POST',
+    });
+  },
+
+  async listArchivedSessions(): Promise<ArchivedSessionItem[]> {
+    const res = await apiFetch<ApiEnvelope<{ sessions: ArchivedSessionItem[] }>>(
+      '/api/providers/sessions/archived',
+    );
+    return res.data?.sessions ?? [];
+  },
+
+  async getProviderSessionId(sessionId: string): Promise<string | null> {
+    const res = await apiFetch<ApiEnvelope<{ sessionId?: string | null }>>(
+      `/api/providers/sessions/${encodeURIComponent(sessionId)}/provider-id`,
+    );
+    const id = res.data?.sessionId;
+    return typeof id === 'string' && id.trim().length > 0 ? id.trim() : null;
   },
 
   async forkSession(

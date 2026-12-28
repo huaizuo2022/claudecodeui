@@ -71,6 +71,19 @@ export type ConversationItem = {
   isStarred?: boolean;
 };
 
+export type ArchivedSessionItem = {
+  sessionId: string;
+  provider: ProviderId;
+  projectId: string | null;
+  projectPath: string | null;
+  projectDisplayName: string;
+  sessionTitle: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  lastActivity: string | null;
+  isProjectArchived?: boolean;
+};
+
 export type RunningSessionItem = {
   sessionId: string;
   provider: ProviderId;

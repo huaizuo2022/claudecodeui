@@ -1,5 +1,7 @@
 import {
   Bot,
+  Check,
+  Copy,
   Eraser,
   Folder,
   GitBranch,
@@ -27,6 +29,7 @@ import { ThreadView } from '@desktop/components/ThreadView';
 import { BridgeSocket, bridgeApi } from '@desktop/lib/bridgeApi';
 import {
   ZOOM_OPTIONS,
+  PROVIDER_META,
   applyPrefsToDocument,
   getDesktopIPC,
   loadPrefs,
@@ -35,7 +38,13 @@ import {
   resolveDarkMode,
   savePrefs,
 } from '@desktop/lib/prefs';
+import {
+  copyTextToClipboard,
+  formatShortSessionId,
+  resolveProviderSessionId,
+} from '@desktop/lib/sessionActions';
 import type {
+  ArchivedSessionItem,
   BotRecord,
   ComposerNotice,
   ConversationItem,
@@ -188,6 +197,7 @@ export function App() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [pinned, setPinned] = useState<ConversationItem[]>([]);
   const [recent, setRecent] = useState<ConversationItem[]>([]);
+  const [archived, setArchived] = useState<ArchivedSessionItem[]>([]);
   const [running, setRunning] = useState<RunningSessionItem[]>([]);
   const [capabilities, setCapabilities] = useState<ProviderCapability[]>([]);
   const [bots, setBots] = useState<BotRecord[]>([]);
@@ -216,6 +226,7 @@ export function App() {
   const [sideDrawerOpen, setSideDrawerOpen] = useState(false);
   const [headerRenaming, setHeaderRenaming] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState('');
+  const [headerCopiedId, setHeaderCopiedId] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [branchByProjectId, setBranchByProjectId] = useState<Record<string, string>>({});
   const [workingChanges, setWorkingChanges] = useState<WorkingChangesSummary | null>(null);
@@ -439,15 +450,17 @@ export function App() {
   const refreshWorkspace = useCallback(async (includeProjects = false) => {
     setIsRefreshing(true);
     try {
-      const [recentList, pinnedList, runningList, caps, botList] = await Promise.all([
+      const [recentList, pinnedList, archivedList, runningList, caps, botList] = await Promise.all([
         fetchRecentForFilter(prefsRef.current.providerFilter),
         bridgeApi.listPinnedSessions().catch(() => [] as ConversationItem[]),
+        bridgeApi.listArchivedSessions().catch(() => [] as ArchivedSessionItem[]),
         bridgeApi.listRunningSessions().catch(() => [] as RunningSessionItem[]),
         bridgeApi.getCapabilities().catch(() => [] as ProviderCapability[]),
         bridgeApi.listBots().catch(() => null),
       ]);
       setRecent(recentList);
       setPinned(pinnedList);
+      setArchived(archivedList);
       setRunning(runningList);
       if (caps.length > 0) setCapabilities(caps);
       if (botList) setBots(botList);
@@ -1522,15 +1535,90 @@ export function App() {
 
   const handleTogglePin = async (sessionId: string, currentlyPinned: boolean) => {
     await bridgeApi.setSessionPinned(sessionId, !currentlyPinned).catch(() => {});
+    notify(currentlyPinned ? '已取消置顶' : '已置顶对话');
     void refreshWorkspace();
   };
 
-  const handleDeleteSession = async (sessionId: string) => {
-    await bridgeApi.deleteSession(sessionId).catch(() => {});
-    if (screen.kind === 'thread' && screen.sessionId === sessionId) {
-      setScreen({ kind: 'start', projectId: selectedProjectId });
+  const handleAbortSession = (sessionId: string) => {
+    socketRef.current?.abort(sessionId);
+    notify('已发送停止指令');
+  };
+
+  const handleArchiveSession = async (sessionId: string, title?: string) => {
+    try {
+      await bridgeApi.archiveSession(sessionId);
+      if (screen.kind === 'thread' && screen.sessionId === sessionId) {
+        setScreen({ kind: 'start', projectId: selectedProjectId });
+      }
+      notify(`已归档「${title || '对话'}」（可在侧边栏底部“已归档”恢复）`);
+      void refreshWorkspace();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '归档会话失败');
     }
-    void refreshWorkspace();
+  };
+
+  const handleRestoreSession = async (sessionId: string, title?: string) => {
+    try {
+      await bridgeApi.restoreSession(sessionId);
+      notify(`已恢复「${title || '对话'}」到对话列表`);
+      void refreshWorkspace();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '恢复会话失败');
+    }
+  };
+
+  const handleDeleteSession = async (sessionId: string, title?: string) => {
+    try {
+      await bridgeApi.deleteSession(sessionId, { force: true });
+      if (screen.kind === 'thread' && screen.sessionId === sessionId) {
+        setScreen({ kind: 'start', projectId: selectedProjectId });
+      }
+      notify(`已永久删除「${title || '对话'}」`);
+      void refreshWorkspace();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '永久删除失败');
+    }
+  };
+
+  const handleRenameProject = async (projectId: string, displayName: string) => {
+    const trimmed = displayName.trim();
+    if (!trimmed) return;
+    try {
+      await bridgeApi.renameProject(projectId, trimmed);
+      notify(`项目已重命名为「${trimmed}」`);
+      void refreshWorkspace(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '重命名项目失败');
+    }
+  };
+
+  const handleToggleProjectStar = async (projectId: string) => {
+    try {
+      const res = await bridgeApi.toggleProjectStar(projectId);
+      notify(res.isStarred ? '已星标收藏项目' : '已取消项目星标');
+      void refreshWorkspace(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '更新项目收藏状态失败');
+    }
+  };
+
+  const handleCopyActiveSessionId = async () => {
+    if (screen.kind !== 'thread') return;
+    const providerShort = PROVIDER_META[screen.provider]?.short ?? screen.provider;
+    const resolved = await resolveProviderSessionId(screen.sessionId);
+    const targetId = resolved || screen.sessionId;
+    const ok = await copyTextToClipboard(targetId);
+    if (!ok) {
+      notify('复制失败，请检查系统剪贴板权限');
+      return;
+    }
+    setHeaderCopiedId(true);
+    window.setTimeout(() => setHeaderCopiedId(false), 1600);
+    if (resolved) {
+      notify(`已复制 ${providerShort} Session ID：${formatShortSessionId(resolved, 28)}`);
+    } else {
+      notify(`尚未生成 ${providerShort} 外部 ID，已复制 Airhelm 会话 ID：${formatShortSessionId(screen.sessionId, 24)}`);
+    }
   };
 
   // Sidebar drag resize
@@ -1604,6 +1692,7 @@ export function App() {
     screen.kind === 'thread'
       ? recent.find((r) => r.sessionId === screen.sessionId) ??
         pinned.find((p) => p.sessionId === screen.sessionId) ??
+        archived.find((a) => a.sessionId === screen.sessionId) ??
         null
       : null;
 
@@ -1764,6 +1853,7 @@ export function App() {
         projects={projects}
         pinned={pinned}
         recent={recent}
+        archived={archived}
         running={running}
         bots={bots}
         collapsedProjects={collapsedSet}
@@ -1821,7 +1911,13 @@ export function App() {
         onRenameSession={(sid, title) => void handleRenameSession(sid, title)}
         onForkSession={(sid) => void handleForkSession(sid)}
         onClearSessionContext={(sid) => void handleClearSessionContext(sid)}
-        onDeleteSession={(sid) => void handleDeleteSession(sid)}
+        onAbortSession={handleAbortSession}
+        onArchiveSession={(sid, title) => void handleArchiveSession(sid, title)}
+        onRestoreSession={(sid, title) => void handleRestoreSession(sid, title)}
+        onDeleteSession={(sid, title) => void handleDeleteSession(sid, title)}
+        onRenameProject={(pid, name) => void handleRenameProject(pid, name)}
+        onToggleProjectStar={(pid) => void handleToggleProjectStar(pid)}
+        onNotify={notify}
         onOpenUsage={() => setScreen({ kind: 'usage' })}
         onOpenSettings={(section: SettingsSectionId = 'appearance') => {
           setScreen((cur) => {
@@ -1916,17 +2012,31 @@ export function App() {
                   </span>
                 )}
                 {!headerRenaming && (
-                  <button
-                    type="button"
-                    className="k-icon-btn"
-                    title="重命名会话"
-                    onClick={() => {
-                      setHeaderTitleDraft(activeConversation?.sessionTitle || '');
-                      setHeaderRenaming(true);
-                    }}
-                  >
-                    <Pencil size={12.5} />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="k-icon-btn"
+                      title="重命名会话"
+                      onClick={() => {
+                        setHeaderTitleDraft(activeConversation?.sessionTitle || '');
+                        setHeaderRenaming(true);
+                      }}
+                    >
+                      <Pencil size={12.5} />
+                    </button>
+                    <button
+                      type="button"
+                      className="k-icon-btn"
+                      title={`复制当前 ${PROVIDER_META[screen.provider]?.short ?? screen.provider} Session ID`}
+                      onClick={() => void handleCopyActiveSessionId()}
+                    >
+                      {headerCopiedId ? (
+                        <Check size={12.5} style={{ color: 'var(--success)' }} />
+                      ) : (
+                        <Copy size={12.5} />
+                      )}
+                    </button>
+                  </>
                 )}
                 {activeProject && (
                   <span className="k-main__subtitle">· {activeProject.displayName}</span>

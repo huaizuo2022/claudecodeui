@@ -1,11 +1,18 @@
 import {
   Activity,
+  Archive,
+  ArchiveRestore,
   BarChart3,
   Bot,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Eraser,
+  FileText,
   FilterX,
+  FolderOpen,
   GitFork,
   Keyboard,
   Loader2,
@@ -15,20 +22,41 @@ import {
   PanelLeftClose,
   Pencil,
   Pin,
+  PinOff,
   Plus,
   QrCode,
   RefreshCw,
   Search,
   Settings,
+  Square,
   SquarePen,
+  Star,
+  Terminal,
   Trash2,
+  Type,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { BotAvatar } from '@desktop/components/BotAvatar';
+import {
+  ContextMenu,
+  type ContextMenuAnchor,
+  type ContextMenuEntry,
+} from '@desktop/components/ContextMenu';
 import { MacFolderIcon, ProviderBadge } from '@desktop/components/ProviderBadge';
-import { PROVIDER_META, formatRelativeAge } from '@desktop/lib/prefs';
+import { bridgeApi } from '@desktop/lib/bridgeApi';
+import { PROVIDER_META, formatRelativeAge, getDesktopIPC } from '@desktop/lib/prefs';
+import {
+  buildCliResumeCommand,
+  copyTextToClipboard,
+  formatShortSessionId,
+  formatTranscriptAsMarkdown,
+  getCachedProviderSessionId,
+  resolveProviderSessionId,
+  supportsCliResumeCommand,
+} from '@desktop/lib/sessionActions';
 import type {
+  ArchivedSessionItem,
   BotRecord,
   ConversationItem,
   MainScreen,
@@ -41,6 +69,30 @@ import type {
 
 const FILTER_PROVIDERS: ProviderId[] = ['claude', 'codex', 'cursor', 'opencode', 'antigravity'];
 
+type SidebarMenuState =
+  | {
+      kind: 'session';
+      anchor: ContextMenuAnchor;
+      item: ConversationItem;
+      archived?: boolean;
+      projectPath?: string | null;
+    }
+  | {
+      kind: 'project';
+      anchor: ContextMenuAnchor;
+      project: ProjectRecord;
+    }
+  | {
+      kind: 'bot';
+      anchor: ContextMenuAnchor;
+      bot: BotRecord;
+    };
+
+type ProviderIdLookupState = {
+  status: 'idle' | 'loading' | 'ready' | 'unavailable';
+  id: string | null;
+};
+
 type SidebarProps = {
   screen: MainScreen;
   sidebarView: SidebarViewMode;
@@ -48,6 +100,7 @@ type SidebarProps = {
   projects: ProjectRecord[];
   pinned: ConversationItem[];
   recent: ConversationItem[];
+  archived: ArchivedSessionItem[];
   running: RunningSessionItem[];
   bots: BotRecord[];
   collapsedProjects: Set<string>;
@@ -69,7 +122,13 @@ type SidebarProps = {
   onRenameSession: (sessionId: string, newTitle: string) => void;
   onForkSession: (sessionId: string) => void;
   onClearSessionContext: (sessionId: string) => void;
+  onAbortSession: (sessionId: string) => void;
+  onArchiveSession: (sessionId: string, title: string) => void;
+  onRestoreSession: (sessionId: string, title: string) => void;
   onDeleteSession: (sessionId: string, title: string) => void;
+  onRenameProject: (projectId: string, displayName: string) => void;
+  onToggleProjectStar: (projectId: string) => void;
+  onNotify: (message: string) => void;
   onOpenUsage: () => void;
   onOpenSettings: (section?: SettingsSectionId) => void;
   onExitSettings: () => void;
@@ -92,6 +151,7 @@ export function Sidebar({
   projects,
   pinned,
   recent,
+  archived,
   running,
   bots,
   collapsedProjects,
@@ -109,7 +169,13 @@ export function Sidebar({
   onRenameSession,
   onForkSession,
   onClearSessionContext,
+  onAbortSession,
+  onArchiveSession,
+  onRestoreSession,
   onDeleteSession,
+  onRenameProject,
+  onToggleProjectStar,
+  onNotify,
   onOpenUsage,
   onOpenSettings,
   onExitSettings,
@@ -118,10 +184,29 @@ export function Sidebar({
   onCollapse,
 }: SidebarProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
+  const [menuState, setMenuState] = useState<SidebarMenuState | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [renamingProjectId, setRenamingProjectId] = useState<string | null>(null);
+  const [renameProjectDraft, setRenameProjectDraft] = useState('');
   const [botsExpanded, setBotsExpanded] = useState(true);
+  const [archivedExpanded, setArchivedExpanded] = useState(false);
+  const [providerIdLookup, setProviderIdLookup] = useState<ProviderIdLookupState>({
+    status: 'idle',
+    id: null,
+  });
+  const [exportingId, setExportingId] = useState<string | null>(null);
+  const [copiedIdFlash, setCopiedIdFlash] = useState(false);
+
+  const providerIdReqSeqRef = useRef(0);
+
+  const projectById = useMemo(() => {
+    const map = new Map<string, ProjectRecord>();
+    for (const proj of projects) {
+      map.set(proj.projectId, proj);
+    }
+    return map;
+  }, [projects]);
 
   // Kettu-style strict separation: Bot main/work sessions & ~/.cloudcli/bots/*
   // internal workspaces stay inside the dedicated Bots section and never pollute
@@ -153,27 +238,194 @@ export function Sidebar({
   };
 
   useEffect(() => {
-    if (!openRowMenuId) return;
-    const onDown = () => setOpenRowMenuId(null);
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [openRowMenuId]);
-  const pinnedIds = new Set(pinned.map((item) => item.sessionId));
-  const runningIds = new Set(running.map((item) => item.sessionId));
+    if (!confirmDeleteId) return;
+    const timer = window.setTimeout(() => {
+      setConfirmDeleteId(null);
+    }, 3200);
+    return () => window.clearTimeout(timer);
+  }, [confirmDeleteId]);
+
+  const closeMenu = useCallback(() => {
+    providerIdReqSeqRef.current += 1;
+    setMenuState(null);
+    setConfirmDeleteId(null);
+    setCopiedIdFlash(false);
+    setProviderIdLookup({ status: 'idle', id: null });
+  }, []);
+
+  const openSessionMenu = useCallback(
+    (
+      item: ConversationItem,
+      anchor: ContextMenuAnchor,
+      options?: { archived?: boolean; projectPath?: string | null },
+    ) => {
+      const seq = ++providerIdReqSeqRef.current;
+      setConfirmDeleteId(null);
+      setCopiedIdFlash(false);
+      setMenuState({
+        kind: 'session',
+        anchor,
+        item,
+        archived: options?.archived,
+        projectPath: options?.projectPath,
+      });
+
+      const cached = getCachedProviderSessionId(item.sessionId);
+      if (cached) {
+        setProviderIdLookup({ status: 'ready', id: cached });
+        return;
+      }
+
+      setProviderIdLookup({ status: 'loading', id: null });
+      void resolveProviderSessionId(item.sessionId).then((resolved) => {
+        if (seq !== providerIdReqSeqRef.current) return;
+        if (resolved) {
+          setProviderIdLookup({ status: 'ready', id: resolved });
+        } else {
+          setProviderIdLookup({ status: 'unavailable', id: null });
+        }
+      });
+    },
+    [],
+  );
+
+  const openProjectMenu = useCallback((project: ProjectRecord, anchor: ContextMenuAnchor) => {
+    providerIdReqSeqRef.current += 1;
+    setConfirmDeleteId(null);
+    setProviderIdLookup({ status: 'idle', id: null });
+    setMenuState({ kind: 'project', anchor, project });
+  }, []);
+
+  const openBotMenu = useCallback(
+    (bot: BotRecord, anchor: ContextMenuAnchor) => {
+      const seq = ++providerIdReqSeqRef.current;
+      setConfirmDeleteId(null);
+      setCopiedIdFlash(false);
+      setMenuState({ kind: 'bot', anchor, bot });
+      if (!bot.mainSessionId) {
+        setProviderIdLookup({ status: 'unavailable', id: null });
+        return;
+      }
+      const cached = getCachedProviderSessionId(bot.mainSessionId);
+      if (cached) {
+        setProviderIdLookup({ status: 'ready', id: cached });
+        return;
+      }
+      setProviderIdLookup({ status: 'loading', id: null });
+      void resolveProviderSessionId(bot.mainSessionId).then((resolved) => {
+        if (seq !== providerIdReqSeqRef.current) return;
+        setProviderIdLookup(resolved ? { status: 'ready', id: resolved } : { status: 'unavailable', id: null });
+      });
+    },
+    [],
+  );
+
+  const handleCopySessionId = useCallback(
+    async (sessionId: string, provider: ProviderId) => {
+      const providerShort = PROVIDER_META[provider]?.short ?? provider;
+      const resolved = await resolveProviderSessionId(sessionId);
+      const targetId = resolved || sessionId;
+      const ok = await copyTextToClipboard(targetId);
+      if (!ok) {
+        onNotify('复制失败，请检查系统剪贴板权限');
+        return;
+      }
+      if (resolved) {
+        onNotify(`已复制 ${providerShort} Session ID：${formatShortSessionId(resolved, 28)}`);
+      } else {
+        onNotify(`尚未生成 ${providerShort} 外部 ID，已复制 Airhelm 会话 ID：${formatShortSessionId(sessionId, 24)}`);
+      }
+    },
+    [onNotify],
+  );
+
+  const handleCopyResumeCommand = useCallback(
+    async (sessionId: string, provider: ProviderId, projectPath?: string | null) => {
+      const providerShort = PROVIDER_META[provider]?.short ?? provider;
+      const resolved = await resolveProviderSessionId(sessionId);
+      if (!resolved) {
+        onNotify(`该会话尚未生成 ${providerShort} 外部 Session ID，发送首条消息后即可恢复`);
+        return;
+      }
+      const cmd = buildCliResumeCommand(provider, resolved, projectPath);
+      if (!cmd) {
+        onNotify(`${providerShort} 暂不支持终端 CLI 恢复命令`);
+        return;
+      }
+      const ok = await copyTextToClipboard(cmd);
+      onNotify(ok ? `已复制终端恢复命令：${cmd}` : '复制失败，请检查系统剪贴板权限');
+    },
+    [onNotify],
+  );
+
+  const handleCopyTranscriptMarkdown = useCallback(
+    async (item: ConversationItem, projectPath?: string | null) => {
+      if (exportingId === item.sessionId) return;
+      setExportingId(item.sessionId);
+      try {
+        const [history, providerId] = await Promise.all([
+          bridgeApi.getSessionMessages(item.sessionId, 500, 0),
+          resolveProviderSessionId(item.sessionId),
+        ]);
+        const markdown = formatTranscriptAsMarkdown({
+          title: item.sessionTitle,
+          provider: item.provider,
+          sessionId: item.sessionId,
+          providerSessionId: providerId,
+          projectPath,
+          messages: history.messages,
+        });
+        const ok = await copyTextToClipboard(markdown);
+        onNotify(
+          ok
+            ? `已复制对话 Markdown（共 ${history.messages.length} 条记录）`
+            : '复制失败，请检查系统剪贴板权限',
+        );
+      } catch (err) {
+        onNotify(err instanceof Error ? `导出失败：${err.message}` : '导出对话内容失败');
+      } finally {
+        setExportingId((cur) => (cur === item.sessionId ? null : cur));
+      }
+    },
+    [exportingId, onNotify],
+  );
+
+  const pinnedIds = useMemo(() => new Set(pinned.map((item) => item.sessionId)), [pinned]);
+  const runningIds = useMemo(() => new Set(running.map((item) => item.sessionId)), [running]);
   const activeSessionId = screen.kind === 'thread' ? screen.sessionId : null;
   const isSettings = screen.kind === 'settings';
+  const openMenuSessionId = menuState?.kind === 'session' ? menuState.item.sessionId : null;
+  const openMenuProjectId = menuState?.kind === 'project' ? menuState.project.projectId : null;
+  const openMenuBotId = menuState?.kind === 'bot' ? menuState.bot.botId : null;
 
-  const renderConversationRow = (item: ConversationItem, showProject = true) => {
+  const renderConversationRow = (
+    item: ConversationItem,
+    showProject = true,
+    options?: { archived?: boolean; projectPath?: string | null },
+  ) => {
     const isActive = activeSessionId === item.sessionId;
     const isPinned = pinnedIds.has(item.sessionId);
     const isBusy = runningIds.has(item.sessionId);
     const age = formatRelativeAge(item.lastActivity);
+    const isArchived = Boolean(options?.archived);
 
     const isRenaming = renamingId === item.sessionId;
-    const isMenuOpen = openRowMenuId === item.sessionId;
+    const isMenuOpen = openMenuSessionId === item.sessionId;
 
     return (
-      <div key={item.sessionId} className="k-thread-row" data-menu-open={isMenuOpen ? 'true' : undefined}>
+      <div
+        key={`${isArchived ? 'arch:' : ''}${item.sessionId}`}
+        className="k-thread-row"
+        data-menu-open={isMenuOpen ? 'true' : undefined}
+        data-archived={isArchived ? 'true' : undefined}
+        onContextMenu={(e) => {
+          // Shift+Right-click preserves Electron's native menu (Inspect / Reload).
+          if (e.shiftKey || isRenaming) return;
+          e.preventDefault();
+          e.stopPropagation();
+          openSessionMenu(item, { kind: 'point', x: e.clientX, y: e.clientY }, options);
+        }}
+      >
         {isRenaming ? (
           <form
             className="k-rename-inline"
@@ -208,7 +460,7 @@ export function Sidebar({
                 provider: item.provider,
               })
             }
-            title={item.sessionTitle}
+            title={`${item.sessionTitle || '未命名对话'}（右键查看更多操作与复制 ID）`}
           >
             <span className="k-thread-row__body">
               <span className="k-thread-row__top">
@@ -236,98 +488,596 @@ export function Sidebar({
 
         {!isRenaming && (
           <div className="k-thread-row__tools">
+            {isArchived ? (
+              <button
+                type="button"
+                className="k-row-tool"
+                title="恢复到对话列表"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRestoreSession(item.sessionId, item.sessionTitle);
+                }}
+              >
+                <ArchiveRestore size={13} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="k-row-tool"
+                title={isPinned ? '取消置顶' : '置顶对话'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTogglePin(item.sessionId, isPinned);
+                }}
+              >
+                <Pin size={13} fill={isPinned ? 'currentColor' : 'none'} />
+              </button>
+            )}
             <button
               type="button"
               className="k-row-tool"
-              title={isPinned ? '取消置顶' : '置顶对话'}
-              onClick={(e) => {
-                e.stopPropagation();
-                onTogglePin(item.sessionId, isPinned);
-              }}
-            >
-              <Pin size={13} fill={isPinned ? 'currentColor' : 'none'} />
-            </button>
-            <button
-              type="button"
-              className="k-row-tool"
-              title="更多操作（重命名 / Fork / 清空上下文 / 删除）"
+              data-ctx-trigger="true"
+              aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+              title="更多操作（复制 Session ID / 恢复命令 / 重命名 / Fork / 归档 / 删除）"
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                setOpenRowMenuId((cur) => (cur === item.sessionId ? null : item.sessionId));
+                if (isMenuOpen) {
+                  closeMenu();
+                  return;
+                }
+                openSessionMenu(
+                  item,
+                  { kind: 'rect', rect: e.currentTarget.getBoundingClientRect(), align: 'right' },
+                  options,
+                );
               }}
             >
               <MoreHorizontal size={13} />
             </button>
           </div>
         )}
-
-        {isMenuOpen && (
-          <div
-            className="k-row-menu"
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              className="k-popover__item"
-              onClick={() => {
-                setOpenRowMenuId(null);
-                setRenamingId(item.sessionId);
-                setRenameDraft(item.sessionTitle || '');
-              }}
-            >
-              <Pencil size={12.5} />
-              <span>重命名</span>
-            </button>
-            <button
-              type="button"
-              className="k-popover__item"
-              onClick={() => {
-                setOpenRowMenuId(null);
-                onForkSession(item.sessionId);
-              }}
-            >
-              <GitFork size={12.5} />
-              <span>分叉会话 (Fork)</span>
-            </button>
-            <button
-              type="button"
-              className="k-popover__item"
-              onClick={() => {
-                setOpenRowMenuId(null);
-                onClearSessionContext(item.sessionId);
-              }}
-            >
-              <Eraser size={12.5} />
-              <span>清空上下文</span>
-            </button>
-            <div className="k-popover__sep" />
-            <button
-              type="button"
-              className="k-popover__item"
-              style={{ color: 'var(--danger)' }}
-              onClick={() => {
-                if (confirmDeleteId === item.sessionId) {
-                  setConfirmDeleteId(null);
-                  setOpenRowMenuId(null);
-                  onDeleteSession(item.sessionId, item.sessionTitle);
-                } else {
-                  setConfirmDeleteId(item.sessionId);
-                  window.setTimeout(() => {
-                    setConfirmDeleteId((cur) => (cur === item.sessionId ? null : cur));
-                  }, 3000);
-                }
-              }}
-            >
-              <Trash2 size={12.5} />
-              <span>{confirmDeleteId === item.sessionId ? '再次点击确认删除' : '删除对话'}</span>
-            </button>
-          </div>
-        )}
       </div>
     );
   };
+
+  // Build active Portal Context Menu header + items
+  const activeMenuConfig = useMemo<{
+    header: React.ReactNode;
+    entries: ContextMenuEntry[];
+    width: number;
+  } | null>(() => {
+    if (!menuState) return null;
+    const ipc = getDesktopIPC();
+
+    if (menuState.kind === 'session') {
+      const { item, archived: isArchived, projectPath: explicitProjectPath } = menuState;
+      const providerMeta = PROVIDER_META[item.provider] ?? {
+        name: item.provider,
+        short: item.provider,
+        color: 'var(--accent)',
+        bg: 'var(--bg-chip)',
+      };
+      const isPinned = pinnedIds.has(item.sessionId);
+      const isBusy = runningIds.has(item.sessionId);
+      const matchedProject = item.projectId ? projectById.get(item.projectId) ?? null : null;
+      const resolvedProjectPath = explicitProjectPath || matchedProject?.fullPath || null;
+      const hasProviderId = providerIdLookup.status === 'ready' && Boolean(providerIdLookup.id);
+      const isLoadingId = providerIdLookup.status === 'loading';
+      const canResumeCli = supportsCliResumeCommand(item.provider);
+      const isConfirmingDelete = confirmDeleteId === item.sessionId;
+
+      const headerIdText = isLoadingId
+        ? '正在获取 Session ID…'
+        : hasProviderId && providerIdLookup.id
+          ? formatShortSessionId(providerIdLookup.id, 24)
+          : `Airhelm · ${formatShortSessionId(item.sessionId, 16)}`;
+
+      const header = (
+        <div className="k-ctx-menu__session-head">
+          <div className="k-ctx-menu__session-title-row">
+            <ProviderBadge provider={item.provider} size={14} />
+            <span className="k-ctx-menu__session-title" title={item.sessionTitle}>
+              {item.sessionTitle || '未命名对话'}
+            </span>
+          </div>
+          <div className="k-ctx-menu__session-meta">
+            <span className="k-ctx-menu__provider-pill">{providerMeta.short}</span>
+            <button
+              type="button"
+              className="k-ctx-menu__id-chip"
+              title={
+                hasProviderId && providerIdLookup.id
+                  ? `点击复制 ${providerMeta.short} Session ID:\n${providerIdLookup.id}`
+                  : `点击复制会话 ID:\n${item.sessionId}`
+              }
+              onClick={() => {
+                setCopiedIdFlash(true);
+                void handleCopySessionId(item.sessionId, item.provider);
+                window.setTimeout(() => setCopiedIdFlash(false), 1200);
+              }}
+            >
+              {copiedIdFlash ? <Check size={10.5} style={{ color: 'var(--success)' }} /> : <Copy size={10.5} />}
+              <span>{headerIdText}</span>
+            </button>
+          </div>
+        </div>
+      );
+
+      const entries: ContextMenuEntry[] = [];
+
+      if (isArchived) {
+        entries.push(
+          {
+            kind: 'item',
+            key: 'open',
+            label: '打开查看对话',
+            icon: <MessageSquare size={13.5} />,
+            onSelect: () =>
+              onSelectSession({
+                sessionId: item.sessionId,
+                projectId: item.projectId,
+                provider: item.provider,
+              }),
+          },
+          {
+            kind: 'item',
+            key: 'restore',
+            label: '恢复到对话列表',
+            icon: <ArchiveRestore size={13.5} />,
+            onSelect: () => onRestoreSession(item.sessionId, item.sessionTitle),
+          },
+          { kind: 'separator', key: 'sep-arch-copy' },
+          {
+            kind: 'item',
+            key: 'copy-id',
+            label: hasProviderId
+              ? `复制 ${providerMeta.short} Session ID`
+              : isLoadingId
+                ? `复制 ${providerMeta.short} Session ID`
+                : '复制会话 ID',
+            sublabel: hasProviderId && providerIdLookup.id
+              ? formatShortSessionId(providerIdLookup.id, 28)
+              : isLoadingId
+                ? '正在获取外部 ID…'
+                : '未绑定外部 ID，将复制 Airhelm ID',
+            icon: <Copy size={13.5} />,
+            loading: isLoadingId,
+            onSelect: () => void handleCopySessionId(item.sessionId, item.provider),
+          },
+          {
+            kind: 'item',
+            key: 'copy-title',
+            label: '复制会话标题',
+            icon: <Type size={13.5} />,
+            onSelect: () => {
+              void copyTextToClipboard(item.sessionTitle || '未命名对话').then((ok) =>
+                onNotify(ok ? '已复制会话标题' : '复制失败'),
+              );
+            },
+          },
+          { kind: 'separator', key: 'sep-arch-danger' },
+          {
+            kind: 'item',
+            key: 'delete-permanent',
+            label: isConfirmingDelete ? '再次点击确认永久删除' : '永久删除对话',
+            sublabel: isConfirmingDelete ? '将同时清除本地历史记录，不可恢复' : undefined,
+            icon: <Trash2 size={13.5} />,
+            danger: true,
+            closeOnSelect: isConfirmingDelete,
+            onSelect: () => {
+              if (isConfirmingDelete) {
+                setConfirmDeleteId(null);
+                onDeleteSession(item.sessionId, item.sessionTitle);
+              } else {
+                setConfirmDeleteId(item.sessionId);
+              }
+            },
+          },
+        );
+        return { header, entries, width: 256 };
+      }
+
+      // Active / Normal session menu
+      entries.push({
+        kind: 'item',
+        key: 'copy-provider-id',
+        label: hasProviderId
+          ? `复制 ${providerMeta.short} Session ID`
+          : isLoadingId
+            ? `复制 ${providerMeta.short} Session ID`
+            : '复制会话 ID (Airhelm)',
+        sublabel: hasProviderId && providerIdLookup.id
+          ? formatShortSessionId(providerIdLookup.id, 28)
+          : isLoadingId
+            ? '正在读取外部 Session ID…'
+            : `尚未生成 ${providerMeta.short} 外部 ID`,
+        icon: <Copy size={13.5} />,
+        loading: isLoadingId,
+        onSelect: () => void handleCopySessionId(item.sessionId, item.provider),
+      });
+
+      if (canResumeCli) {
+        entries.push({
+          kind: 'item',
+          key: 'copy-resume-cmd',
+          label: '复制终端恢复命令',
+          sublabel:
+            item.provider === 'claude'
+              ? 'claude --resume <id>'
+              : item.provider === 'codex'
+                ? 'codex resume <id>'
+                : item.provider === 'cursor'
+                  ? 'cursor-agent --resume=<id>'
+                  : 'opencode -s <id>',
+          icon: <Terminal size={13.5} />,
+          disabled: providerIdLookup.status === 'unavailable',
+          onSelect: () => void handleCopyResumeCommand(item.sessionId, item.provider, resolvedProjectPath),
+        });
+      }
+
+      if (hasProviderId && providerIdLookup.id && providerIdLookup.id !== item.sessionId) {
+        entries.push({
+          kind: 'item',
+          key: 'copy-app-id',
+          label: '复制 Airhelm 内部 ID',
+          hint: formatShortSessionId(item.sessionId, 10),
+          icon: <Copy size={13.5} />,
+          onSelect: () => {
+            void copyTextToClipboard(item.sessionId).then((ok) =>
+              onNotify(
+                ok
+                  ? `已复制 Airhelm 内部 ID：${formatShortSessionId(item.sessionId, 24)}`
+                  : '复制失败',
+              ),
+            );
+          },
+        });
+      }
+
+      entries.push(
+        {
+          kind: 'item',
+          key: 'copy-title',
+          label: '复制会话标题',
+          icon: <Type size={13.5} />,
+          onSelect: () => {
+            void copyTextToClipboard(item.sessionTitle || '未命名对话').then((ok) =>
+              onNotify(ok ? '已复制会话标题' : '复制失败'),
+            );
+          },
+        },
+        {
+          kind: 'item',
+          key: 'copy-markdown',
+          label: '复制对话为 Markdown',
+          icon: <FileText size={13.5} />,
+          loading: exportingId === item.sessionId,
+          onSelect: () => void handleCopyTranscriptMarkdown(item, resolvedProjectPath),
+        },
+        { kind: 'separator', key: 'sep-session-ops' },
+      );
+
+      if (isBusy) {
+        entries.push({
+          kind: 'item',
+          key: 'abort-run',
+          label: '停止当前运行',
+          icon: <Square size={13} />,
+          danger: true,
+          onSelect: () => onAbortSession(item.sessionId),
+        });
+      }
+
+      entries.push(
+        {
+          kind: 'item',
+          key: 'pin',
+          label: isPinned ? '取消置顶' : '置顶对话',
+          icon: isPinned ? <PinOff size={13.5} /> : <Pin size={13.5} />,
+          onSelect: () => onTogglePin(item.sessionId, isPinned),
+        },
+        {
+          kind: 'item',
+          key: 'rename',
+          label: '重命名',
+          icon: <Pencil size={13.5} />,
+          onSelect: () => {
+            setRenamingId(item.sessionId);
+            setRenameDraft(item.sessionTitle || '');
+          },
+        },
+        {
+          kind: 'item',
+          key: 'fork',
+          label: '分叉会话 (Fork)',
+          sublabel: isBusy ? '运行完成后可用' : '创建独立副本继续探索',
+          icon: <GitFork size={13.5} />,
+          disabled: isBusy,
+          onSelect: () => onForkSession(item.sessionId),
+        },
+        {
+          kind: 'item',
+          key: 'clear-context',
+          label: '清空上下文',
+          sublabel: isBusy ? '运行完成后可用' : '保留记录，下轮轻装出发',
+          icon: <Eraser size={13.5} />,
+          disabled: isBusy,
+          onSelect: () => onClearSessionContext(item.sessionId),
+        },
+      );
+
+      if (matchedProject || resolvedProjectPath) {
+        entries.push({ kind: 'separator', key: 'sep-project' });
+        if (matchedProject) {
+          entries.push({
+            kind: 'item',
+            key: 'new-chat-in-project',
+            label: '在此项目新建对话',
+            hint: matchedProject.displayName,
+            icon: <SquarePen size={13.5} />,
+            onSelect: () => onNewChat(matchedProject.projectId),
+          });
+        }
+        if (resolvedProjectPath) {
+          entries.push({
+            kind: 'item',
+            key: 'copy-project-path',
+            label: '复制项目路径',
+            icon: <Copy size={13.5} />,
+            onSelect: () => {
+              void copyTextToClipboard(resolvedProjectPath).then((ok) =>
+                onNotify(ok ? `已复制项目路径：${resolvedProjectPath}` : '复制失败'),
+              );
+            },
+          });
+          if (ipc?.showInFolder) {
+            entries.push({
+              kind: 'item',
+              key: 'reveal-project',
+              label: '在访达中显示项目',
+              icon: <FolderOpen size={13.5} />,
+              onSelect: () => {
+                void ipc.showInFolder?.(resolvedProjectPath);
+              },
+            });
+          }
+        }
+      }
+
+      entries.push(
+        { kind: 'separator', key: 'sep-danger' },
+        {
+          kind: 'item',
+          key: 'archive',
+          label: '归档会话',
+          sublabel: isBusy ? '运行中无法归档' : '从列表隐藏，可随时恢复',
+          icon: <Archive size={13.5} />,
+          disabled: isBusy,
+          onSelect: () => onArchiveSession(item.sessionId, item.sessionTitle),
+        },
+        {
+          kind: 'item',
+          key: 'delete-permanent',
+          label: isConfirmingDelete ? '再次点击确认永久删除' : '永久删除',
+          sublabel: isBusy
+            ? '运行中无法删除'
+            : isConfirmingDelete
+              ? '将移除本地记录文件，不可撤销'
+              : undefined,
+          icon: <Trash2 size={13.5} />,
+          danger: true,
+          disabled: isBusy,
+          closeOnSelect: isConfirmingDelete,
+          onSelect: () => {
+            if (isConfirmingDelete) {
+              setConfirmDeleteId(null);
+              onDeleteSession(item.sessionId, item.sessionTitle);
+            } else {
+              setConfirmDeleteId(item.sessionId);
+            }
+          },
+        },
+      );
+
+      return { header, entries, width: 264 };
+    }
+
+    if (menuState.kind === 'project') {
+      const { project } = menuState;
+      const isExpanded = !collapsedProjects.has(project.projectId);
+      const header = (
+        <div className="k-ctx-menu__session-head">
+          <div className="k-ctx-menu__session-title-row">
+            <MacFolderIcon size={14} />
+            <span className="k-ctx-menu__session-title" title={project.displayName}>
+              {project.displayName}
+            </span>
+          </div>
+          <div className="k-ctx-menu__path-sub" title={project.fullPath}>
+            {project.fullPath}
+          </div>
+        </div>
+      );
+
+      const entries: ContextMenuEntry[] = [
+        {
+          kind: 'item',
+          key: 'proj-new-chat',
+          label: '在此项目新建对话',
+          icon: <SquarePen size={13.5} />,
+          onSelect: () => onNewChat(project.projectId),
+        },
+        {
+          kind: 'item',
+          key: 'proj-toggle',
+          label: isExpanded ? '折叠对话列表' : '展开对话列表',
+          icon: isExpanded ? <ChevronDown size={13.5} /> : <ChevronRight size={13.5} />,
+          onSelect: () => onToggleProject(project.projectId),
+        },
+        { kind: 'separator', key: 'sep-proj-manage' },
+        {
+          kind: 'item',
+          key: 'proj-rename',
+          label: '重命名项目显示名',
+          icon: <Pencil size={13.5} />,
+          onSelect: () => {
+            setRenamingProjectId(project.projectId);
+            setRenameProjectDraft(project.displayName || '');
+          },
+        },
+        {
+          kind: 'item',
+          key: 'proj-star',
+          label: project.isStarred ? '取消星标收藏' : '星标收藏项目',
+          icon: <Star size={13.5} fill={project.isStarred ? 'currentColor' : 'none'} />,
+          onSelect: () => onToggleProjectStar(project.projectId),
+        },
+        { kind: 'separator', key: 'sep-proj-fs' },
+        {
+          kind: 'item',
+          key: 'proj-copy-path',
+          label: '复制项目路径',
+          icon: <Copy size={13.5} />,
+          onSelect: () => {
+            void copyTextToClipboard(project.fullPath).then((ok) =>
+              onNotify(ok ? `已复制项目路径：${project.fullPath}` : '复制失败'),
+            );
+          },
+        },
+      ];
+
+      if (ipc?.showInFolder) {
+        entries.push({
+          kind: 'item',
+          key: 'proj-reveal',
+          label: '在访达中显示',
+          icon: <FolderOpen size={13.5} />,
+          onSelect: () => {
+            void ipc.showInFolder?.(project.fullPath);
+          },
+        });
+      }
+
+      return { header, entries, width: 250 };
+    }
+
+    // Bot context menu
+    const { bot } = menuState;
+    const providerMeta = PROVIDER_META[bot.provider] ?? {
+      name: bot.provider,
+      short: bot.provider,
+      color: 'var(--accent)',
+      bg: 'var(--bg-chip)',
+    };
+    const header = (
+      <div className="k-ctx-menu__session-head">
+        <div className="k-ctx-menu__session-title-row">
+          <BotAvatar preset={bot.avatarPreset} palette={bot.avatarPalette} size={18} />
+          <span className="k-ctx-menu__session-title">{bot.name}</span>
+        </div>
+        <div className="k-ctx-menu__path-sub">
+          {bot.description || `${providerMeta.name} 数字员工`}
+        </div>
+      </div>
+    );
+
+    const entries: ContextMenuEntry[] = [
+      {
+        kind: 'item',
+        key: 'bot-workbench',
+        label: '打开工作台',
+        icon: <Bot size={13.5} />,
+        onSelect: () => onOpenBots(bot.botId),
+      },
+      {
+        kind: 'item',
+        key: 'bot-chat',
+        label: '进入主对话',
+        icon: <MessageSquare size={13.5} />,
+        onSelect: () => onOpenBotChat(bot.botId),
+      },
+    ];
+
+    if (bot.mainSessionId) {
+      const mainSid = bot.mainSessionId;
+      entries.push(
+        { kind: 'separator', key: 'sep-bot-copy' },
+        {
+          kind: 'item',
+          key: 'bot-copy-id',
+          label: `复制主会话 ${providerMeta.short} ID`,
+          sublabel:
+            providerIdLookup.status === 'ready' && providerIdLookup.id
+              ? formatShortSessionId(providerIdLookup.id, 26)
+              : providerIdLookup.status === 'loading'
+                ? '正在获取外部 ID…'
+                : formatShortSessionId(mainSid, 22),
+          icon: <Copy size={13.5} />,
+          loading: providerIdLookup.status === 'loading',
+          onSelect: () => void handleCopySessionId(mainSid, bot.provider),
+        },
+      );
+    }
+
+    if (bot.workspaceDir) {
+      entries.push(
+        { kind: 'separator', key: 'sep-bot-fs' },
+        {
+          kind: 'item',
+          key: 'bot-copy-ws',
+          label: '复制工作区路径',
+          icon: <Copy size={13.5} />,
+          onSelect: () => {
+            void copyTextToClipboard(bot.workspaceDir).then((ok) =>
+              onNotify(ok ? `已复制工作区路径：${bot.workspaceDir}` : '复制失败'),
+            );
+          },
+        },
+      );
+      if (ipc?.showInFolder) {
+        entries.push({
+          kind: 'item',
+          key: 'bot-reveal-ws',
+          label: '在访达中显示工作区',
+          icon: <FolderOpen size={13.5} />,
+          onSelect: () => {
+            void ipc.showInFolder?.(bot.workspaceDir);
+          },
+        });
+      }
+    }
+
+    return { header, entries, width: 244 };
+  }, [
+    menuState,
+    pinnedIds,
+    runningIds,
+    projectById,
+    providerIdLookup,
+    confirmDeleteId,
+    copiedIdFlash,
+    exportingId,
+    collapsedProjects,
+    handleCopySessionId,
+    handleCopyResumeCommand,
+    handleCopyTranscriptMarkdown,
+    onSelectSession,
+    onRestoreSession,
+    onNotify,
+    onDeleteSession,
+    onAbortSession,
+    onTogglePin,
+    onForkSession,
+    onClearSessionContext,
+    onNewChat,
+    onArchiveSession,
+    onToggleProject,
+    onToggleProjectStar,
+    onOpenBots,
+    onOpenBotChat,
+  ]);
 
   if (isSettings) {
     return (
@@ -379,6 +1129,9 @@ export function Sidebar({
     (item) => matchesProvider(item.provider) && !isBotSession(item.sessionId, item.projectDisplayName),
   );
   const visibleRecent = recent.filter(
+    (item) => matchesProvider(item.provider) && !isBotSession(item.sessionId, item.projectDisplayName),
+  );
+  const visibleArchived = archived.filter(
     (item) => matchesProvider(item.provider) && !isBotSession(item.sessionId, item.projectDisplayName),
   );
   const visibleRunning = running.filter((item) => matchesProvider(item.provider));
@@ -563,6 +1316,13 @@ export function Sidebar({
                       key={bot.botId}
                       className="k-side-bot-row"
                       data-active={isActive ? 'true' : undefined}
+                      data-menu-open={openMenuBotId === bot.botId ? 'true' : undefined}
+                      onContextMenu={(e) => {
+                        if (e.shiftKey) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openBotMenu(bot, { kind: 'point', x: e.clientX, y: e.clientY });
+                      }}
                     >
                       <button
                         type="button"
@@ -678,36 +1438,103 @@ export function Sidebar({
               visibleProjects.map((project) => {
                 const isExpanded = !collapsedProjects.has(project.projectId);
                 const sessions = project.sessions ?? [];
+                const isProjRenaming = renamingProjectId === project.projectId;
+                const isProjMenuOpen = openMenuProjectId === project.projectId;
                 return (
                   <div key={project.projectId}>
-                    <div className="k-proj-row k-thread-row">
-                      <button
-                        type="button"
-                        className="k-proj-btn"
-                        aria-expanded={isExpanded}
-                        onClick={() => onToggleProject(project.projectId)}
-                        title={project.fullPath}
-                      >
-                        <ChevronRight size={13} className="k-proj-btn__arrow" />
-                        <MacFolderIcon size={14} />
-                        <span className="k-proj-btn__name">{project.displayName}</span>
-                        <span className="k-nav-item__count">
-                          {hasFilter ? sessions.length : (project.sessionMeta?.total ?? sessions.length)}
-                        </span>
-                      </button>
-                      <div className="k-thread-row__tools" style={{ top: 2 }}>
-                        <button
-                          type="button"
-                          className="k-row-tool"
-                          title={`在 ${project.displayName} 中新建对话`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onNewChat(project.projectId);
+                    <div
+                      className="k-proj-row k-thread-row"
+                      data-menu-open={isProjMenuOpen ? 'true' : undefined}
+                      onContextMenu={(e) => {
+                        if (e.shiftKey || isProjRenaming) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openProjectMenu(project, { kind: 'point', x: e.clientX, y: e.clientY });
+                      }}
+                    >
+                      {isProjRenaming ? (
+                        <form
+                          className="k-rename-inline"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const next = renameProjectDraft.trim();
+                            if (next) onRenameProject(project.projectId, next);
+                            setRenamingProjectId(null);
                           }}
                         >
-                          <Plus size={13} />
-                        </button>
-                      </div>
+                          <input
+                            type="text"
+                            className="k-rename-inline__input"
+                            value={renameProjectDraft}
+                            autoFocus
+                            onChange={(e) => setRenameProjectDraft(e.target.value)}
+                            onBlur={() => setRenamingProjectId(null)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') setRenamingProjectId(null);
+                            }}
+                          />
+                        </form>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="k-proj-btn"
+                            aria-expanded={isExpanded}
+                            onClick={() => onToggleProject(project.projectId)}
+                            title={`${project.fullPath}（右键查看更多操作）`}
+                          >
+                            <ChevronRight size={13} className="k-proj-btn__arrow" />
+                            <MacFolderIcon size={14} />
+                            <span className="k-proj-btn__name">{project.displayName}</span>
+                            {project.isStarred && (
+                              <Star
+                                size={11}
+                                fill="currentColor"
+                                style={{ color: 'var(--warn)', flex: 'none' }}
+                              />
+                            )}
+                            <span className="k-nav-item__count">
+                              {hasFilter ? sessions.length : (project.sessionMeta?.total ?? sessions.length)}
+                            </span>
+                          </button>
+                          <div className="k-thread-row__tools" style={{ top: 2 }}>
+                            <button
+                              type="button"
+                              className="k-row-tool"
+                              title={`在 ${project.displayName} 中新建对话`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onNewChat(project.projectId);
+                              }}
+                            >
+                              <Plus size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className="k-row-tool"
+                              data-ctx-trigger="true"
+                              aria-haspopup="menu"
+                              aria-expanded={isProjMenuOpen}
+                              title="更多项目操作"
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (isProjMenuOpen) {
+                                  closeMenu();
+                                  return;
+                                }
+                                openProjectMenu(project, {
+                                  kind: 'rect',
+                                  rect: e.currentTarget.getBoundingClientRect(),
+                                  align: 'right',
+                                });
+                              }}
+                            >
+                              <MoreHorizontal size={13} />
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
                     {isExpanded && sessions.length > 0 && (
                       <div style={{ paddingLeft: 10 }}>
@@ -722,6 +1549,7 @@ export function Sidebar({
                               lastActivity: session.lastActivity ?? null,
                             },
                             false,
+                            { projectPath: project.fullPath },
                           ),
                         )}
                       </div>
@@ -756,6 +1584,44 @@ export function Sidebar({
                 unpinnedRecent.map((item) => renderConversationRow(item, true))
               )}
             </div>
+
+            {visibleArchived.length > 0 && (
+              <div className="k-side-archived">
+                <button
+                  type="button"
+                  className="k-side-archived__toggle"
+                  aria-expanded={archivedExpanded}
+                  onClick={() => setArchivedExpanded((v) => !v)}
+                >
+                  <ChevronRight
+                    size={12}
+                    className="k-side-bots__arrow"
+                    data-open={archivedExpanded ? 'true' : undefined}
+                  />
+                  <Archive size={12} />
+                  <span>已归档</span>
+                  <span className="k-nav-item__count">{visibleArchived.length}</span>
+                </button>
+                {archivedExpanded && (
+                  <div className="k-side-archived__list">
+                    {visibleArchived.map((item) =>
+                      renderConversationRow(
+                        {
+                          sessionId: item.sessionId,
+                          provider: item.provider,
+                          projectId: item.projectId,
+                          projectDisplayName: item.projectDisplayName,
+                          sessionTitle: item.sessionTitle,
+                          lastActivity: item.lastActivity,
+                        },
+                        true,
+                        { archived: true, projectPath: item.projectPath },
+                      ),
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </nav>
@@ -788,6 +1654,14 @@ export function Sidebar({
           <QrCode size={15} />
         </button>
       </footer>
+
+      <ContextMenu
+        anchor={menuState?.anchor ?? null}
+        header={activeMenuConfig?.header}
+        entries={activeMenuConfig?.entries ?? []}
+        width={activeMenuConfig?.width ?? 256}
+        onClose={closeMenu}
+      />
     </aside>
   );
 }
