@@ -1781,6 +1781,23 @@ export type FileTreeServices = {
     projectId: string,
     options?: { respectGitignore: boolean },
   ): Promise<FileTreeNode[]>;
+  /** Lists direct children of one directory inside the project without recursive full-tree walking. */
+  listDirectoryEntries(
+    projectId: string,
+    relativePath?: string,
+    options?: { includeHidden?: boolean },
+  ): Promise<{
+    path: string;
+    truncated: boolean;
+    entries: Array<{
+      name: string;
+      path: string;
+      relativePath: string;
+      type: 'file' | 'directory';
+      size: number;
+      modified: string | null;
+    }>;
+  }>;
   createEntry(input: {
     projectId: string;
     parentPath: string;

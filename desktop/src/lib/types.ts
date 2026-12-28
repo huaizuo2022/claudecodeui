@@ -391,14 +391,37 @@ export type FileTreeNode = {
   children?: FileTreeNode[];
 };
 
+export type DirectoryEntryItem = {
+  name: string;
+  path: string;
+  relativePath: string;
+  type: 'file' | 'directory';
+  size: number;
+  modified: string | null;
+};
+
 export type GitStatusData = {
   branch?: string;
+  hasCommits?: boolean;
   modified?: string[];
   added?: string[];
   deleted?: string[];
   untracked?: string[];
   staged?: string[];
   error?: string;
+  details?: string;
+  notGitRepository?: boolean;
+};
+
+export type GitCommitItem = {
+  hash: string;
+  parents?: string[];
+  refs?: string[];
+  author: string;
+  email?: string;
+  date: string;
+  message: string;
+  stats?: string;
 };
 
 export type AirhelmDesktopIPC = {

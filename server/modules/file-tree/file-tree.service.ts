@@ -530,6 +530,91 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
       return buildFileTree(projectRoot, 10, 0, includeEntry);
     },
 
+    async listDirectoryEntries(projectId, relativePath = '', options) {
+      const projectRoot = await resolveProjectRoot(projectId);
+      const normalizedRel = relativePath.replace(/\\/g, '/').replace(/^\/+/, '').trim();
+      const targetDir = normalizedRel
+        ? resolvePathInsideProject(projectRoot, normalizedRel)
+        : path.resolve(projectRoot);
+
+      try {
+        await fileSystem.access(targetDir);
+      } catch {
+        throw createFileTreeError(`Directory not found: ${normalizedRel || '/'}`, 404, 'DIRECTORY_NOT_FOUND');
+      }
+
+      const includeHidden = Boolean(options?.includeHidden);
+      const maxEntriesPerDir = 2000;
+      const rawEntries: FileTreeDirectoryEntry[] = [];
+      let truncated = false;
+
+      await acquire();
+      try {
+        for await (const entry of fileSystem.openDirectory(targetDir)) {
+          const name = entry.name;
+          if (!includeHidden && name.startsWith('.') && name !== '.env.example' && name !== '.github') {
+            continue;
+          }
+          if (!includeHidden && entry.isDirectory() && (name === 'node_modules' || name === '.git')) {
+            continue;
+          }
+          if (rawEntries.length >= maxEntriesPerDir) {
+            truncated = true;
+            break;
+          }
+          rawEntries.push(entry);
+        }
+      } catch (error) {
+        mapFileSystemError(error, {
+          ENOENT: { message: 'Directory not found', statusCode: 404 },
+          EACCES: { message: 'Permission denied', statusCode: 403 },
+          ENOTDIR: { message: 'Path is not a directory', statusCode: 400 },
+        });
+      } finally {
+        release();
+      }
+
+      const entries = await Promise.all(
+        rawEntries.map(async (entry) => {
+          const absPath = path.join(targetDir, entry.name);
+          const relPath = path.relative(projectRoot, absPath).split(path.sep).join('/');
+          let size = 0;
+          let modified: string | null = null;
+          try {
+            await acquire();
+            try {
+              const stats = await fileSystem.lstat(absPath);
+              size = stats.size;
+              modified = stats.mtime.toISOString();
+            } finally {
+              release();
+            }
+          } catch {
+            // Keep entry readable even if stat fails.
+          }
+          return {
+            name: entry.name,
+            path: absPath,
+            relativePath: relPath,
+            type: (entry.isDirectory() ? 'directory' : 'file') as 'file' | 'directory',
+            size,
+            modified,
+          };
+        }),
+      );
+
+      entries.sort((a, b) => {
+        if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
+        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+      });
+
+      return {
+        path: normalizedRel,
+        truncated,
+        entries,
+      };
+    },
+
     async createEntry(input) {
       validateFilename(input.name);
       const projectRoot = await resolveProjectRoot(input.projectId);

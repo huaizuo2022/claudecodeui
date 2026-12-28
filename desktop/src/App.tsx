@@ -20,6 +20,7 @@ import { Composer, type ComposerAttachment } from '@desktop/components/Composer'
 import { ProviderBadge } from '@desktop/components/ProviderBadge';
 import { SettingsPage, UsageView } from '@desktop/components/SettingsPage';
 import { SidePanel } from '@desktop/components/SidePanel';
+import { SidePanelTerminal } from '@desktop/components/SidePanelTerminal';
 import { Sidebar } from '@desktop/components/Sidebar';
 import { StartScreen } from '@desktop/components/StartScreen';
 import { ThreadView } from '@desktop/components/ThreadView';
@@ -169,6 +170,17 @@ export function App() {
 
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<SidePanelTab>('files');
+  const [panelWidth, setPanelWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('airhelm-desktop-panel-width'));
+      return Number.isFinite(saved) && saved >= 340 && saved <= 860 ? saved : 480;
+    } catch {
+      return 480;
+    }
+  });
+  const [terminalDockMode, setTerminalDockMode] = useState<'side' | 'bottom'>('side');
+  const [bottomTerminalOpen, setBottomTerminalOpen] = useState(false);
+  const [bottomTerminalHeight, setBottomTerminalHeight] = useState(250);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
 
@@ -1541,6 +1553,51 @@ export function App() {
     window.addEventListener('pointerup', onUp);
   };
 
+  // Right workbench panel drag resize
+  const handlePanelResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = panelWidth;
+    setIsResizing(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const nextW = Math.min(860, Math.max(340, Math.round(startW - (ev.clientX - startX))));
+      setPanelWidth(nextW);
+      try {
+        window.localStorage.setItem('airhelm-desktop-panel-width', String(nextW));
+      } catch {
+        // Ignore storage error.
+      }
+    };
+    const onUp = () => {
+      setIsResizing(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Bottom terminal dock drag resize
+  const handleBottomDockResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = bottomTerminalHeight;
+    setIsResizing(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const nextH = Math.min(520, Math.max(160, Math.round(startH - (ev.clientY - startY))));
+      setBottomTerminalHeight(nextH);
+    };
+    const onUp = () => {
+      setIsResizing(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
   const collapsedSet = useMemo(() => new Set(prefs.collapsedProjects), [prefs.collapsedProjects]);
 
   const activeConversation =
@@ -1675,6 +1732,10 @@ export function App() {
     : approvals;
 
   const togglePanelTab = (tab: SidePanelTab) => {
+    if (tab === 'terminal' && terminalDockMode === 'bottom') {
+      setBottomTerminalOpen((o) => !o);
+      return;
+    }
     if (panelOpen && panelTab === tab) {
       setPanelOpen(false);
     } else {
@@ -1689,7 +1750,12 @@ export function App() {
       data-collapsed={sidebarCollapsed ? 'true' : undefined}
       data-panel={panelOpen ? 'open' : 'closed'}
       data-resizing={isResizing ? 'true' : undefined}
-      style={{ '--side-col': sidebarCollapsed ? '8px' : `${prefs.sidebarWidth}px` } as React.CSSProperties}
+      style={
+        {
+          '--side-col': sidebarCollapsed ? '8px' : `${prefs.sidebarWidth}px`,
+          '--panel-col': panelOpen ? `${panelWidth}px` : '0px',
+        } as React.CSSProperties
+      }
     >
       <Sidebar
         screen={screen}
@@ -1968,7 +2034,15 @@ export function App() {
                 <button
                   type="button"
                   className="k-pill-btn"
-                  data-active={panelOpen && panelTab === 'terminal' ? 'true' : undefined}
+                  data-active={
+                    terminalDockMode === 'bottom'
+                      ? bottomTerminalOpen
+                        ? 'true'
+                        : undefined
+                      : panelOpen && panelTab === 'terminal'
+                        ? 'true'
+                        : undefined
+                  }
                   onClick={() => togglePanelTab('terminal')}
                 >
                   <Terminal size={13} /> 终端
@@ -2151,6 +2225,28 @@ export function App() {
             </div>
           </>
         )}
+
+        {terminalDockMode === 'bottom' && bottomTerminalOpen && activeProject && screen.kind !== 'settings' && (
+          <div className="k-bottom-dock" style={{ height: bottomTerminalHeight }}>
+            <div
+              className="k-bottom-dock__resizer"
+              title="拖拽调整底部终端高度"
+              onPointerDown={handleBottomDockResizeStart}
+            />
+            <SidePanelTerminal
+              projectPath={activeProject.fullPath}
+              isDark={isDark}
+              docked="bottom"
+              onToggleDock={() => {
+                setTerminalDockMode('side');
+                setBottomTerminalOpen(false);
+                setPanelTab('terminal');
+                setPanelOpen(true);
+              }}
+              onCloseDock={() => setBottomTerminalOpen(false)}
+            />
+          </div>
+        )}
       </main>
 
       <SidePanel
@@ -2160,6 +2256,18 @@ export function App() {
         isDark={isDark}
         onChangeTab={setPanelTab}
         onClose={() => setPanelOpen(false)}
+        onResizeStart={handlePanelResizeStart}
+        onToggleTerminalDock={() => {
+          setTerminalDockMode('bottom');
+          setBottomTerminalOpen(true);
+          if (panelTab === 'terminal') setPanelOpen(false);
+        }}
+        onNotify={notify}
+        onBranchChanged={(branch) => {
+          if (activeProject?.projectId) {
+            setBranchByProjectId((prev) => ({ ...prev, [activeProject.projectId]: branch }));
+          }
+        }}
       />
 
       <CommandPalette

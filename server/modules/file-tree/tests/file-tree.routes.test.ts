@@ -20,6 +20,7 @@ function createFakeServices(overrides: Partial<FileTreeServices> = {}): FileTree
     openFile: unexpectedOperation,
     saveTextFile: unexpectedOperation,
     listProjectFiles: unexpectedOperation,
+    listDirectoryEntries: unexpectedOperation,
     createEntry: unexpectedOperation,
     renameEntry: unexpectedOperation,
     deleteEntry: unexpectedOperation,
@@ -55,6 +56,39 @@ async function withFileTreeServer(
     });
   }
 }
+
+test('project dir route forwards project id, relative path, and includeHidden flag', async () => {
+  const inputs: Parameters<FileTreeServices['listDirectoryEntries']>[] = [];
+  const services = createFakeServices({
+    async listDirectoryEntries(projectId, relativePath, options) {
+      inputs.push([projectId, relativePath, options]);
+      return {
+        path: relativePath ?? '',
+        truncated: false,
+        entries: [
+          {
+            name: 'src',
+            path: '/repo/src',
+            relativePath: 'src',
+            type: 'directory',
+            size: 0,
+            modified: null,
+          },
+        ],
+      };
+    },
+  });
+
+  await withFileTreeServer(services, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/file-tree/projects/proj-1/dir?path=src&includeHidden=true`);
+    assert.equal(response.status, 200);
+    const body = await response.json() as { path: string; entries: Array<{ name: string }> };
+    assert.equal(body.path, 'src');
+    assert.equal(body.entries[0]?.name, 'src');
+  });
+
+  assert.deepEqual(inputs, [['proj-1', 'src', { includeHidden: true }]]);
+});
 
 test('project files route uses the File Tree API namespace and forwards the project id', async () => {
   const inputs: Parameters<FileTreeServices['listProjectFiles']>[] = [];

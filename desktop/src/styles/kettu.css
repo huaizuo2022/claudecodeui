@@ -6957,3 +6957,894 @@ button.k-foot-link:hover {
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
+
+/* ============================================================================
+ * Kettu 0.1.108 Workbench SidePanel (Files / Git / Terminal) & Bottom Dock
+ * ============================================================================ */
+
+.k-panel {
+  position: relative;
+}
+
+.k-panel-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 15;
+}
+
+.k-panel-resizer:hover {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.k-panel__body--flush {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.k-panel-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 14px;
+  color: var(--faint);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.k-panel-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 14px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+/* --- Files Workspace (Kettu files-panel + kp-ftabs + file-preview) --- */
+.k-files-ws {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.k-files-rail {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.k-files-rail[data-split='true'] {
+  flex: 0 0 185px;
+  max-width: 44%;
+  border-right: 1px solid var(--line-soft);
+}
+
+.k-files-rail__bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 8px 6px;
+  border-bottom: 1px solid var(--line-soft);
+  flex: none;
+}
+
+.k-files-search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-soft);
+}
+
+.k-files-search:focus-within {
+  border-color: var(--accent);
+}
+
+.k-files-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--ink);
+  outline: none;
+}
+
+.k-files-search button {
+  display: inline-grid;
+  place-items: center;
+  color: var(--faint);
+}
+
+.k-files-create-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bg-subtle);
+}
+
+.k-files-create-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-app);
+  font-size: 12px;
+  outline: none;
+}
+
+.k-files-rail__list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 4px 12px;
+}
+
+.k-ftree-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 27px;
+  padding-right: 4px;
+  border-radius: 6px;
+  transition: background-color 100ms ease;
+}
+
+.k-ftree-row:hover {
+  background: var(--bg-hover);
+}
+
+.k-ftree-row[data-selected='true'] {
+  background: var(--bg-selected);
+}
+
+.k-ftree-row__main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--row);
+}
+
+.k-ftree-row[data-selected='true'] .k-ftree-row__main {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.k-ftree-row__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-ftree-row__size {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.k-ftree-row__del {
+  display: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--faint);
+  flex: none;
+}
+
+.k-ftree-row:hover .k-ftree-row__del {
+  display: inline-grid;
+}
+
+.k-ftree-row__del:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.k-files-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.k-ftabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bg-subtle);
+  flex: none;
+}
+
+.k-ftabs__strip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.k-ftabs__strip::-webkit-scrollbar {
+  display: none;
+}
+
+.k-ftab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  max-width: 155px;
+  padding: 0 4px 0 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--muted);
+  flex: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.k-ftab:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.k-ftab[data-selected='true'] {
+  background: var(--bg-app);
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: var(--card-shadow);
+}
+
+.k-ftab__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+}
+
+.k-ftab__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-ftab__dirty {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--thread-fox);
+  flex: none;
+}
+
+.k-ftab__close {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--faint);
+  opacity: 0.6;
+}
+
+.k-ftab__close:hover {
+  opacity: 1;
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.k-fdoc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--line-soft);
+  flex: none;
+}
+
+.k-fdoc-bar__path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.k-fdoc-bar__acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.k-fdoc-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.k-fdoc-editor {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 12px 14px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  resize: none;
+  outline: none;
+}
+
+/* --- Git Workspace (Kettu git-pane + diff-preview) --- */
+.k-git-ws {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.k-git-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  flex: none;
+}
+
+.k-git-branch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  max-width: 155px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.k-git-branch-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-git-branch-btn:hover {
+  background: var(--bg-hover);
+}
+
+.k-git-branch-menu {
+  position: absolute;
+  top: 32px;
+  left: 0;
+  z-index: 40;
+  width: 230px;
+  border-radius: 10px;
+  background: var(--bg-app);
+  box-shadow: var(--composer-pop-shadow);
+  overflow: hidden;
+}
+
+.k-git-branch-menu__create {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.k-git-branch-menu__create input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-subtle);
+  font-size: 12px;
+  outline: none;
+}
+
+.k-git-branch-menu__list {
+  max-height: 220px;
+  overflow: auto;
+  padding: 4px;
+}
+
+.k-git-branch-menu__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--row);
+  text-align: left;
+}
+
+.k-git-branch-menu__item:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.k-git-branch-menu__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-git-subtabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--segment-track);
+  gap: 2px;
+}
+
+.k-git-subtabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.k-git-subtabs button[aria-selected='true'] {
+  background: var(--segment-thumb);
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: var(--segment-thumb-shadow);
+}
+
+.k-git-count {
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--bg-chip);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.k-git-changes-body,
+.k-git-history-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px;
+}
+
+.k-git-commit-card {
+  margin-bottom: 12px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-soft);
+}
+
+.k-git-commit-card__ta {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: none;
+  outline: none;
+}
+
+.k-git-commit-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.k-git-group {
+  margin-bottom: 12px;
+}
+
+.k-git-group__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--faint);
+}
+
+.k-git-file-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 29px;
+  padding-right: 4px;
+  border-radius: 7px;
+}
+
+.k-git-file-row:hover {
+  background: var(--bg-hover);
+}
+
+.k-git-file-row__main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 6px;
+  text-align: left;
+  font-size: 12.5px;
+}
+
+.k-git-file-row__path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.k-git-file-row__act {
+  display: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--muted);
+  flex: none;
+}
+
+.k-git-file-row:hover .k-git-file-row__act {
+  display: inline-grid;
+}
+
+.k-git-file-row__act:hover {
+  background: var(--bg-selected);
+  color: var(--ink);
+}
+
+.k-git-diff-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.k-git-diff-view__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  flex: none;
+}
+
+.k-git-diff-view__file {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.k-git-diff-view__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.k-git-diff-pre {
+  margin: 0;
+  padding: 8px 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.52;
+  color: var(--row);
+}
+
+.k-git-commit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.k-git-commit-item {
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-soft);
+  overflow: hidden;
+}
+
+.k-git-commit-item__btn {
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  transition: background-color 110ms ease;
+}
+
+.k-git-commit-item__btn:hover {
+  background: var(--bg-hover);
+}
+
+.k-git-commit-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.k-git-commit-item__msg {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.k-git-commit-item__hash {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-chip);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.k-git-commit-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.k-git-commit-item__diff {
+  border-top: 1px solid var(--line-soft);
+  background: var(--bg-app);
+  max-height: 280px;
+  overflow: auto;
+}
+
+/* --- Multi-Tab Terminal & Bottom Dock (Kettu terminal-panel + terminal-bottom-dock) --- */
+.k-term-ws {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.k-term-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 34px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bg-subtle);
+  flex: none;
+}
+
+.k-term-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.k-term-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.k-term-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 4px 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  flex: none;
+}
+
+.k-term-tab:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.k-term-tab[data-selected='true'] {
+  background: var(--bg-app);
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: var(--card-shadow);
+}
+
+.k-term-tab__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+}
+
+.k-term-tab__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.k-term-tab__dot[data-status='live'] {
+  background: var(--success);
+}
+
+.k-term-tab__dot[data-status='error'] {
+  background: var(--danger);
+}
+
+.k-term-tab__close {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--faint);
+}
+
+.k-term-tab__close:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.k-term-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.k-term-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--muted);
+  flex: none;
+}
+
+.k-term-banner[data-tone='danger'] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.k-term-banner > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.k-term-stage {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  background: #fafafa;
+}
+
+[data-theme='dark'] .k-term-stage {
+  background: #141416;
+}
+
+.k-term-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 6px 8px;
+}
+
+.k-term-canvas {
+  width: 100%;
+  height: 100%;
+  min-height: 140px;
+}
+
+/* Bottom Terminal Dock (inside .k-main) */
+.k-bottom-dock {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+  background: var(--bg-app);
+  min-height: 160px;
+}
+
+.k-bottom-dock__resizer {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+  z-index: 15;
+}
+
+.k-bottom-dock__resizer:hover {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}

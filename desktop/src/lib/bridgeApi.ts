@@ -4,7 +4,9 @@ import type {
   BotRecord,
   BotWorkRun,
   ConversationItem,
+  DirectoryEntryItem,
   FileTreeNode,
+  GitCommitItem,
   GitStatusData,
   NormalizedMessage,
   ProjectRecord,
@@ -628,10 +630,24 @@ export const bridgeApi = {
 
   async getProjectFiles(projectId: string): Promise<FileTreeNode[]> {
     const res = await apiFetch<FileTreeNode[] | { files?: FileTreeNode[] }>(
-      `/api/file-tree/projects/${encodeURIComponent(projectId)}/files`,
+      `/api/file-tree/projects/${encodeURIComponent(projectId)}/files?respectGitignore=true`,
     );
     if (Array.isArray(res)) return res;
     return res.files ?? [];
+  },
+
+  async listProjectDir(
+    projectId: string,
+    relativePath = '',
+    includeHidden = false,
+  ): Promise<{ path: string; truncated: boolean; entries: DirectoryEntryItem[] }> {
+    const params = new URLSearchParams();
+    if (relativePath) params.set('path', relativePath);
+    if (includeHidden) params.set('includeHidden', 'true');
+    const qs = params.toString();
+    return apiFetch(
+      `/api/file-tree/projects/${encodeURIComponent(projectId)}/dir${qs ? `?${qs}` : ''}`,
+    );
   },
 
   async readProjectFile(projectId: string, filePath: string): Promise<string> {
@@ -641,10 +657,131 @@ export const bridgeApi = {
     return res.content ?? '';
   },
 
+  async saveProjectFile(projectId: string, filePath: string, content: string): Promise<void> {
+    await apiFetch(`/api/file-tree/projects/${encodeURIComponent(projectId)}/file`, {
+      method: 'PUT',
+      body: JSON.stringify({ filePath, content }),
+    });
+  },
+
+  async createProjectEntry(
+    projectId: string,
+    parentPath: string,
+    type: 'file' | 'directory',
+    name: string,
+  ): Promise<{ path: string; name: string; type: 'file' | 'directory' }> {
+    return apiFetch(`/api/file-tree/projects/${encodeURIComponent(projectId)}/files/create`, {
+      method: 'POST',
+      body: JSON.stringify({ path: parentPath, type, name }),
+    });
+  },
+
+  async renameProjectEntry(projectId: string, oldPath: string, newName: string): Promise<void> {
+    await apiFetch(`/api/file-tree/projects/${encodeURIComponent(projectId)}/files/rename`, {
+      method: 'PUT',
+      body: JSON.stringify({ oldPath, newName }),
+    });
+  },
+
+  async deleteProjectEntry(projectId: string, targetPath: string): Promise<void> {
+    await apiFetch(`/api/file-tree/projects/${encodeURIComponent(projectId)}/files`, {
+      method: 'DELETE',
+      body: JSON.stringify({ path: targetPath }),
+    });
+  },
+
   async getGitStatus(projectId: string): Promise<GitStatusData> {
     return apiFetch<GitStatusData>(
       `/api/git/status?project=${encodeURIComponent(projectId)}`,
     );
+  },
+
+  async initGitRepo(projectId: string): Promise<void> {
+    await apiFetch('/api/git/init', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId }),
+    });
+  },
+
+  async stageGitFiles(projectId: string, files: string[]): Promise<void> {
+    await apiFetch('/api/git/stage', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId, files }),
+    });
+  },
+
+  async unstageGitFiles(projectId: string, files: string[]): Promise<void> {
+    await apiFetch('/api/git/unstage', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId, files }),
+    });
+  },
+
+  async discardGitFile(projectId: string, file: string): Promise<void> {
+    await apiFetch('/api/git/discard', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId, file }),
+    });
+  },
+
+  async getGitBranches(projectId: string): Promise<{
+    branches: string[];
+    localBranches: string[];
+    remoteBranches: string[];
+    error?: string;
+  }> {
+    return apiFetch(`/api/git/branches?project=${encodeURIComponent(projectId)}`);
+  },
+
+  async checkoutGitBranch(projectId: string, branch: string): Promise<void> {
+    await apiFetch('/api/git/checkout', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId, branch }),
+    });
+  },
+
+  async createGitBranch(projectId: string, branch: string): Promise<void> {
+    await apiFetch('/api/git/create-branch', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId, branch }),
+    });
+  },
+
+  async getGitCommits(projectId: string, limit = 30): Promise<GitCommitItem[]> {
+    const res = await apiFetch<{ commits?: GitCommitItem[]; error?: string }>(
+      `/api/git/commits?project=${encodeURIComponent(projectId)}&limit=${limit}`,
+    );
+    if (res.error) throw new Error(res.error);
+    return res.commits ?? [];
+  },
+
+  async getGitCommitDiff(projectId: string, commit: string): Promise<string> {
+    const res = await apiFetch<{ diff?: string; error?: string }>(
+      `/api/git/commit-diff?project=${encodeURIComponent(projectId)}&commit=${encodeURIComponent(commit)}`,
+    );
+    if (res.error) throw new Error(res.error);
+    return res.diff ?? '';
+  },
+
+  async fetchGit(projectId: string): Promise<void> {
+    await apiFetch('/api/git/fetch', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId }),
+    });
+  },
+
+  async pullGit(projectId: string): Promise<void> {
+    await apiFetch('/api/git/pull', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId }),
+    });
+  },
+
+  async pushGit(projectId: string): Promise<void> {
+    await apiFetch('/api/git/push', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId }),
+    });
   },
 
   async getGitDiff(projectId: string, file: string): Promise<string> {

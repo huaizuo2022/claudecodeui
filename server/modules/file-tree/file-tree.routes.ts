@@ -167,6 +167,14 @@ export function createFileTreeRouter(
     }));
   }, logger));
 
+  router.get('/projects/:projectId/dir', createRouteHandler(async (request, response) => {
+    const dirPath = typeof request.query.path === 'string' ? request.query.path : '';
+    const includeHidden = request.query.includeHidden === 'true';
+    response.json(await services.listDirectoryEntries(readProjectId(request), dirPath, {
+      includeHidden,
+    }));
+  }, logger));
+
   router.post('/projects/:projectId/files/create', createRouteHandler(async (request, response) => {
     const body = readBody(request);
     if (!body.name || !body.type) {
