@@ -2275,6 +2275,7 @@ export function App() {
         recent={recent}
         projects={projects}
         isDark={isDark}
+        activePaletteId={isDark ? prefs.darkPalette : prefs.lightPalette}
         onClose={() => setPaletteOpen(false)}
         onSelectSession={(item) =>
           setScreen({
@@ -2297,6 +2298,13 @@ export function App() {
         onOpenUsage={() => setScreen({ kind: 'usage' })}
         onOpenPairing={() => setScreen({ kind: 'settings', section: 'pairing' })}
         onToggleTheme={() => updatePrefs({ theme: isDark ? 'light' : 'dark' })}
+        onSelectPalette={(scheme, id) => {
+          if (scheme === 'dark') {
+            updatePrefs({ theme: 'dark', darkPalette: id as DesktopPrefs['darkPalette'] });
+          } else {
+            updatePrefs({ theme: 'light', lightPalette: id as DesktopPrefs['lightPalette'] });
+          }
+        }}
         onStepZoom={stepZoom}
       />
 

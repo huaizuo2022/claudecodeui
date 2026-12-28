@@ -14,14 +14,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { ProviderBadge } from '@desktop/components/ProviderBadge';
 import { bridgeApi } from '@desktop/lib/bridgeApi';
-import { formatRelativeAge } from '@desktop/lib/prefs';
-import type { ConversationItem, ProjectRecord } from '@desktop/lib/types';
+import { ALL_THEME_PALETTES, formatRelativeAge } from '@desktop/lib/prefs';
+import type {
+  ConversationItem,
+  DarkPaletteId,
+  LightPaletteId,
+  ProjectRecord,
+} from '@desktop/lib/types';
 
 type CommandPaletteProps = {
   open: boolean;
   recent: ConversationItem[];
   projects: ProjectRecord[];
   isDark: boolean;
+  activePaletteId?: string;
   onClose: () => void;
   onSelectSession: (item: {
     sessionId: string;
@@ -33,6 +39,7 @@ type CommandPaletteProps = {
   onOpenUsage: () => void;
   onOpenPairing: () => void;
   onToggleTheme: () => void;
+  onSelectPalette?: (scheme: 'dark' | 'light', id: DarkPaletteId | LightPaletteId) => void;
   onStepZoom: (delta: number) => void;
 };
 
@@ -49,6 +56,7 @@ export function CommandPalette({
   recent,
   projects,
   isDark,
+  activePaletteId,
   onClose,
   onSelectSession,
   onNewChat,
@@ -56,6 +64,7 @@ export function CommandPalette({
   onOpenUsage,
   onOpenPairing,
   onToggleTheme,
+  onSelectPalette,
   onStepZoom,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
@@ -144,6 +153,28 @@ export function CommandPalette({
       list.push(...actions.slice(0, 5));
     } else {
       list.push(...actions.filter((a) => a.label.toLowerCase().includes(q)));
+      if (onSelectPalette) {
+        const themeQuery = /主题|配色|theme|dark|light|color/.test(q);
+        for (const p of ALL_THEME_PALETTES) {
+          const haystack = `${p.name} ${p.tag} ${p.desc} ${p.id} ${p.scheme === 'dark' ? '深色 暗黑' : '浅色 亮色'}`.toLowerCase();
+          if (themeQuery || haystack.includes(q)) {
+            list.push({
+              id: `theme-${p.id}`,
+              label: `切换主题：${p.name} (${p.tag})`,
+              meta: activePaletteId === p.id ? '当前使用' : p.scheme === 'dark' ? '深色' : '浅色',
+              icon: (
+                <span
+                  className="k-swatch-dot"
+                  style={{
+                    background: `linear-gradient(135deg, ${p.preview.app} 50%, ${p.preview.accent} 50%)`,
+                  }}
+                />
+              ),
+              run: () => onSelectPalette(p.scheme, p.id),
+            });
+          }
+        }
+      }
     }
 
     const seen = new Set<string>();
@@ -189,11 +220,13 @@ export function CommandPalette({
 
     return list;
   }, [
+    activePaletteId,
     isDark,
     onNewChat,
     onOpenPairing,
     onOpenSettings,
     onOpenUsage,
+    onSelectPalette,
     onSelectSession,
     onStepZoom,
     onToggleTheme,

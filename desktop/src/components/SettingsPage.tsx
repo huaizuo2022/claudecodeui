@@ -3,10 +3,19 @@ import QRCode from 'qrcode';
 import { useCallback, useEffect, useState } from 'react';
 
 import { bridgeApi } from '@desktop/lib/bridgeApi';
-import { TEXT_SIZE_OPTIONS, ZOOM_OPTIONS } from '@desktop/lib/prefs';
+import {
+  DARK_PALETTES,
+  LIGHT_PALETTES,
+  TEXT_SIZE_OPTIONS,
+  ZOOM_OPTIONS,
+  resolveDarkMode,
+  type ThemePaletteMeta,
+} from '@desktop/lib/prefs';
 import type {
   ConversationWidth,
+  DarkPaletteId,
   DesktopPrefs,
+  LightPaletteId,
   ProviderUsageSummary,
   RelayPairingSession,
   RelayStatus,
@@ -15,6 +24,63 @@ import type {
   TextSizePreset,
   ThemeMode,
 } from '@desktop/lib/types';
+
+function ThemePaletteCard({
+  palette,
+  active,
+  onSelect,
+}: {
+  palette: ThemePaletteMeta;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  const { preview } = palette;
+  return (
+    <button
+      type="button"
+      className="k-theme-card"
+      data-active={active ? 'true' : undefined}
+      title={`${palette.name} (${palette.tag}) — ${palette.desc}`}
+      onClick={onSelect}
+    >
+      <div className="k-theme-preview" style={{ background: preview.app }}>
+        <div className="k-theme-preview__side" style={{ background: preview.sidebar }}>
+          <div className="k-theme-preview__dots">
+            <i style={{ background: '#ff5f57' }} />
+            <i style={{ background: '#febc2e' }} />
+            <i style={{ background: '#28c840' }} />
+          </div>
+          <div className="k-theme-preview__bar" style={{ background: preview.ink, width: '85%' }} />
+          <div className="k-theme-preview__bar" style={{ background: preview.accent, width: '68%', opacity: 0.65 }} />
+          <div className="k-theme-preview__bar" style={{ background: preview.ink, width: '74%' }} />
+        </div>
+        <div className="k-theme-preview__main">
+          <div className="k-theme-preview__msgs">
+            <div className="k-theme-preview__user" style={{ background: preview.bubble }} />
+            <div className="k-theme-preview__bot">
+              <i className="k-theme-preview__bot-dot" style={{ background: preview.fox }} />
+              <div className="k-theme-preview__bot-line" style={{ background: preview.ink }} />
+            </div>
+          </div>
+          <div className="k-theme-preview__composer" style={{ background: preview.surface }}>
+            <div className="k-theme-preview__bar" style={{ background: preview.ink, width: '48%' }} />
+            <div className="k-theme-preview__send" style={{ background: preview.accent }} />
+          </div>
+        </div>
+      </div>
+
+      <div className="k-theme-card__head">
+        <span className="k-theme-card__name">{palette.name}</span>
+        {active && (
+          <span className="k-theme-card__check">
+            <Check size={10.5} strokeWidth={2.8} />
+          </span>
+        )}
+      </div>
+      <span className="k-theme-card__tag">{palette.tag}</span>
+    </button>
+  );
+}
 
 export function UsageView() {
   const [loading, setLoading] = useState(true);
@@ -399,7 +465,9 @@ export function SettingsPage({
             <div className="k-setting-row">
               <div className="k-setting-row__info">
                 <span className="k-setting-row__label">颜色模式</span>
-                <span className="k-setting-row__desc">切换浅色、深色或自动跟随 macOS 系统外观</span>
+                <span className="k-setting-row__desc">
+                  切换浅色、深色或自动跟随 macOS 系统外观（跟随系统时日间/夜间分别使用下方选中的浅色与深色方案）
+                </span>
               </div>
               <div className="k-seg" style={{ width: 220 }}>
                 {(
@@ -420,6 +488,61 @@ export function SettingsPage({
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="k-setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 2, paddingBottom: 0 }}>
+              <div className="k-setting-row__info">
+                <span className="k-setting-row__label">深色配色方案（{DARK_PALETTES.length} 款）</span>
+                <span className="k-setting-row__desc">
+                  点击即可实时预览并生效，同步覆盖侧边栏、聊天区、代码块与内置终端（也可用 ⌘K 搜索主题名秒切）
+                </span>
+              </div>
+            </div>
+            <div className="k-theme-grid">
+              {DARK_PALETTES.map((p) => {
+                const isCurrentlyDark = resolveDarkMode(prefs.theme);
+                return (
+                  <ThemePaletteCard
+                    key={p.id}
+                    palette={p}
+                    active={prefs.darkPalette === p.id && (isCurrentlyDark || prefs.theme === 'system')}
+                    onSelect={() => {
+                      onUpdatePrefs({
+                        darkPalette: p.id as DarkPaletteId,
+                        ...(prefs.theme === 'light' ? { theme: 'dark' } : {}),
+                      });
+                    }}
+                  />
+                );
+              })}
+            </div>
+
+            <div
+              className="k-setting-row"
+              style={{ flexDirection: 'column', alignItems: 'stretch', gap: 2, paddingBottom: 0 }}
+            >
+              <div className="k-setting-row__info">
+                <span className="k-setting-row__label">浅色配色方案（{LIGHT_PALETTES.length} 款）</span>
+                <span className="k-setting-row__desc">适配日间高亮度办公与护眼阅读</span>
+              </div>
+            </div>
+            <div className="k-theme-grid">
+              {LIGHT_PALETTES.map((p) => {
+                const isCurrentlyDark = resolveDarkMode(prefs.theme);
+                return (
+                  <ThemePaletteCard
+                    key={p.id}
+                    palette={p}
+                    active={prefs.lightPalette === p.id && (!isCurrentlyDark || prefs.theme === 'system')}
+                    onSelect={() => {
+                      onUpdatePrefs({
+                        lightPalette: p.id as LightPaletteId,
+                        ...(prefs.theme === 'dark' ? { theme: 'light' } : {}),
+                      });
+                    }}
+                  />
+                );
+              })}
             </div>
           </div>
         </section>

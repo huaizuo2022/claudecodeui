@@ -22,6 +22,22 @@ type TerminalTab = {
 };
 
 function buildXtermTheme(isDark: boolean) {
+  if (typeof window !== 'undefined') {
+    const cs = window.getComputedStyle(document.documentElement);
+    const bg = cs.getPropertyValue('--term-bg').trim();
+    const fg = cs.getPropertyValue('--term-fg').trim();
+    const cursor = cs.getPropertyValue('--term-cursor').trim();
+    const selection = cs.getPropertyValue('--term-selection').trim();
+    if (bg && fg) {
+      return {
+        background: bg,
+        foreground: fg,
+        cursor: cursor || fg,
+        selectionBackground:
+          selection || (isDark ? 'rgba(91, 154, 255, 0.28)' : 'rgba(0, 96, 226, 0.18)'),
+      };
+    }
+  }
   return isDark
     ? {
         background: '#141416',
@@ -59,11 +75,21 @@ function TerminalInstance({
   const statusCbRef = useRef(onStatusChange);
   statusCbRef.current = onStatusChange;
 
-  // Live-update xterm colors when dark/light mode flips without killing the PTY!
+  // Live-update xterm colors when dark/light mode OR color palette flips without killing the PTY!
   useEffect(() => {
-    if (termRef.current) {
-      termRef.current.options.theme = buildXtermTheme(isDark);
-    }
+    const sync = () => {
+      if (termRef.current) {
+        termRef.current.options.theme = buildXtermTheme(isDark);
+      }
+    };
+    sync();
+    if (typeof MutationObserver === 'undefined') return;
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-palette'],
+    });
+    return () => obs.disconnect();
   }, [isDark]);
 
   // Refit & focus when tab becomes visible

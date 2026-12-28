@@ -1,6 +1,17 @@
 export type ProviderId = 'claude' | 'codex' | 'cursor' | 'opencode' | 'antigravity';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
+export type DarkPaletteId =
+  | 'obsidian'
+  | 'midnight'
+  | 'catppuccin'
+  | 'nord'
+  | 'rose-pine'
+  | 'gruvbox'
+  | 'slate'
+  | 'oled';
+export type LightPaletteId = 'porcelain' | 'paper' | 'latte' | 'sage';
+export type ThemePaletteId = DarkPaletteId | LightPaletteId;
 export type TextSizePreset = 'small' | 'default' | 'large' | 'xlarge';
 export type ConversationWidth = 'standard' | 'wide';
 export type SoundMode = 'background' | 'always' | 'off';
@@ -17,6 +28,8 @@ export type SidePanelTab = 'files' | 'git' | 'terminal';
 
 export type DesktopPrefs = {
   theme: ThemeMode;
+  darkPalette: DarkPaletteId;
+  lightPalette: LightPaletteId;
   zoom: number;
   textSize: TextSizePreset;
   conversationWidth: ConversationWidth;

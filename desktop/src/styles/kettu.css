@@ -117,6 +117,12 @@
   --composer-meter-mid: #0060e2;
   --composer-meter-high: #d97706;
   --composer-meter-full: #d8423b;
+
+  /* Embedded Terminal */
+  --term-bg: #fafafa;
+  --term-fg: #18181b;
+  --term-cursor: #18181b;
+  --term-selection: rgba(0, 96, 226, 0.18);
 }
 
 [data-theme='dark'] {
@@ -208,6 +214,701 @@
   --composer-meter-mid: #5b9aff;
   --composer-meter-high: #fbbf24;
   --composer-meter-full: #f87171;
+
+  --term-bg: #141416;
+  --term-fg: #e4e4e7;
+  --term-cursor: #f4f4f5;
+  --term-selection: rgba(91, 154, 255, 0.28);
+}
+
+/* ============================================================================
+ * Curated Dark & Light Color Palettes (data-theme + data-palette)
+ * ============================================================================ */
+
+/* 1. Tokyo Night — 午夜靛蓝 */
+[data-theme='dark'][data-palette='midnight'] {
+  --bg-app: #1a1b26;
+  --bg-sidebar: rgba(22, 22, 30, 0.9);
+  --bg-sidebar-solid: #16161e;
+  --bg-surface: #202333;
+  --bg-subtle: #24283b;
+  --bg-code-block: #161722;
+  --bg-code-inline: rgba(122, 162, 247, 0.16);
+  --code-inline: #89b4fa;
+
+  --bg-hover: rgba(192, 202, 245, 0.07);
+  --bg-selected: rgba(122, 162, 247, 0.16);
+  --bg-chip: rgba(192, 202, 245, 0.08);
+  --bg-chip-hover: rgba(192, 202, 245, 0.14);
+
+  --ink: #d5def8;
+  --row: #a9b1d6;
+  --muted: #7e89b3;
+  --faint: #5c668d;
+  --placeholder: #4e5678;
+
+  --line: rgba(169, 177, 214, 0.13);
+  --line-soft: rgba(169, 177, 214, 0.08);
+  --line-strong: rgba(169, 177, 214, 0.22);
+
+  --accent: #7aa2f7;
+  --accent-soft: rgba(122, 162, 247, 0.18);
+  --send: #7aa2f7;
+  --send-fg: #131520;
+  --fox: #ff9e64;
+  --fox-soft: rgba(255, 158, 100, 0.18);
+  --success: #9ece6a;
+  --success-soft: rgba(158, 206, 106, 0.16);
+  --warn: #e0af68;
+  --warn-soft: rgba(224, 175, 104, 0.16);
+  --danger: #f7768e;
+  --danger-soft: rgba(247, 118, 142, 0.16);
+
+  --thread-ink: #d5def8;
+  --thread-muted: #7e89b3;
+  --thread-faint: #5c668d;
+  --thread-hover: rgba(192, 202, 245, 0.07);
+  --thread-card: #1f2233;
+  --thread-fox: #ff9e64;
+  --thread-fox-halo: rgba(255, 158, 100, 0.25);
+  --thread-add: #9ece6a;
+  --thread-del: #f7768e;
+  --thread-done: #9ece6a;
+  --subagent-bg: #1f2233;
+  --subagent-done: #9ece6a;
+  --subagent-failed: #f7768e;
+
+  --composer-bg: #202334;
+  --composer-tray-bg: #171824;
+  --composer-queue: #171824;
+  --composer-card: #202334;
+  --composer-ink: #d5def8;
+  --composer-strong: #e3eaff;
+  --composer-text: #a9b1d6;
+  --composer-muted: #7e89b3;
+  --composer-faint: #5c668d;
+  --composer-line: rgba(169, 177, 214, 0.12);
+  --composer-line-strong: rgba(169, 177, 214, 0.22);
+  --composer-chip: rgba(192, 202, 245, 0.08);
+  --composer-chip-hover: rgba(192, 202, 245, 0.14);
+  --composer-hover-fill: rgba(192, 202, 245, 0.08);
+  --composer-thumb: rgba(122, 162, 247, 0.24);
+  --composer-send-bg: #7aa2f7;
+  --composer-send-fg: #131520;
+  --composer-meter-ok: #9ece6a;
+  --composer-meter-mid: #7aa2f7;
+  --composer-meter-high: #e0af68;
+  --composer-meter-full: #f7768e;
+
+  --term-bg: #161722;
+  --term-fg: #c0caf5;
+  --term-cursor: #7aa2f7;
+  --term-selection: rgba(122, 162, 247, 0.28);
+}
+
+/* 2. Catppuccin Mocha — 莫卡柔紫 */
+[data-theme='dark'][data-palette='catppuccin'] {
+  --bg-app: #1e1e2e;
+  --bg-sidebar: rgba(24, 24, 37, 0.9);
+  --bg-sidebar-solid: #181825;
+  --bg-surface: #252538;
+  --bg-subtle: #2b2b40;
+  --bg-code-block: #181825;
+  --bg-code-inline: rgba(203, 166, 247, 0.16);
+  --code-inline: #cba6f7;
+
+  --bg-hover: rgba(205, 214, 244, 0.07);
+  --bg-selected: rgba(203, 166, 247, 0.16);
+  --bg-chip: rgba(205, 214, 244, 0.08);
+  --bg-chip-hover: rgba(205, 214, 244, 0.14);
+
+  --ink: #cdd6f4;
+  --row: #bac2de;
+  --muted: #9399b2;
+  --faint: #6c7086;
+  --placeholder: #585b70;
+
+  --line: rgba(205, 214, 244, 0.12);
+  --line-soft: rgba(205, 214, 244, 0.075);
+  --line-strong: rgba(205, 214, 244, 0.2);
+
+  --accent: #cba6f7;
+  --accent-soft: rgba(203, 166, 247, 0.18);
+  --send: #cba6f7;
+  --send-fg: #181825;
+  --fox: #fab387;
+  --fox-soft: rgba(250, 179, 135, 0.18);
+  --success: #a6e3a1;
+  --success-soft: rgba(166, 227, 161, 0.16);
+  --warn: #f9e2af;
+  --warn-soft: rgba(249, 226, 175, 0.16);
+  --danger: #f38ba8;
+  --danger-soft: rgba(243, 139, 168, 0.16);
+
+  --thread-ink: #cdd6f4;
+  --thread-muted: #9399b2;
+  --thread-faint: #6c7086;
+  --thread-hover: rgba(205, 214, 244, 0.07);
+  --thread-card: #242437;
+  --thread-fox: #fab387;
+  --thread-fox-halo: rgba(250, 179, 135, 0.25);
+  --thread-add: #a6e3a1;
+  --thread-del: #f38ba8;
+  --thread-done: #a6e3a1;
+  --subagent-bg: #242437;
+  --subagent-done: #a6e3a1;
+  --subagent-failed: #f38ba8;
+
+  --composer-bg: #252538;
+  --composer-tray-bg: #181825;
+  --composer-queue: #181825;
+  --composer-card: #252538;
+  --composer-ink: #cdd6f4;
+  --composer-strong: #dde4fb;
+  --composer-text: #bac2de;
+  --composer-muted: #9399b2;
+  --composer-faint: #6c7086;
+  --composer-line: rgba(205, 214, 244, 0.11);
+  --composer-line-strong: rgba(205, 214, 244, 0.2);
+  --composer-chip: rgba(205, 214, 244, 0.08);
+  --composer-chip-hover: rgba(205, 214, 244, 0.14);
+  --composer-hover-fill: rgba(205, 214, 244, 0.075);
+  --composer-thumb: rgba(203, 166, 247, 0.24);
+  --composer-send-bg: #cba6f7;
+  --composer-send-fg: #181825;
+  --composer-meter-ok: #a6e3a1;
+  --composer-meter-mid: #89b4fa;
+  --composer-meter-high: #f9e2af;
+  --composer-meter-full: #f38ba8;
+
+  --term-bg: #181825;
+  --term-fg: #cdd6f4;
+  --term-cursor: #cba6f7;
+  --term-selection: rgba(203, 166, 247, 0.26);
+}
+
+/* 3. Nord — 北欧极光 */
+[data-theme='dark'][data-palette='nord'] {
+  --bg-app: #282e39;
+  --bg-sidebar: rgba(34, 39, 48, 0.92);
+  --bg-sidebar-solid: #222730;
+  --bg-surface: #2f3644;
+  --bg-subtle: #363e4e;
+  --bg-code-block: #232832;
+  --bg-code-inline: rgba(136, 192, 208, 0.16);
+  --code-inline: #88c0d0;
+
+  --bg-hover: rgba(236, 239, 244, 0.065);
+  --bg-selected: rgba(136, 192, 208, 0.17);
+  --bg-chip: rgba(236, 239, 244, 0.08);
+  --bg-chip-hover: rgba(236, 239, 244, 0.13);
+
+  --ink: #eceff4;
+  --row: #d8dee9;
+  --muted: #9aa7bd;
+  --faint: #75839c;
+  --placeholder: #62708a;
+
+  --line: rgba(216, 222, 233, 0.13);
+  --line-soft: rgba(216, 222, 233, 0.08);
+  --line-strong: rgba(216, 222, 233, 0.22);
+
+  --accent: #88c0d0;
+  --accent-soft: rgba(136, 192, 208, 0.18);
+  --send: #88c0d0;
+  --send-fg: #1f242d;
+  --fox: #d08770;
+  --fox-soft: rgba(208, 135, 112, 0.2);
+  --success: #a3be8c;
+  --success-soft: rgba(163, 190, 140, 0.18);
+  --warn: #ebcb8b;
+  --warn-soft: rgba(235, 203, 139, 0.18);
+  --danger: #bf616a;
+  --danger-soft: rgba(191, 97, 106, 0.2);
+
+  --thread-ink: #eceff4;
+  --thread-muted: #9aa7bd;
+  --thread-faint: #75839c;
+  --thread-hover: rgba(236, 239, 244, 0.065);
+  --thread-card: #2f3644;
+  --thread-fox: #d08770;
+  --thread-fox-halo: rgba(208, 135, 112, 0.26);
+  --thread-add: #a3be8c;
+  --thread-del: #d6767f;
+  --thread-done: #a3be8c;
+  --subagent-bg: #2f3644;
+  --subagent-done: #a3be8c;
+  --subagent-failed: #d6767f;
+
+  --composer-bg: #2f3644;
+  --composer-tray-bg: #232832;
+  --composer-queue: #232832;
+  --composer-card: #2f3644;
+  --composer-ink: #eceff4;
+  --composer-strong: #f6f8fb;
+  --composer-text: #d8dee9;
+  --composer-muted: #9aa7bd;
+  --composer-faint: #75839c;
+  --composer-line: rgba(216, 222, 233, 0.12);
+  --composer-line-strong: rgba(216, 222, 233, 0.22);
+  --composer-chip: rgba(236, 239, 244, 0.08);
+  --composer-chip-hover: rgba(236, 239, 244, 0.14);
+  --composer-hover-fill: rgba(236, 239, 244, 0.075);
+  --composer-thumb: rgba(136, 192, 208, 0.24);
+  --composer-send-bg: #88c0d0;
+  --composer-send-fg: #1f242d;
+  --composer-meter-ok: #a3be8c;
+  --composer-meter-mid: #88c0d0;
+  --composer-meter-high: #ebcb8b;
+  --composer-meter-full: #d6767f;
+
+  --term-bg: #232832;
+  --term-fg: #eceff4;
+  --term-cursor: #88c0d0;
+  --term-selection: rgba(136, 192, 208, 0.28);
+}
+
+/* 4. Rosé Pine — 玫瑰松木 */
+[data-theme='dark'][data-palette='rose-pine'] {
+  --bg-app: #191724;
+  --bg-sidebar: rgba(21, 19, 32, 0.92);
+  --bg-sidebar-solid: #151320;
+  --bg-surface: #211f30;
+  --bg-subtle: #28253a;
+  --bg-code-block: #14121e;
+  --bg-code-inline: rgba(235, 188, 186, 0.16);
+  --code-inline: #ebbcba;
+
+  --bg-hover: rgba(224, 222, 244, 0.065);
+  --bg-selected: rgba(235, 188, 186, 0.16);
+  --bg-chip: rgba(224, 222, 244, 0.08);
+  --bg-chip-hover: rgba(224, 222, 244, 0.14);
+
+  --ink: #e0def4;
+  --row: #c8c5e3;
+  --muted: #908caa;
+  --faint: #6e6a86;
+  --placeholder: #5c5873;
+
+  --line: rgba(224, 222, 244, 0.12);
+  --line-soft: rgba(224, 222, 244, 0.075);
+  --line-strong: rgba(224, 222, 244, 0.2);
+
+  --accent: #ebbcba;
+  --accent-soft: rgba(235, 188, 186, 0.18);
+  --send: #ebbcba;
+  --send-fg: #191724;
+  --fox: #f6c177;
+  --fox-soft: rgba(246, 193, 119, 0.18);
+  --success: #9ccfd8;
+  --success-soft: rgba(156, 207, 216, 0.16);
+  --warn: #f6c177;
+  --warn-soft: rgba(246, 193, 119, 0.16);
+  --danger: #eb6f92;
+  --danger-soft: rgba(235, 111, 146, 0.18);
+
+  --thread-ink: #e0def4;
+  --thread-muted: #908caa;
+  --thread-faint: #6e6a86;
+  --thread-hover: rgba(224, 222, 244, 0.065);
+  --thread-card: #211f30;
+  --thread-fox: #f6c177;
+  --thread-fox-halo: rgba(246, 193, 119, 0.25);
+  --thread-add: #9ccfd8;
+  --thread-del: #eb6f92;
+  --thread-done: #9ccfd8;
+  --subagent-bg: #211f30;
+  --subagent-done: #9ccfd8;
+  --subagent-failed: #eb6f92;
+
+  --composer-bg: #211f30;
+  --composer-tray-bg: #151320;
+  --composer-queue: #151320;
+  --composer-card: #211f30;
+  --composer-ink: #e0def4;
+  --composer-strong: #eeecfb;
+  --composer-text: #c8c5e3;
+  --composer-muted: #908caa;
+  --composer-faint: #6e6a86;
+  --composer-line: rgba(224, 222, 244, 0.11);
+  --composer-line-strong: rgba(224, 222, 244, 0.2);
+  --composer-chip: rgba(224, 222, 244, 0.08);
+  --composer-chip-hover: rgba(224, 222, 244, 0.14);
+  --composer-hover-fill: rgba(224, 222, 244, 0.075);
+  --composer-thumb: rgba(235, 188, 186, 0.22);
+  --composer-send-bg: #ebbcba;
+  --composer-send-fg: #191724;
+  --composer-meter-ok: #9ccfd8;
+  --composer-meter-mid: #c4a7e7;
+  --composer-meter-high: #f6c177;
+  --composer-meter-full: #eb6f92;
+
+  --term-bg: #151320;
+  --term-fg: #e0def4;
+  --term-cursor: #ebbcba;
+  --term-selection: rgba(235, 188, 186, 0.24);
+}
+
+/* 5. Gruvbox Dark — 复古暖棕 */
+[data-theme='dark'][data-palette='gruvbox'] {
+  --bg-app: #1f2223;
+  --bg-sidebar: rgba(25, 27, 28, 0.92);
+  --bg-sidebar-solid: #191b1c;
+  --bg-surface: #282828;
+  --bg-subtle: #32302f;
+  --bg-code-block: #191b1c;
+  --bg-code-inline: rgba(250, 189, 47, 0.16);
+  --code-inline: #fabd2f;
+
+  --bg-hover: rgba(235, 219, 178, 0.065);
+  --bg-selected: rgba(250, 189, 47, 0.16);
+  --bg-chip: rgba(235, 219, 178, 0.08);
+  --bg-chip-hover: rgba(235, 219, 178, 0.14);
+
+  --ink: #ebdbb2;
+  --row: #d5c4a1;
+  --muted: #a89984;
+  --faint: #7c6f64;
+  --placeholder: #665c54;
+
+  --line: rgba(235, 219, 178, 0.12);
+  --line-soft: rgba(235, 219, 178, 0.075);
+  --line-strong: rgba(235, 219, 178, 0.2);
+
+  --accent: #fabd2f;
+  --accent-soft: rgba(250, 189, 47, 0.18);
+  --send: #fabd2f;
+  --send-fg: #1d2021;
+  --fox: #fe8019;
+  --fox-soft: rgba(254, 128, 25, 0.18);
+  --success: #b8bb26;
+  --success-soft: rgba(184, 187, 38, 0.16);
+  --warn: #fabd2f;
+  --warn-soft: rgba(250, 189, 47, 0.16);
+  --danger: #fb4934;
+  --danger-soft: rgba(251, 73, 52, 0.18);
+
+  --thread-ink: #ebdbb2;
+  --thread-muted: #a89984;
+  --thread-faint: #7c6f64;
+  --thread-hover: rgba(235, 219, 178, 0.065);
+  --thread-card: #282828;
+  --thread-fox: #fe8019;
+  --thread-fox-halo: rgba(254, 128, 25, 0.25);
+  --thread-add: #b8bb26;
+  --thread-del: #fb4934;
+  --thread-done: #b8bb26;
+  --subagent-bg: #282828;
+  --subagent-done: #b8bb26;
+  --subagent-failed: #fb4934;
+
+  --composer-bg: #282828;
+  --composer-tray-bg: #1b1d1e;
+  --composer-queue: #1b1d1e;
+  --composer-card: #282828;
+  --composer-ink: #ebdbb2;
+  --composer-strong: #fbf1c7;
+  --composer-text: #d5c4a1;
+  --composer-muted: #a89984;
+  --composer-faint: #7c6f64;
+  --composer-line: rgba(235, 219, 178, 0.11);
+  --composer-line-strong: rgba(235, 219, 178, 0.2);
+  --composer-chip: rgba(235, 219, 178, 0.08);
+  --composer-chip-hover: rgba(235, 219, 178, 0.14);
+  --composer-hover-fill: rgba(235, 219, 178, 0.075);
+  --composer-thumb: rgba(250, 189, 47, 0.22);
+  --composer-send-bg: #fabd2f;
+  --composer-send-fg: #1d2021;
+  --composer-meter-ok: #b8bb26;
+  --composer-meter-mid: #83a598;
+  --composer-meter-high: #fabd2f;
+  --composer-meter-full: #fb4934;
+
+  --term-bg: #191b1c;
+  --term-fg: #ebdbb2;
+  --term-cursor: #fabd2f;
+  --term-selection: rgba(250, 189, 47, 0.25);
+}
+
+/* 6. GitHub Dark Dimmed — 深空石板 */
+[data-theme='dark'][data-palette='slate'] {
+  --bg-app: #22272e;
+  --bg-sidebar: rgba(28, 33, 40, 0.92);
+  --bg-sidebar-solid: #1c2128;
+  --bg-surface: #2b313a;
+  --bg-subtle: #313842;
+  --bg-code-block: #1c2128;
+  --bg-code-inline: rgba(83, 155, 245, 0.16);
+  --code-inline: #6cb6ff;
+
+  --bg-hover: rgba(205, 217, 229, 0.065);
+  --bg-selected: rgba(83, 155, 245, 0.16);
+  --bg-chip: rgba(205, 217, 229, 0.08);
+  --bg-chip-hover: rgba(205, 217, 229, 0.14);
+
+  --ink: #cdd9e5;
+  --row: #b4c2d0;
+  --muted: #8b949e;
+  --faint: #6e7781;
+  --placeholder: #5d6670;
+
+  --line: rgba(205, 217, 229, 0.12);
+  --line-soft: rgba(205, 217, 229, 0.075);
+  --line-strong: rgba(205, 217, 229, 0.2);
+
+  --accent: #539bf5;
+  --accent-soft: rgba(83, 155, 245, 0.18);
+  --send: #539bf5;
+  --send-fg: #141920;
+  --fox: #f0883e;
+  --fox-soft: rgba(240, 136, 62, 0.18);
+  --success: #57ab5a;
+  --success-soft: rgba(87, 171, 90, 0.16);
+  --warn: #c69026;
+  --warn-soft: rgba(198, 144, 38, 0.18);
+  --danger: #f47067;
+  --danger-soft: rgba(244, 112, 103, 0.18);
+
+  --thread-ink: #cdd9e5;
+  --thread-muted: #8b949e;
+  --thread-faint: #6e7781;
+  --thread-hover: rgba(205, 217, 229, 0.065);
+  --thread-card: #292f38;
+  --thread-fox: #f0883e;
+  --thread-fox-halo: rgba(240, 136, 62, 0.25);
+  --thread-add: #57ab5a;
+  --thread-del: #f47067;
+  --thread-done: #57ab5a;
+  --subagent-bg: #292f38;
+  --subagent-done: #57ab5a;
+  --subagent-failed: #f47067;
+
+  --composer-bg: #2b313a;
+  --composer-tray-bg: #1c2128;
+  --composer-queue: #1c2128;
+  --composer-card: #2b313a;
+  --composer-ink: #cdd9e5;
+  --composer-strong: #e2ecf5;
+  --composer-text: #b4c2d0;
+  --composer-muted: #8b949e;
+  --composer-faint: #6e7781;
+  --composer-line: rgba(205, 217, 229, 0.11);
+  --composer-line-strong: rgba(205, 217, 229, 0.2);
+  --composer-chip: rgba(205, 217, 229, 0.08);
+  --composer-chip-hover: rgba(205, 217, 229, 0.14);
+  --composer-hover-fill: rgba(205, 217, 229, 0.075);
+  --composer-thumb: rgba(83, 155, 245, 0.24);
+  --composer-send-bg: #539bf5;
+  --composer-send-fg: #141920;
+  --composer-meter-ok: #57ab5a;
+  --composer-meter-mid: #539bf5;
+  --composer-meter-high: #daaa3f;
+  --composer-meter-full: #f47067;
+
+  --term-bg: #1c2128;
+  --term-fg: #cdd9e5;
+  --term-cursor: #539bf5;
+  --term-selection: rgba(83, 155, 245, 0.28);
+}
+
+/* 7. True Black OLED — 纯黑极简 */
+[data-theme='dark'][data-palette='oled'] {
+  --bg-app: #09090b;
+  --bg-sidebar: rgba(5, 5, 7, 0.94);
+  --bg-sidebar-solid: #050506;
+  --bg-surface: #121215;
+  --bg-subtle: #18181c;
+  --bg-code-block: #0f0f12;
+
+  --line: rgba(255, 255, 255, 0.12);
+  --line-soft: rgba(255, 255, 255, 0.075);
+  --line-strong: rgba(255, 255, 255, 0.22);
+
+  --thread-card: #121215;
+  --subagent-bg: #121215;
+  --composer-bg: #121215;
+  --composer-tray-bg: #0c0c0e;
+  --composer-queue: #0c0c0e;
+  --composer-card: #121215;
+
+  --term-bg: #050506;
+  --term-fg: #f4f4f5;
+  --term-cursor: #ffffff;
+  --term-selection: rgba(255, 255, 255, 0.22);
+}
+
+/* 8. Warm Paper — 暖纸护眼 */
+[data-theme='light'][data-palette='paper'] {
+  --bg-app: #fbf8f3;
+  --bg-sidebar: rgba(242, 236, 226, 0.9);
+  --bg-sidebar-solid: #f2ece2;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f2ebe0;
+  --bg-code-block: #f4eee4;
+  --bg-code-inline: rgba(184, 83, 42, 0.11);
+  --code-inline: #9c401d;
+
+  --bg-hover: rgba(45, 38, 30, 0.045);
+  --bg-selected: rgba(184, 83, 42, 0.11);
+  --bg-chip: rgba(45, 38, 30, 0.06);
+  --bg-chip-hover: rgba(45, 38, 30, 0.1);
+
+  --ink: #2c241b;
+  --row: #443a2e;
+  --muted: #75685a;
+  --faint: #96897a;
+  --placeholder: #a79a8c;
+
+  --line: rgba(68, 58, 46, 0.11);
+  --line-soft: rgba(68, 58, 46, 0.065);
+  --line-strong: rgba(68, 58, 46, 0.18);
+
+  --accent: #b8532a;
+  --accent-soft: rgba(184, 83, 42, 0.12);
+  --send: #2c241b;
+  --send-fg: #fbf8f3;
+  --fox: #d96b27;
+  --fox-soft: rgba(217, 107, 39, 0.14);
+
+  --thread-ink: #2c241b;
+  --thread-muted: #75685a;
+  --thread-faint: #96897a;
+  --thread-hover: rgba(45, 38, 30, 0.045);
+  --thread-card: #f6f1e9;
+  --subagent-bg: #f6f1e9;
+
+  --composer-bg: #fffdf9;
+  --composer-tray-bg: #f1eae0;
+  --composer-queue: #f1eae0;
+  --composer-card: #fffdf9;
+  --composer-ink: #2c241b;
+  --composer-strong: #1e1812;
+  --composer-text: #443a2e;
+  --composer-muted: #75685a;
+  --composer-faint: #96897a;
+  --composer-send-bg: #2c241b;
+  --composer-send-fg: #fbf8f3;
+
+  --term-bg: #f6f1e9;
+  --term-fg: #2c241b;
+  --term-cursor: #b8532a;
+  --term-selection: rgba(184, 83, 42, 0.18);
+}
+
+/* 9. Catppuccin Latte — 燕麦拿铁 */
+[data-theme='light'][data-palette='latte'] {
+  --bg-app: #eff1f5;
+  --bg-sidebar: rgba(230, 233, 239, 0.92);
+  --bg-sidebar-solid: #e6e9ef;
+  --bg-surface: #f7f8fb;
+  --bg-subtle: #e4e7ee;
+  --bg-code-block: #e6e9ef;
+  --bg-code-inline: rgba(114, 135, 253, 0.12);
+  --code-inline: #5b6ee1;
+
+  --bg-hover: rgba(76, 79, 105, 0.055);
+  --bg-selected: rgba(114, 135, 253, 0.14);
+  --bg-chip: rgba(76, 79, 105, 0.065);
+  --bg-chip-hover: rgba(76, 79, 105, 0.11);
+
+  --ink: #4c4f69;
+  --row: #5c5f77;
+  --muted: #6c6f85;
+  --faint: #8c8fa1;
+  --placeholder: #9ca0b0;
+
+  --line: rgba(76, 79, 105, 0.12);
+  --line-soft: rgba(76, 79, 105, 0.07);
+  --line-strong: rgba(76, 79, 105, 0.19);
+
+  --accent: #7287fd;
+  --accent-soft: rgba(114, 135, 253, 0.14);
+  --send: #4c4f69;
+  --send-fg: #eff1f5;
+  --fox: #fe640b;
+  --fox-soft: rgba(254, 100, 11, 0.13);
+
+  --thread-ink: #4c4f69;
+  --thread-muted: #6c6f85;
+  --thread-faint: #8c8fa1;
+  --thread-hover: rgba(76, 79, 105, 0.055);
+  --thread-card: #f6f7fa;
+  --subagent-bg: #f6f7fa;
+
+  --composer-bg: #f8f9fc;
+  --composer-tray-bg: #e5e8ef;
+  --composer-queue: #e5e8ef;
+  --composer-card: #f8f9fc;
+  --composer-ink: #4c4f69;
+  --composer-strong: #37394d;
+  --composer-text: #5c5f77;
+  --composer-muted: #6c6f85;
+  --composer-faint: #8c8fa1;
+  --composer-send-bg: #4c4f69;
+  --composer-send-fg: #eff1f5;
+
+  --term-bg: #e6e9ef;
+  --term-fg: #4c4f69;
+  --term-cursor: #7287fd;
+  --term-selection: rgba(114, 135, 253, 0.2);
+}
+
+/* 10. Everforest Light — 雾松青灰 */
+[data-theme='light'][data-palette='sage'] {
+  --bg-app: #f6f8f3;
+  --bg-sidebar: rgba(235, 240, 230, 0.92);
+  --bg-sidebar-solid: #ebf0e6;
+  --bg-surface: #fbfcf9;
+  --bg-subtle: #e7ede1;
+  --bg-code-block: #ecf1e7;
+  --bg-code-inline: rgba(46, 139, 87, 0.11);
+  --code-inline: #236e44;
+
+  --bg-hover: rgba(44, 53, 43, 0.05);
+  --bg-selected: rgba(46, 139, 87, 0.12);
+  --bg-chip: rgba(44, 53, 43, 0.06);
+  --bg-chip-hover: rgba(44, 53, 43, 0.1);
+
+  --ink: #2c352b;
+  --row: #3f4b3e;
+  --muted: #637262;
+  --faint: #849382;
+  --placeholder: #97a595;
+
+  --line: rgba(44, 53, 43, 0.11);
+  --line-soft: rgba(44, 53, 43, 0.065);
+  --line-strong: rgba(44, 53, 43, 0.18);
+
+  --accent: #2e8b57;
+  --accent-soft: rgba(46, 139, 87, 0.13);
+  --send: #2c352b;
+  --send-fg: #f6f8f3;
+  --fox: #d97736;
+  --fox-soft: rgba(217, 119, 54, 0.14);
+
+  --thread-ink: #2c352b;
+  --thread-muted: #637262;
+  --thread-faint: #849382;
+  --thread-hover: rgba(44, 53, 43, 0.05);
+  --thread-card: #f0f4ec;
+  --subagent-bg: #f0f4ec;
+
+  --composer-bg: #fbfcf9;
+  --composer-tray-bg: #e9efe4;
+  --composer-queue: #e9efe4;
+  --composer-card: #fbfcf9;
+  --composer-ink: #2c352b;
+  --composer-strong: #1e261d;
+  --composer-text: #3f4b3e;
+  --composer-muted: #637262;
+  --composer-faint: #849382;
+  --composer-send-bg: #2c352b;
+  --composer-send-fg: #f6f8f3;
+
+  --term-bg: #ecf1e7;
+  --term-fg: #2c352b;
+  --term-cursor: #2e8b57;
+  --term-selection: rgba(46, 139, 87, 0.18);
 }
 
 :root[data-text-size='small'] { --prose-size: 14px; }
@@ -7804,11 +8505,7 @@ button.k-foot-link:hover {
   min-height: 0;
   min-width: 0;
   display: flex;
-  background: #fafafa;
-}
-
-[data-theme='dark'] .k-term-stage {
-  background: #141416;
+  background: var(--term-bg);
 }
 
 .k-term-pane {
@@ -7847,4 +8544,179 @@ button.k-foot-link:hover {
 
 .k-bottom-dock__resizer:hover {
   background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* ============================================================================
+ * Theme Palette Gallery (Settings -> 外观与缩放)
+ * ============================================================================ */
+
+.k-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  padding: 12px 14px 14px;
+}
+
+.k-theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border-radius: 11px;
+  background: var(--bg-subtle);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 130ms var(--ease-out),
+    box-shadow 140ms ease,
+    background-color 140ms ease;
+}
+
+.k-theme-card:hover {
+  transform: translateY(-1px);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.k-theme-card[data-active='true'] {
+  background: var(--bg-surface);
+  box-shadow:
+    inset 0 0 0 1.5px var(--accent),
+    0 4px 14px -6px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.k-theme-preview {
+  position: relative;
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  height: 70px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 0.5px solid rgba(128, 128, 128, 0.22);
+}
+
+.k-theme-preview__side {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 6px;
+}
+
+.k-theme-preview__dots {
+  display: flex;
+  gap: 3px;
+  margin-bottom: 2px;
+}
+
+.k-theme-preview__dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  opacity: 0.55;
+}
+
+.k-theme-preview__bar {
+  height: 4px;
+  border-radius: 3px;
+  opacity: 0.3;
+}
+
+.k-theme-preview__main {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 8px 8px 6px;
+}
+
+.k-theme-preview__msgs {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.k-theme-preview__user {
+  align-self: flex-end;
+  width: 52%;
+  height: 10px;
+  border-radius: 5px 5px 2px 5px;
+}
+
+.k-theme-preview__bot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.k-theme-preview__bot-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.k-theme-preview__bot-line {
+  width: 68%;
+  height: 5px;
+  border-radius: 3px;
+  opacity: 0.38;
+}
+
+.k-theme-preview__composer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 14px;
+  padding: 0 4px 0 6px;
+  border-radius: 5px;
+  border: 0.5px solid rgba(128, 128, 128, 0.2);
+}
+
+.k-theme-preview__send {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.k-theme-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.k-theme-card__name {
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-theme-card__check {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: #fff;
+  flex: none;
+}
+
+.k-theme-card__tag {
+  font-size: 11px;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-swatch-dot {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+  flex: none;
 }
