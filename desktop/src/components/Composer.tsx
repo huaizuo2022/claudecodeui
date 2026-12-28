@@ -3,10 +3,13 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronUp,
+  CornerDownLeft,
   File as FileIcon,
   FileCode2,
   FileText,
   Film,
+  Gauge,
   GitBranch,
   Laptop,
   Loader2,
@@ -16,8 +19,8 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Square,
   Terminal,
+  Undo2,
   Upload,
   Wand2,
   X,
@@ -29,13 +32,16 @@ import { bridgeApi } from '@desktop/lib/bridgeApi';
 import { formatFileSize, getMediaKindFromPath } from '@desktop/lib/mediaUtils';
 import { PROVIDER_META } from '@desktop/lib/prefs';
 import type {
+  ComposerNotice,
   FileTreeNode,
   ProjectRecord,
   ProviderCapability,
   ProviderId,
   ProviderModelOption,
+  QueuedComposerMessage,
   SlashCommandItem,
   TokenUsageSnapshot,
+  UsageWindow,
 } from '@desktop/lib/types';
 
 export type ComposerAttachmentKind = 'image' | 'video' | 'audio' | 'file' | 'pasted-text';
@@ -77,6 +83,10 @@ type ComposerProps = {
   permissionMode: string;
   isBusy: boolean;
   tokenUsage?: TokenUsageSnapshot | null;
+  streamingSpeed?: number | null;
+  tightestUsage?: UsageWindow | null;
+  queuedMessages?: QueuedComposerMessage[];
+  notices?: ComposerNotice[];
   placeholder?: string;
   autoFocus?: boolean;
   onProviderChange: (p: ProviderId) => void;
@@ -87,6 +97,12 @@ type ComposerProps = {
   onPermissionModeChange: (mode: string) => void;
   onSend: (text: string, attachments: ComposerAttachment[]) => void;
   onSteer?: (text: string, attachments: ComposerAttachment[]) => void;
+  onQueueMessage?: (text: string, attachments: ComposerAttachment[]) => void;
+  onRemoveQueued?: (id: string) => void;
+  onEditQueued?: (id: string) => QueuedComposerMessage | null;
+  onSendQueuedNow?: (id: string) => void;
+  onOpenUsage?: () => void;
+  onDismissNotice?: (id: string) => void;
   onAbort: () => void;
 };
 
@@ -291,6 +307,43 @@ function formatCompactCount(n: number): string {
   return String(n);
 }
 
+function ContextUsageRing({
+  percent,
+  level,
+}: {
+  percent: number;
+  level: 'ok' | 'mid' | 'high' | 'full';
+}) {
+  const radius = 5.2;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = Math.max(0, Math.min(100, percent));
+  const dashOffset = circumference * (1 - clamped / 100);
+  return (
+    <svg
+      className="k-ring"
+      data-level={level}
+      width="14"
+      height="14"
+      viewBox="0 0 14 14"
+      aria-hidden="true"
+    >
+      <circle className="k-ring__track" cx="7" cy="7" r={radius} fill="none" strokeWidth="1.6" />
+      <circle
+        className="k-ring__fill"
+        cx="7"
+        cy="7"
+        r={radius}
+        fill="none"
+        strokeWidth="1.6"
+        strokeDasharray={circumference}
+        strokeDashoffset={dashOffset}
+        strokeLinecap="round"
+        transform="rotate(-90 7 7)"
+      />
+    </svg>
+  );
+}
+
 export function Composer({
   draftKey = '__default__',
   provider,
@@ -308,6 +361,10 @@ export function Composer({
   permissionMode,
   isBusy,
   tokenUsage,
+  streamingSpeed,
+  tightestUsage,
+  queuedMessages = [],
+  notices = [],
   placeholder,
   autoFocus,
   onProviderChange,
@@ -318,12 +375,19 @@ export function Composer({
   onPermissionModeChange,
   onSend,
   onSteer,
+  onQueueMessage,
+  onRemoveQueued,
+  onEditQueued,
+  onSendQueuedNow,
+  onOpenUsage,
+  onDismissNotice,
   onAbort,
 }: ComposerProps) {
   const [text, setText] = useState<string>(() => draftStore.get(draftKey)?.text ?? '');
   const [attachments, setAttachments] = useState<ComposerAttachment[]>(
     () => draftStore.get(draftKey)?.attachments ?? [],
   );
+  const [queueOpen, setQueueOpen] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
   const [openMenu, setOpenMenu] = useState<'model' | 'project' | null>(null);
   const [popoverLayout, setPopoverLayout] = useState<PopoverLayout>({
@@ -838,7 +902,10 @@ export function Composer({
     if (!trimmed && readyAttachments.length === 0) return;
 
     if (isBusy) {
-      if (onSteer) {
+      if (onQueueMessage) {
+        onQueueMessage(trimmed, readyAttachments);
+        clearComposerAfterSend(trimmed);
+      } else if (onSteer) {
         onSteer(trimmed, readyAttachments);
         clearComposerAfterSend(trimmed);
       }
@@ -846,6 +913,15 @@ export function Composer({
     }
 
     onSend(trimmed, readyAttachments);
+    clearComposerAfterSend(trimmed);
+  };
+
+  const submitSteerNow = () => {
+    if (!isBusy || !onSteer || hasUploading || hasFailed) return;
+    const trimmed = text.trim();
+    const readyAttachments = attachments.filter((a) => a.status === 'ready');
+    if (!trimmed && readyAttachments.length === 0) return;
+    onSteer(trimmed, readyAttachments);
     clearComposerAfterSend(trimmed);
   };
 
@@ -1142,9 +1218,132 @@ export function Composer({
         </div>
       )}
 
+      {/* Kettu 0.1.108 `composer.notice` (above) */}
+      {notices
+        .filter((n) => n.place === 'above')
+        .map((n) => (
+          <div key={n.id} className="k-notice-wrap k-notice-wrap--above">
+            <div className="k-notice" data-place="above" data-tone={n.tone || 'info'}>
+              <AlertCircle size={15} className="k-notice__icon" />
+              <div className="k-notice__words">
+                <b>{n.title}</b>
+                {n.error ? (
+                  <span className="k-notice__error">{n.error}</span>
+                ) : n.note ? (
+                  <span className="k-notice__note">{n.note}</span>
+                ) : null}
+              </div>
+              {n.closable && onDismissNotice && (
+                <button
+                  type="button"
+                  className="k-notice__close"
+                  onClick={() => onDismissNotice(n.id)}
+                  aria-label="关闭提示"
+                >
+                  <X size={13} />
+                </button>
+              )}
+              {n.buttons && n.buttons.length > 0 && (
+                <div className="k-notice__buttons">
+                  {n.buttons.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      data-main={b.main ? 'true' : undefined}
+                      onClick={b.onClick}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+
+      {/* Kettu 0.1.108 `composer.queue` top queued messages drawer */}
+      {queuedMessages.length > 0 && (
+        <div className="k-composer-queue" data-open={queueOpen ? 'true' : 'false'}>
+          {(queueOpen ? queuedMessages : queuedMessages.slice(0, 1)).map((item, idx) => {
+            const isFront = idx === 0;
+            const total = queuedMessages.length;
+            const summary = item.text.trim() || '（仅附件）';
+            return (
+              <div key={item.id} className="k-composer-queue__row">
+                <span className="k-composer-queue__num">{idx + 1}</span>
+                <span className="k-composer-queue__text" title={summary}>
+                  {summary}
+                </span>
+                {item.attachments.length > 0 && (
+                  <span className="k-composer-queue__dim">
+                    {item.attachments.length} 个附件
+                  </span>
+                )}
+                {isFront && total > 1 && (
+                  <button
+                    type="button"
+                    className="k-composer-queue__count"
+                    onClick={() => setQueueOpen((o) => !o)}
+                    title={queueOpen ? '收起队列' : '展开全部排队消息'}
+                  >
+                    <span>共 {total} 条</span>
+                    {queueOpen ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
+                  </button>
+                )}
+                <span
+                  className="k-composer-queue__actions"
+                  data-single={total === 1 ? 'true' : 'false'}
+                >
+                  {onSendQueuedNow && (
+                    <button
+                      type="button"
+                      title="立即发送/插话"
+                      aria-label="立即发送"
+                      onClick={() => onSendQueuedNow(item.id)}
+                    >
+                      <CornerDownLeft size={13.5} />
+                    </button>
+                  )}
+                  {onEditQueued && (
+                    <button
+                      type="button"
+                      title="退回输入框编辑"
+                      aria-label="退回编辑"
+                      onClick={() => {
+                        const popped = onEditQueued(item.id);
+                        if (popped) {
+                          setText((cur) => (cur.trim() ? `${popped.text}\n${cur}` : popped.text));
+                          if (popped.attachments.length > 0) {
+                            setAttachments((cur) => [...popped.attachments, ...cur]);
+                          }
+                          textareaRef.current?.focus();
+                        }
+                      }}
+                    >
+                      <Undo2 size={13.5} />
+                    </button>
+                  )}
+                  {onRemoveQueued && (
+                    <button
+                      type="button"
+                      title="从队列移除"
+                      aria-label="移除"
+                      onClick={() => onRemoveQueued(item.id)}
+                    >
+                      <X size={13.5} />
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Elevated White / Dark Composer Card */}
       <div
         className="k-composer-card"
+        data-has-queue={queuedMessages.length > 0 ? 'true' : undefined}
         data-drag-over={isDragOver ? 'true' : undefined}
         onClick={(e) => {
           if ((e.target as HTMLElement).closest('button, input, a, video, audio')) return;
@@ -1244,17 +1443,59 @@ export function Composer({
           </div>
         )}
 
+        {notices
+          .filter((n) => n.place === 'box')
+          .map((n) => (
+            <div key={n.id} className="k-notice" data-place="box" data-tone={n.tone || 'info'}>
+              <AlertCircle size={15} className="k-notice__icon" />
+              <div className="k-notice__words">
+                <b>{n.title}</b>
+                {n.error ? (
+                  <span className="k-notice__error">{n.error}</span>
+                ) : n.note ? (
+                  <span className="k-notice__note">{n.note}</span>
+                ) : null}
+              </div>
+              {n.buttons && n.buttons.length > 0 && (
+                <div className="k-notice__buttons">
+                  {n.buttons.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      data-main={b.main ? 'true' : undefined}
+                      onClick={b.onClick}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {n.closable && onDismissNotice && (
+                <button
+                  type="button"
+                  className="k-notice__close"
+                  onClick={() => onDismissNotice(n.id)}
+                  aria-label="关闭提示"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          ))}
+
         {composerError && (
-          <div className="k-composer__error" role="alert">
-            <AlertCircle size={13} style={{ flex: 'none' }} />
-            <span>{composerError}</span>
+          <div className="k-notice" data-place="box" data-tone="danger" role="alert">
+            <AlertCircle size={15} className="k-notice__icon" />
+            <div className="k-notice__words">
+              <span className="k-notice__error">{composerError}</span>
+            </div>
             <button
               type="button"
-              className="k-composer__error-close"
+              className="k-notice__close"
               onClick={() => setComposerError(null)}
               aria-label="关闭提示"
             >
-              <X size={12} />
+              <X size={13} />
             </button>
           </div>
         )}
@@ -1265,8 +1506,12 @@ export function Composer({
           rows={1}
           value={text}
           placeholder={
-            isBusy && onSteer
-              ? '正在回复中… 输入内容可直接插话注入当前轮次'
+            isBusy
+              ? onQueueMessage
+                ? '正在回复中… 输入内容按 Enter 加入待发队列（也可点击插话立即注入）'
+                : onSteer
+                  ? '正在回复中… 输入内容可直接插话注入当前轮次'
+                  : placeholder || '正在回复中…'
               : placeholder || '描述任务，输入 / 调用技能，@ 引用项目文件，或拖入图片/视频/文件…'
           }
           onChange={(e) => {
@@ -1413,72 +1658,107 @@ export function Composer({
                     </>
                   )}
 
-                  {effortValues.length > 0 && (
-                    <div className="k-popover__pinned">
-                      <div className="k-popover__sep" />
-                      <div className="k-popover__section">思考深度</div>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: '4px 4px 2px' }}>
-                        <button
-                          type="button"
-                          className="k-pill-btn"
-                          data-active={!selectedEffort ? 'true' : undefined}
-                          style={{ height: 24, fontSize: 11.5 }}
-                          onClick={() => {
-                            onEffortChange('');
-                            setOpenMenu(null);
-                          }}
-                        >
-                          默认
-                        </button>
-                        {effortValues.map((e) => (
-                          <button
-                            key={e.value}
-                            type="button"
-                            className="k-pill-btn"
-                            data-active={selectedEffort === e.value ? 'true' : undefined}
-                            style={{ height: 24, fontSize: 11.5 }}
-                            onClick={() => {
-                              onEffortChange(e.value);
-                              setOpenMenu(null);
-                            }}
+                  {effortValues.length > 0 && (() => {
+                    const effortOptions = [
+                      { value: '', label: '默认' },
+                      ...effortValues.map((e) => ({ value: e.value, label: e.label || e.value })),
+                    ];
+                    const activeIdx = Math.max(
+                      0,
+                      effortOptions.findIndex((o) => o.value === selectedEffort),
+                    );
+                    return (
+                      <div className="k-popover__pinned">
+                        <div className="k-popover__sep" />
+                        <div className="k-effort-segment">
+                          <div className="k-effort-segment__label">思考深度</div>
+                          <div
+                            className="k-effort-segment__track"
+                            style={
+                              {
+                                '--count': effortOptions.length,
+                                '--index': activeIdx,
+                              } as React.CSSProperties
+                            }
+                            role="radiogroup"
+                            aria-label="思考深度"
                           >
-                            {e.label || e.value}
-                          </button>
-                        ))}
+                            <span className="k-effort-segment__thumb" aria-hidden="true" />
+                            {effortOptions.map((opt) => {
+                              const chosen = opt.value === selectedEffort;
+                              return (
+                                <button
+                                  key={opt.value || '__default__'}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={chosen}
+                                  data-chosen={chosen ? 'true' : 'false'}
+                                  className="k-effort-segment__level"
+                                  onClick={() => {
+                                    onEffortChange(opt.value);
+                                    setOpenMenu(null);
+                                  }}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
               )}
             </div>
 
             {isBusy ? (
               <>
-                {canSteerNow && (
+                {canSteerNow && onSteer && (
                   <button
                     type="button"
-                    className="k-pill-btn k-pill-btn--accent"
-                    style={{ height: 28, fontSize: 12, padding: '0 10px' }}
-                    title="直接插话注入当前运行中的轮次 (Enter)"
+                    className="k-pill-btn"
+                    style={{ height: 28, fontSize: 12, padding: '0 9px' }}
+                    title="不等待当前轮次结束，直接插话注入"
+                    onClick={submitSteerNow}
+                  >
+                    插话
+                  </button>
+                )}
+                {canSubmit && onQueueMessage && (
+                  <button
+                    type="button"
+                    className="k-send-btn"
+                    data-state="queue"
+                    data-enabled="true"
+                    title="加入待发队列，当前轮次完成后自动发送 (Enter)"
                     onClick={submit}
                   >
-                    <ArrowUp size={13} strokeWidth={2.3} /> 插话
+                    <span className="k-send-btn__face" data-state="queue" data-enabled="true">
+                      <ArrowUp size={15} strokeWidth={2.1} />
+                    </span>
                   </button>
                 )}
                 <button
                   type="button"
-                  className="k-send-btn k-send-btn--stop"
+                  className="k-send-btn"
+                  data-state="stop"
                   title="停止当前生成"
+                  aria-label="停止当前生成"
                   onClick={onAbort}
                 >
-                  <Square size={11} fill="currentColor" />
+                  <span className="k-send-btn__face" data-state="stop" data-enabled="true">
+                    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                      <rect x="4" y="4" width="8" height="8" rx="1.6" fill="currentColor" />
+                    </svg>
+                  </span>
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 className="k-send-btn"
-                disabled={!canSubmit}
+                disabled={!canSubmit && !hasUploading}
                 title={
                   hasUploading
                     ? '等待附件上传完成…'
@@ -1486,16 +1766,31 @@ export function Composer({
                       ? '请先重试或移除失败附件'
                       : '发送 (Enter)'
                 }
+                aria-label="发送消息"
                 onClick={submit}
               >
-                {hasUploading ? <Loader2 size={14} className="k-spin" /> : <ArrowUp size={15} strokeWidth={2.2} />}
+                <span
+                  className="k-send-btn__face"
+                  data-state={hasUploading ? 'sending' : 'send'}
+                  data-enabled={canSubmit || hasUploading ? 'true' : 'false'}
+                >
+                  {hasUploading ? (
+                    <span className="k-dots k-dots--on-send">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  ) : (
+                    <ArrowUp size={15} strokeWidth={2.1} />
+                  )}
+                </span>
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* Bottom Tray BELOW the card */}
+      {/* Kettu 0.1.108 `composer.foot` Bottom Status Bar BELOW the card */}
       <div className="k-composer-tray">
         <div className="k-composer-tray__left">
           <span className="k-tray-chip" title="本机环境运行">
@@ -1666,60 +1961,93 @@ export function Composer({
               <span className="k-tray-chip__text">{gitBranch}</span>
             </span>
           )}
+        </div>
 
-          {tokenUsage && (
-            <span
-              className="k-tray-chip k-tray-chip--mono"
-              style={{
-                color:
-                  tokenUsage.percent >= 88
-                    ? 'var(--danger)'
-                    : tokenUsage.percent >= 70
-                      ? 'var(--warn)'
-                      : 'var(--muted)',
-              }}
-              title={`上下文窗口已用 ${tokenUsage.used.toLocaleString()} / ${tokenUsage.total.toLocaleString()} tokens (${tokenUsage.percent}%)`}
-            >
+        <div className="k-composer-foot-right">
+          {streamingSpeed !== null && streamingSpeed !== undefined && streamingSpeed > 0 && (
+            <span className="k-foot-link" title="实时生成速率">
+              <Gauge size={12.5} />
               <span>
-                {formatCompactCount(tokenUsage.used)} / {formatCompactCount(tokenUsage.total)} · {tokenUsage.percent}%
+                {Math.round(streamingSpeed)}
+                <small> tok/s</small>
               </span>
             </span>
           )}
-        </div>
 
-        <div className="k-mode-pills" role="group" aria-label="交互模式">
-          <button
-            type="button"
-            className="k-mode-pills__btn"
-            aria-pressed={!isAutoMode && !isPlanMode}
-            onClick={() => onPermissionModeChange('default')}
-            title="标准对话模式（危险命令需手动审批）"
-          >
-            <MessageCircle size={12.5} />
-            <span>对话</span>
-          </button>
-          <button
-            type="button"
-            className="k-mode-pills__btn"
-            aria-pressed={isAutoMode}
-            onClick={() => onPermissionModeChange('bypassPermissions')}
-            title="全自动执行（自动批准命令与文件编辑，避免审批卡断）"
-          >
-            <ShieldCheck size={12.5} />
-            <span>自动</span>
-          </button>
-          {isPlanSupported && (
+          {tightestUsage && (() => {
+            const pct = Math.round(tightestUsage.usedPercent);
+            const level: 'ok' | 'mid' | 'high' | 'full' =
+              pct >= 92 ? 'full' : pct >= 75 ? 'high' : pct >= 45 ? 'mid' : 'ok';
+            return (
+              <button
+                type="button"
+                className="k-foot-link k-foot-limit"
+                data-level={level}
+                title={`${tightestUsage.label} 额度已用 ${pct}%，点击查看用量概览`}
+                onClick={onOpenUsage}
+              >
+                <span>{tightestUsage.label}</span>
+                <span className="k-mini-bar" data-level={level}>
+                  <i style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
+                </span>
+                <span>{pct}%</span>
+              </button>
+            );
+          })()}
+
+          {tokenUsage && (() => {
+            const pct = Math.round(tokenUsage.percent);
+            const level: 'ok' | 'mid' | 'high' | 'full' =
+              pct >= 88 ? 'full' : pct >= 70 ? 'high' : pct >= 45 ? 'mid' : 'ok';
+            return (
+              <button
+                type="button"
+                className="k-foot-link k-foot-context"
+                data-level={level}
+                title={`上下文窗口已用 ${formatCompactCount(tokenUsage.used)} / ${formatCompactCount(tokenUsage.total)} tokens (${pct}%)`}
+                onClick={onOpenUsage}
+              >
+                <ContextUsageRing percent={pct} level={level} />
+                <span>{pct}%</span>
+              </button>
+            );
+          })()}
+
+          <div className="k-mode-pills" role="group" aria-label="交互模式">
             <button
               type="button"
               className="k-mode-pills__btn"
-              aria-pressed={isPlanMode}
-              onClick={() => onPermissionModeChange('plan')}
-              title="仅规划，不直接修改文件"
+              aria-pressed={!isAutoMode && !isPlanMode}
+              onClick={() => onPermissionModeChange('default')}
+              title="标准对话模式（危险命令需手动审批）"
             >
-              <Sparkles size={12.5} />
-              <span>规划</span>
+              <MessageCircle size={12.5} />
+              <span>对话</span>
             </button>
-          )}
+            <button
+              type="button"
+              className="k-mode-pills__btn"
+              data-full={isAutoMode ? 'true' : undefined}
+              aria-pressed={isAutoMode}
+              onClick={() => onPermissionModeChange('bypassPermissions')}
+              title="全自动执行（自动批准命令与文件编辑，避免审批卡断）"
+            >
+              <ShieldCheck size={12.5} />
+              <span>自动</span>
+            </button>
+            {isPlanSupported && (
+              <button
+                type="button"
+                className="k-mode-pills__btn"
+                aria-pressed={isPlanMode}
+                onClick={() => onPermissionModeChange('plan')}
+                title="仅规划，不直接修改文件"
+              >
+                <Sparkles size={12.5} />
+                <span>规划</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

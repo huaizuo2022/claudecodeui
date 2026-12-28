@@ -1,9 +1,10 @@
 import {
   AlertCircle,
-  ArrowDown,
   Brain,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Copy,
   Download,
   ExternalLink,
@@ -30,6 +31,15 @@ import {
 } from '@desktop/components/LocalMedia';
 import { MarkdownRenderer } from '@desktop/components/MarkdownRenderer';
 import { MediaViewer } from '@desktop/components/MediaViewer';
+import {
+  ChangesSummaryCard,
+  CompactionDivider,
+  FloatingLatestBall,
+  SubagentCard,
+  WorkingStatusLine,
+  formatDurationSpan,
+  formatRelativeAgo,
+} from '@desktop/components/ThreadCards';
 import { resolveAttachmentDisplayUrl } from '@desktop/lib/bridgeApi';
 import {
   fileNameFromPath,
@@ -40,10 +50,15 @@ import {
 } from '@desktop/lib/mediaUtils';
 import type {
   AirhelmDesktopIPC,
+  CompactionInfo,
   MessageAttachmentItem,
   NormalizedMessage,
   PendingApproval,
   SideQuestionItem,
+  StreamingMetrics,
+  SubagentActivity,
+  SubagentInfo,
+  WorkingChangesSummary,
 } from '@desktop/lib/types';
 
 function getDesktopIPC(): AirhelmDesktopIPC | undefined {
@@ -66,24 +81,61 @@ type ToolStep = {
   id: string;
   name: string;
   summary: string;
+  said?: string;
   inputText: string;
   outputText?: string;
   isError?: boolean;
   pending?: boolean;
+  durationMs?: number;
+  startedAtMs?: number;
 };
 
 type ThinkingStep = {
   kind: 'thinking';
   id: string;
   text: string;
+  title?: string;
+  durationMs?: number;
+  thinking?: boolean;
 };
 
 type ActivityStep = ToolStep | ThinkingStep;
 
 type RenderBlock =
-  | { kind: 'user'; id: string; text: string; attachments: ResolvedUserAttachment[]; timestamp?: string }
-  | { kind: 'assistant'; id: string; text: string; model?: string; timestamp?: string }
+  | {
+      kind: 'user';
+      id: string;
+      anchorId?: string;
+      text: string;
+      attachments: ResolvedUserAttachment[];
+      timestamp?: string;
+    }
+  | {
+      kind: 'assistant';
+      id: string;
+      anchorId?: string;
+      text: string;
+      model?: string;
+      timestamp?: string;
+      durationMs?: number;
+      costUsd?: number;
+    }
   | { kind: 'activity_group'; id: string; steps: ActivityStep[] }
+  | {
+      kind: 'subagent';
+      id: string;
+      subagent: SubagentInfo;
+      tools?: SubagentActivity[];
+      resultText?: string;
+    }
+  | {
+      kind: 'compaction';
+      id: string;
+      compact?: CompactionInfo;
+      contextCleared?: boolean;
+      label?: string;
+      summaryText?: string;
+    }
   | { kind: 'error'; id: string; text: string };
 
 const NOISE_TOOLS = new Set(['update_steps', 'update_focus']);
@@ -254,6 +306,27 @@ function collectUserAttachments(
   return out;
 }
 
+function extractToolSaid(outputText?: string, isError?: boolean): string | undefined {
+  if (!outputText) return undefined;
+  const trimmed = outputText.trim();
+  if (!trimmed) return undefined;
+  if (isError) {
+    return trimmed.split('\n')[0].slice(0, 60);
+  }
+  const lines = trimmed.split('\n').length;
+  if (lines > 1) return `${lines} 行输出`;
+  return undefined;
+}
+
+function extractThinkingTitle(text: string): string {
+  const firstLine = text
+    .split('\n')
+    .map((l) => l.replace(/^#+\s*/, '').replace(/^\*\*|\*\*$/g, '').trim())
+    .find(Boolean);
+  if (!firstLine) return '';
+  return firstLine.slice(0, 80);
+}
+
 function buildRenderBlocks(
   messages: NormalizedMessage[],
   isBusy: boolean,
@@ -261,6 +334,8 @@ function buildRenderBlocks(
 ): RenderBlock[] {
   const blocks: RenderBlock[] = [];
   const toolRefById = new Map<string, ToolStep>();
+  const subagentRefByToolId = new Map<string, Extract<RenderBlock, { kind: 'subagent' }>>();
+  let lastUserTimestampMs: number | null = null;
 
   const pushActivity = (step: ActivityStep) => {
     const prev = blocks[blocks.length - 1];
@@ -271,18 +346,67 @@ function buildRenderBlocks(
     }
   };
 
-  for (const msg of messages) {
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i];
+    const msgTs = Date.parse(msg.timestamp || '');
+    const validTs = Number.isFinite(msgTs) ? msgTs : undefined;
+
+    if (msg.compact || msg.contextCleared) {
+      blocks.push({
+        kind: 'compaction',
+        id: msg.id,
+        compact: msg.compact,
+        contextCleared: msg.contextCleared,
+        label: msg.displayText ?? msg.content ?? msg.text,
+      });
+      continue;
+    }
+
+    if (msg.isCompactSummary) {
+      const summaryBody = (msg.displayText ?? msg.content ?? msg.text ?? '').trim();
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === 'compaction') {
+        prev.summaryText = summaryBody;
+      } else if (summaryBody) {
+        blocks.push({
+          kind: 'compaction',
+          id: msg.id,
+          compact: { phase: 'done' },
+          summaryText: summaryBody,
+        });
+      }
+      continue;
+    }
+
     if (msg.kind === 'tool_use') {
+      if (msg.subagent) {
+        const subBlock: Extract<RenderBlock, { kind: 'subagent' }> = {
+          kind: 'subagent',
+          id: msg.id,
+          subagent: msg.subagent,
+          tools: msg.subagentTools,
+          resultText: msg.toolResult?.content,
+        };
+        blocks.push(subBlock);
+        if (msg.toolId) subagentRefByToolId.set(msg.toolId, subBlock);
+        continue;
+      }
+
       const name = msg.toolName || 'Tool';
+      const outputText = msg.toolResult?.content;
+      const isError = msg.toolResult?.isError;
       const step: ToolStep = {
         kind: 'tool',
         id: msg.id,
         name,
         summary: summarizeToolInput(name, msg.toolInput),
+        said: extractToolSaid(outputText, isError),
         inputText: formatJson(msg.toolInput),
-        outputText: msg.toolResult?.content,
-        isError: msg.toolResult?.isError,
+        outputText,
+        isError,
         pending: !msg.toolResult && isBusy,
+        durationMs: msg.durationMs ?? msg.usage?.durationMs,
+        startedAtMs: validTs,
       };
       pushActivity(step);
       if (msg.toolId) toolRefById.set(msg.toolId, step);
@@ -292,17 +416,33 @@ function buildRenderBlocks(
     if (msg.kind === 'tool_result') {
       const outputText = msg.toolResult?.content ?? msg.content ?? msg.text ?? '';
       const isError = Boolean(msg.toolResult?.isError ?? msg.isError);
+      const subTarget = msg.toolId ? subagentRefByToolId.get(msg.toolId) : undefined;
+      if (subTarget) {
+        subTarget.resultText = outputText;
+        if (subTarget.subagent.status === 'running') {
+          subTarget.subagent = {
+            ...subTarget.subagent,
+            status: isError ? 'failed' : 'completed',
+          };
+        }
+        continue;
+      }
       const target = msg.toolId ? toolRefById.get(msg.toolId) : undefined;
       if (target) {
         target.outputText = outputText;
         target.isError = isError;
         target.pending = false;
+        target.said = extractToolSaid(outputText, isError);
+        if (!target.durationMs && target.startedAtMs && validTs && validTs >= target.startedAtMs) {
+          target.durationMs = validTs - target.startedAtMs;
+        }
       } else if (isError && outputText.trim()) {
         pushActivity({
           kind: 'tool',
           id: msg.id,
           name: msg.toolName || 'Tool',
           summary: outputText.trim().slice(0, 90),
+          said: extractToolSaid(outputText, true),
           inputText: '',
           outputText,
           isError: true,
@@ -315,7 +455,15 @@ function buildRenderBlocks(
     if (msg.kind === 'thinking') {
       const text = (msg.content ?? msg.text ?? '').trim();
       if (!text) continue;
-      pushActivity({ kind: 'thinking', id: msg.id, text });
+      const isLast = i === messages.length - 1;
+      pushActivity({
+        kind: 'thinking',
+        id: msg.id,
+        text,
+        title: extractThinkingTitle(text),
+        durationMs: msg.durationMs,
+        thinking: isLast && isBusy,
+      });
       continue;
     }
 
@@ -331,9 +479,11 @@ function buildRenderBlocks(
       if (!text.trim() && attachments.length === 0) continue;
 
       if (msg.role === 'user') {
+        lastUserTimestampMs = validTs ?? null;
         blocks.push({
           kind: 'user',
           id: msg.id,
+          anchorId: msg.transcriptAnchorId,
           text,
           attachments,
           timestamp: msg.timestamp,
@@ -343,12 +493,20 @@ function buildRenderBlocks(
         if (prev && prev.kind === 'assistant' && msg.kind === 'stream_delta') {
           prev.text += text;
         } else {
+          const turnDuration =
+            msg.durationMs ??
+            (lastUserTimestampMs && validTs && validTs > lastUserTimestampMs
+              ? validTs - lastUserTimestampMs
+              : undefined);
           blocks.push({
             kind: 'assistant',
             id: msg.id,
+            anchorId: msg.transcriptAnchorId,
             text,
             model: msg.model,
             timestamp: msg.timestamp,
+            durationMs: turnDuration,
+            costUsd: typeof msg.costUsd === 'number' ? msg.costUsd : undefined,
           });
         }
       }
@@ -358,42 +516,72 @@ function buildRenderBlocks(
   return blocks;
 }
 
-function SingleToolRow({ step }: { step: ToolStep }) {
+function SingleToolRow({ step, rail = true }: { step: ToolStep; rail?: boolean }) {
   const [open, setOpen] = useState(false);
+  const status = step.pending ? 'running' : step.isError ? 'error' : 'done';
+  const durationLabel = formatDurationSpan(step.durationMs);
 
   return (
-    <div className="k-tool-row">
-      <button type="button" className="k-tool-row__trigger" onClick={() => setOpen((o) => !o)}>
-        <ChevronRight
-          size={12}
-          style={{
-            flex: 'none',
-            transform: open ? 'rotate(90deg)' : 'none',
-            transition: 'transform 140ms ease',
-            color: 'var(--faint)',
-          }}
-        />
-        {step.pending ? (
-          <Loader2 size={12.5} className="k-spin" style={{ flex: 'none', color: 'var(--accent)' }} />
-        ) : step.isError ? (
-          <AlertCircle size={12.5} style={{ flex: 'none', color: 'var(--danger)' }} />
-        ) : (
-          <Terminal size={12.5} style={{ flex: 'none', color: 'var(--faint)' }} />
-        )}
-        <span className="k-tool-row__name">{step.name}</span>
-        <span className="k-tool-row__summary">{step.summary}</span>
-      </button>
+    <div className="k-rail-item">
+      <div className="k-step" data-rail={rail ? 'true' : 'false'} data-open={open ? 'true' : 'false'} data-status={status}>
+        {rail && <i className="k-step__dot" />}
+        <button
+          type="button"
+          className="k-step__head"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {!rail && (
+            <ChevronRight
+              size={12}
+              className="k-step__chevron"
+              style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 140ms ease' }}
+            />
+          )}
+          <span className="k-step__icon">
+            {step.pending ? (
+              <Loader2 size={13} className="k-spin" style={{ color: 'var(--thread-fox)' }} />
+            ) : step.isError ? (
+              <AlertCircle size={13} style={{ color: 'var(--danger)' }} />
+            ) : (
+              <Terminal size={13} />
+            )}
+          </span>
+          <span className="k-step__name">{step.name}</span>
+          {step.summary && step.summary !== step.name && (
+            <span className="k-step__summary">{step.summary}</span>
+          )}
+          {step.said && <span className="k-step__said">{step.said}</span>}
+          {durationLabel && <span className="k-step__time">{durationLabel}</span>}
+          {rail && (
+            open ? (
+              <ChevronUp size={12} className="k-step__chevron" />
+            ) : (
+              <ChevronDown size={12} className="k-step__chevron" />
+            )
+          )}
+        </button>
+      </div>
 
       {open && (
-        <div className="k-tool-row__body">
-          <div style={{ color: 'var(--faint)', marginBottom: 4 }}>输入参数：</div>
-          <div>{step.inputText}</div>
+        <div className="k-step__body" data-rail={rail ? 'true' : 'false'}>
+          {step.inputText && (
+            <>
+              <div className="k-step__body-label">输入参数</div>
+              <pre className="k-step__body-pre">{step.inputText}</pre>
+            </>
+          )}
           {step.outputText !== undefined && (
             <>
-              <div style={{ color: 'var(--faint)', marginTop: 10, marginBottom: 4 }}>输出：</div>
-              <div style={{ color: step.isError ? 'var(--danger)' : undefined }}>
-                {step.outputText.slice(0, 4000)}
+              <div className="k-step__body-label" style={{ marginTop: step.inputText ? 10 : 0 }}>
+                输出
               </div>
+              <pre
+                className="k-step__body-pre"
+                style={{ color: step.isError ? 'var(--danger)' : undefined }}
+              >
+                {step.outputText.slice(0, 4000)}
+              </pre>
             </>
           )}
         </div>
@@ -402,32 +590,59 @@ function SingleToolRow({ step }: { step: ToolStep }) {
   );
 }
 
-function SingleThinkingRow({ text }: { text: string }) {
+function SingleThinkingRow({ step, rail = true }: { step: ThinkingStep; rail?: boolean }) {
   const [open, setOpen] = useState(false);
+  const durationLabel = formatDurationSpan(step.durationMs);
+
   return (
-    <div className="k-tool-row">
-      <button type="button" className="k-tool-row__trigger" onClick={() => setOpen((o) => !o)}>
-        <ChevronRight
-          size={12}
-          style={{
-            flex: 'none',
-            transform: open ? 'rotate(90deg)' : 'none',
-            transition: 'transform 140ms ease',
-            color: 'var(--faint)',
-          }}
-        />
-        <Brain size={12.5} style={{ flex: 'none', color: 'var(--faint)' }} />
-        <span className="k-tool-row__name">思考过程</span>
-        <span className="k-tool-row__summary">{text.slice(0, 90).replace(/\s+/g, ' ')}</span>
-      </button>
-      {open && <div className="k-tool-row__body">{text}</div>}
+    <div className="k-rail-item">
+      <div
+        className="k-step"
+        data-rail={rail ? 'true' : 'false'}
+        data-thinking={step.thinking ? 'true' : 'false'}
+      >
+        {rail && <i className="k-step__dot" />}
+        <button
+          type="button"
+          className="k-step__head"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {!rail && (
+            <ChevronRight
+              size={12}
+              className="k-step__chevron"
+              style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 140ms ease' }}
+            />
+          )}
+          <span className="k-step__icon">
+            <Brain size={13} />
+          </span>
+          <span className="k-step__name">{step.thinking ? '思考中' : '思考过程'}</span>
+          {step.title && <span className="k-step__summary">{step.title}</span>}
+          {durationLabel && <span className="k-step__time">{durationLabel}</span>}
+          {rail && (
+            open ? (
+              <ChevronUp size={12} className="k-step__chevron" />
+            ) : (
+              <ChevronDown size={12} className="k-step__chevron" />
+            )
+          )}
+        </button>
+      </div>
+      {open && (
+        <div className="k-step__body" data-rail={rail ? 'true' : 'false'}>
+          <pre className="k-step__body-pre k-step__body-pre--prose">{step.text}</pre>
+        </div>
+      )}
     </div>
   );
 }
 
 /**
- * Default-collapsed activity group (Kettu style): hides all intermediate tool
- * calls & thinking steps behind a single quiet expandable summary line.
+ * Kettu 0.1.108 timeline-rail activity group: single step renders directly on
+ * the rail; multiple steps collapse cleanly behind a rail-aligned summary line
+ * with live orange halo while running, expanding into a vertical timeline rail.
  */
 function CollapsedActivityGroup({
   steps,
@@ -442,51 +657,67 @@ function CollapsedActivityGroup({
     [steps],
   );
 
+  if (steps.length === 1) {
+    const only = steps[0];
+    return (
+      <div className="k-activity-group k-activity-group--single">
+        {only.kind === 'thinking' ? (
+          <SingleThinkingRow step={only} rail />
+        ) : (
+          <SingleToolRow step={only} rail />
+        )}
+      </div>
+    );
+  }
+
+  const groupStatus = isPending ? 'running' : hasError ? 'error' : 'done';
+
   return (
     <div className="k-activity-group">
-      <button
-        type="button"
-        className="k-activity-group__trigger"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
-      >
-        <ChevronRight
-          size={13}
-          style={{
-            flex: 'none',
-            transform: expanded ? 'rotate(90deg)' : 'none',
-            transition: 'transform 150ms ease',
-            color: 'var(--faint)',
-          }}
-        />
-        {isPending ? (
-          <Loader2 size={13} className="k-spin" style={{ flex: 'none', color: 'var(--accent)' }} />
-        ) : hasError ? (
-          <AlertCircle size={13} style={{ flex: 'none', color: 'var(--danger)' }} />
-        ) : (
-          <Layers size={13} style={{ flex: 'none', color: 'var(--faint)' }} />
-        )}
-        <span
-          className="k-activity-group__label"
-          style={hasError ? { color: 'var(--danger)' } : undefined}
+      <div className="k-step" data-rail="true" data-status={groupStatus}>
+        <i className="k-step__dot" />
+        <button
+          type="button"
+          className="k-step__head"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
         >
-          {headline}
-        </span>
-      </button>
+          <span className="k-step__icon">
+            {isPending ? (
+              <Loader2 size={13} className="k-spin" style={{ color: 'var(--thread-fox)' }} />
+            ) : hasError ? (
+              <AlertCircle size={13} style={{ color: 'var(--danger)' }} />
+            ) : (
+              <Layers size={13} />
+            )}
+          </span>
+          <span
+            className="k-step__name"
+            style={hasError ? { color: 'var(--danger)' } : undefined}
+          >
+            {headline}
+          </span>
+          {expanded ? (
+            <ChevronUp size={12} className="k-step__chevron" />
+          ) : (
+            <ChevronDown size={12} className="k-step__chevron" />
+          )}
+        </button>
+      </div>
 
       {isTailError && !expanded && lastErrorText && (
-        <div className="k-msg-error" style={{ marginTop: 6, fontSize: 12.5 }}>
+        <div className="k-msg-error" style={{ marginTop: 6, marginLeft: 16, fontSize: 12.5 }}>
           {lastErrorText.slice(0, 260)}
         </div>
       )}
 
       {expanded && (
-        <div className="k-activity-group__list">
+        <div className="k-activity-group__rail">
           {steps.map((step) =>
             step.kind === 'thinking' ? (
-              <SingleThinkingRow key={step.id} text={step.text} />
+              <SingleThinkingRow key={step.id} step={step} rail />
             ) : (
-              <SingleToolRow key={step.id} step={step} />
+              <SingleToolRow key={step.id} step={step} rail />
             ),
           )}
         </div>
@@ -495,21 +726,21 @@ function CollapsedActivityGroup({
   );
 }
 
-function CopyReplyButton({ text }: { text: string }) {
+function CopyReplyButton({ text, size = 14 }: { text: string; size?: number }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
       type="button"
-      className="k-row-tool"
-      style={{ width: 22, height: 22 }}
-      title="复制回复"
+      className="k-footer-btn"
+      title={copied ? '已复制' : '复制'}
+      aria-label={copied ? '已复制' : '复制'}
       onClick={() => {
         void navigator.clipboard.writeText(text);
         setCopied(true);
         window.setTimeout(() => setCopied(false), 1500);
       }}
     >
-      {copied ? <Check size={12} /> : <Copy size={12} />}
+      {copied ? <Check size={size} /> : <Copy size={size} />}
     </button>
   );
 }
@@ -522,6 +753,7 @@ const UPWARD_SCROLL_KEYS = new Set(['ArrowUp', 'PageUp', 'Home']);
 
 export function ThreadView({
   sessionId,
+  projectId,
   projectPath,
   sendSeq,
   messages,
@@ -530,7 +762,9 @@ export function ThreadView({
   isLoadingOlder = false,
   onLoadOlder,
   streamingText,
+  streamingMetrics,
   pendingApprovals,
+  workingChanges,
   sideQuestions = [],
   sideDrawerOpen = false,
   isBusy,
@@ -541,8 +775,12 @@ export function ThreadView({
   onAskSideQuestion,
   onDismissSideQuestion,
   onCloseSideDrawer,
+  onReviewChanges,
+  onRefreshChanges,
+  onNotify,
 }: {
   sessionId: string;
+  projectId?: string | null;
   projectPath?: string | null;
   sendSeq: number;
   messages: NormalizedMessage[];
@@ -551,7 +789,9 @@ export function ThreadView({
   isLoadingOlder?: boolean;
   onLoadOlder?: () => Promise<boolean> | void;
   streamingText: string;
+  streamingMetrics?: StreamingMetrics;
   pendingApprovals: PendingApproval[];
+  workingChanges?: WorkingChangesSummary | null;
   sideQuestions?: SideQuestionItem[];
   sideDrawerOpen?: boolean;
   isBusy: boolean;
@@ -562,6 +802,9 @@ export function ThreadView({
   onAskSideQuestion?: (question: string) => void;
   onDismissSideQuestion?: (id: string) => void;
   onCloseSideDrawer?: () => void;
+  onReviewChanges?: () => void;
+  onRefreshChanges?: () => Promise<void> | void;
+  onNotify?: (msg: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -1163,23 +1406,55 @@ export function ThreadView({
                         })()}
                         {cleanUserText}
                       </div>
-                      {canEdit && (
-                        <button
-                          type="button"
-                          className="k-msg-user__edit"
-                          title="编辑此消息并从此处重新执行"
-                          onClick={() => {
-                            setEditingMsgId(block.id);
-                            setEditingDraft(cleanUserText);
-                          }}
-                        >
-                          <Pencil size={12} />
-                        </button>
-                      )}
+                      <div className="k-msg-user__row">
+                        <span className="k-msg-user__meta">
+                          {block.timestamp && (
+                            <span className="k-msg-user__at">{formatRelativeAgo(block.timestamp)}</span>
+                          )}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="k-footer-btn"
+                              title="编辑此消息并从此处重新执行"
+                              aria-label="编辑消息"
+                              onClick={() => {
+                                setEditingMsgId(block.id);
+                                setEditingDraft(cleanUserText);
+                              }}
+                            >
+                              <Pencil size={13} />
+                            </button>
+                          )}
+                          {cleanUserText && <CopyReplyButton text={cleanUserText} size={13} />}
+                        </span>
+                      </div>
                     </>
                   )}
                 </div>
               </div>
+            );
+          }
+
+          if (block.kind === 'compaction') {
+            return (
+              <CompactionDivider
+                key={block.id}
+                compact={block.compact}
+                contextCleared={block.contextCleared}
+                label={block.label}
+                summaryText={block.summaryText}
+              />
+            );
+          }
+
+          if (block.kind === 'subagent') {
+            return (
+              <SubagentCard
+                key={block.id}
+                subagent={block.subagent}
+                tools={block.tools}
+                resultText={block.resultText}
+              />
             );
           }
 
@@ -1202,6 +1477,9 @@ export function ThreadView({
             );
           }
 
+          const isLastAssistant = blockIdx === blocks.length - 1 && !streamingText;
+          const agoText = formatRelativeAgo(block.timestamp);
+          const tookText = formatDurationSpan(block.durationMs);
           return (
             <div key={block.id} className="k-msg-assistant">
               <MarkdownRenderer
@@ -1210,20 +1488,31 @@ export function ThreadView({
                 streaming={false}
                 onOpenMedia={handleOpenMedia}
               />
-              <div className="k-msg-meta">
-                <CopyReplyButton text={block.text} />
+              <div className="k-msg-footer" data-shown={isLastAssistant ? 'true' : 'false'}>
+                <CopyReplyButton text={block.text} size={14} />
                 {onForkFromMessage && (
                   <button
                     type="button"
-                    className="k-row-tool"
-                    style={{ width: 22, height: 22 }}
+                    className="k-footer-btn"
                     title="从这条回复分叉为新会话 (Fork)"
-                    onClick={() => onForkFromMessage(block.id.startsWith('local-') ? undefined : block.id)}
+                    aria-label="分叉会话"
+                    onClick={() =>
+                      onForkFromMessage(
+                        block.anchorId || (block.id.startsWith('local-') ? undefined : block.id),
+                      )
+                    }
                   >
-                    <GitFork size={12} />
+                    <GitFork size={14} />
                   </button>
                 )}
-                {block.model && <span>{block.model}</span>}
+                <span className="k-msg-footer__meta">
+                  {agoText && <span>{agoText}</span>}
+                  {tookText && <span>· {tookText}</span>}
+                  {block.model && <span>· {block.model}</span>}
+                  {block.costUsd !== undefined && block.costUsd > 0 && (
+                    <span>· ${block.costUsd.toFixed(4)}</span>
+                  )}
+                </span>
               </div>
             </div>
           );
@@ -1293,27 +1582,51 @@ export function ThreadView({
           </div>
         ))}
 
-        {isBusy && !streamingText && pendingApprovals.length === 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--faint)' }}>
-            <Loader2 size={13} className="k-spin" />
-            <span>正在处理中…</span>
-          </div>
+        {!isBusy && projectId && workingChanges && workingChanges.isRepo && workingChanges.files.length > 0 && (
+          <ChangesSummaryCard
+            projectId={projectId}
+            summary={workingChanges}
+            onReviewChanges={onReviewChanges}
+            onRefreshChanges={onRefreshChanges}
+            onNotify={onNotify}
+          />
+        )}
+
+        {(isBusy || pendingApprovals.length > 0) && (
+          <WorkingStatusLine
+            waiting={pendingApprovals.length > 0}
+            waitingLabel={
+              pendingApprovals.length > 0
+                ? `等待确认工具：${pendingApprovals[0].toolName}`
+                : undefined
+            }
+            metrics={
+              streamingMetrics ?? {
+                startedAt: null,
+                lastChunkAt: null,
+                tokensPerSec: null,
+                outputTokens: null,
+                label: '正在处理中…',
+              }
+            }
+          />
         )}
         </div>
       </div>
 
       {showJump && (
-        <button
-          type="button"
-          className="k-jump-btn"
-          data-busy={isBusy ? 'true' : undefined}
-          title={isBusy ? '正在生成，跳至最新消息' : '回到底部'}
-          aria-label="回到底部"
+        <FloatingLatestBall
+          mark={
+            pendingApprovals.length > 0
+              ? 'waiting'
+              : isBusy
+                ? 'running'
+                : blocks[blocks.length - 1]?.kind === 'error'
+                  ? 'failed'
+                  : 'idle'
+          }
           onClick={handleJumpToBottom}
-        >
-          <ArrowDown size={16} strokeWidth={2} />
-          {isBusy && <span className="k-jump-btn__dot" />}
-        </button>
+        />
       )}
 
       {viewerState && (

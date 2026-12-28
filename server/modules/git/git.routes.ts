@@ -10,6 +10,7 @@ import { AppError, getGitErrorDetails } from '@/shared/utils.js';
 import { parseGitLogWithStats, parseGitStatusOutput } from './git-parsing.service.js';
 import { deleteLocalBranch } from './git-branch.service.js';
 import { getBranchDiffForFile, listBranchDiffFiles } from './git-branch-diff.service.js';
+import { getWorkingChangesSummary, undoWorkingFiles } from './git-working-changes.service.js';
 
 type GitRouterDependencies = {
   fileSystem: typeof import('node:fs/promises');
@@ -1688,6 +1689,69 @@ router.post('/delete-untracked', async (req, res) => {
   } catch (error) {
     console.error('Git delete untracked error:', error);
     res.status(500).json({ error: error.message });
+  }
+});
+
+// Summarize all working-tree changes with per-file +/- line stats (used by desktop chat changes card)
+router.get('/changes-summary', async (req, res) => {
+  const { project } = req.query;
+  if (!project || typeof project !== 'string') {
+    return res.status(400).json({ error: 'Project id is required' });
+  }
+
+  try {
+    const projectPath = await getActualProjectPath(project);
+    await validateGitRepository(projectPath);
+    const [repositoryRootPath, hasHeadCommit, branch] = await Promise.all([
+      getRepositoryRootPath(projectPath),
+      repositoryHasCommits(projectPath),
+      getCurrentBranchName(projectPath).catch(() => ''),
+    ]);
+
+    const summary = await getWorkingChangesSummary({
+      repositoryRootPath,
+      hasHeadCommit,
+      runCommand: spawnAsync,
+      readFileBuffer: (absPath) => fs.readFile(absPath),
+    });
+
+    res.json({ isRepo: true, branch, ...summary });
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'NOT_A_GIT_REPOSITORY') {
+      return res.json({ isRepo: false, branch: '', totalAdded: 0, totalRemoved: 0, files: [] });
+    }
+    res.status(error instanceof AppError ? error.statusCode : 500).json({ error: error.message });
+  }
+});
+
+// Batch undo/restore working-tree files (used by desktop chat turn-undo dialog)
+router.post('/undo-files', async (req, res) => {
+  const { project, files } = req.body ?? {};
+  if (!project || typeof project !== 'string' || !Array.isArray(files) || files.length === 0) {
+    return res.status(400).json({ error: 'Project id and non-empty files array are required' });
+  }
+
+  try {
+    const projectPath = await getActualProjectPath(project);
+    await validateGitRepository(projectPath);
+    const [repositoryRootPath, hasHeadCommit] = await Promise.all([
+      getRepositoryRootPath(projectPath),
+      repositoryHasCommits(projectPath),
+    ]);
+
+    const result = await undoWorkingFiles({
+      repositoryRootPath,
+      hasHeadCommit,
+      files: files.map((f) => String(f)),
+      runCommand: spawnAsync,
+      statFile: (absPath) => fs.stat(absPath),
+      unlinkFile: (absPath) => fs.unlink(absPath),
+      rmDirectory: (absPath) => fs.rm(absPath, { recursive: true, force: true }),
+    });
+
+    res.json({ success: result.errors.length === 0, ...result });
+  } catch (error) {
+    res.status(error instanceof AppError ? error.statusCode : 500).json({ error: error.message });
   }
 });
 

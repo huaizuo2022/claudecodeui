@@ -36,6 +36,7 @@ import {
 } from '@desktop/lib/prefs';
 import type {
   BotRecord,
+  ComposerNotice,
   ConversationItem,
   DesktopPrefs,
   MainScreen,
@@ -45,11 +46,15 @@ import type {
   ProviderCapability,
   ProviderId,
   ProviderModelOption,
+  QueuedComposerMessage,
   RunningSessionItem,
   SettingsSectionId,
   SidePanelTab,
   SideQuestionItem,
+  StreamingMetrics,
   TokenUsageSnapshot,
+  UsageWindow,
+  WorkingChangesSummary,
 } from '@desktop/lib/types';
 
 const THREAD_HISTORY_PAGE_SIZE = 160;
@@ -201,11 +206,28 @@ export function App() {
   const [headerTitleDraft, setHeaderTitleDraft] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [branchByProjectId, setBranchByProjectId] = useState<Record<string, string>>({});
+  const [workingChanges, setWorkingChanges] = useState<WorkingChangesSummary | null>(null);
+  const [queuedBySession, setQueuedBySession] = useState<Record<string, QueuedComposerMessage[]>>({});
+  const [tightestUsageByProvider, setTightestUsageByProvider] = useState<
+    Partial<Record<string, UsageWindow>>
+  >({});
+  const [streamingMetrics, setStreamingMetrics] = useState<StreamingMetrics>({
+    startedAt: null,
+    lastChunkAt: null,
+    tokensPerSec: null,
+    outputTokens: null,
+    label: '正在处理中…',
+  });
   const [wsConnected, setWsConnected] = useState(true);
   const [sendSeq, setSendSeq] = useState(0);
 
   const socketRef = useRef<BridgeSocket | null>(null);
   const activeSessionRef = useRef<string | null>(null);
+  const activeProjectIdRef = useRef<string | null>(null);
+  const streamTokenCounterRef = useRef<{ startedAt: number; chars: number }>({ startedAt: 0, chars: 0 });
+  const queuedBySessionRef = useRef(queuedBySession);
+  queuedBySessionRef.current = queuedBySession;
+  const sendInThreadRef = useRef<(text: string, attachments: ComposerAttachment[]) => void>(() => {});
   const lastSeqBySessionRef = useRef<Map<string, number>>(new Map());
   const loadedServerOffsetRef = useRef(0);
   const hasMoreMessagesRef = useRef(false);
@@ -830,6 +852,14 @@ export function App() {
         setApprovals((prev) => prev.filter((a) => a.sessionId !== sid));
         if (sid === activeSessionRef.current) {
           setStreamingText('');
+          streamTokenCounterRef.current = { startedAt: 0, chars: 0 };
+          setStreamingMetrics({
+            startedAt: null,
+            lastChunkAt: null,
+            tokensPerSec: null,
+            outputTokens: null,
+            label: '正在处理中…',
+          });
           void bridgeApi
             .getSessionMessages(sid, THREAD_HISTORY_PAGE_SIZE, 0)
             .then((res) => {
@@ -852,6 +882,15 @@ export function App() {
               if (activeSessionRef.current === sid && usage) setTokenUsage(usage);
             })
             .catch(() => {});
+          const pid = activeProjectIdRef.current;
+          if (pid) {
+            void bridgeApi
+              .getGitChangesSummary(pid)
+              .then((summary) => {
+                if (activeProjectIdRef.current === pid) setWorkingChanges(summary);
+              })
+              .catch(() => {});
+          }
         }
         playChime('done', prefsRef.current.soundMode);
         getDesktopIPC()?.reportActivity?.({ phase: 'done', title: '回复已完成', sessionId: sid });
@@ -888,6 +927,22 @@ export function App() {
           if (!busySessionIdsRef.current.has(sid)) {
             setBusySessionIds((prev) => new Set(prev).add(sid));
           }
+          const now = Date.now();
+          if (!streamTokenCounterRef.current.startedAt) {
+            streamTokenCounterRef.current = { startedAt: now, chars: delta.length };
+          } else {
+            streamTokenCounterRef.current.chars += delta.length;
+          }
+          const elapsedSec = Math.max(0.35, (now - streamTokenCounterRef.current.startedAt) / 1000);
+          // Rough CJK/Latin hybrid token estimate (~2.6 chars/token)
+          const estTokens = Math.max(1, Math.round(streamTokenCounterRef.current.chars / 2.6));
+          setStreamingMetrics((prev) => ({
+            startedAt: prev.startedAt ?? now,
+            lastChunkAt: now,
+            tokensPerSec: estTokens / elapsedSec,
+            outputTokens: estTokens,
+            label: '正在生成回复…',
+          }));
           setStreamingText((prev) => prev + delta);
         }
       } else if (kind === 'stream_end') {
@@ -897,10 +952,29 @@ export function App() {
         kind === 'tool_use' ||
         kind === 'tool_result' ||
         kind === 'thinking' ||
-        kind === 'error'
+        kind === 'error' ||
+        Boolean(frame.compact) ||
+        Boolean(frame.contextCleared)
       ) {
         if (kind === 'text') setStreamingText('');
         if (kind === 'error') playChime('error', prefsRef.current.soundMode);
+        const now = Date.now();
+        if (kind === 'thinking') {
+          setStreamingMetrics((prev) => ({
+            ...prev,
+            startedAt: prev.startedAt ?? now,
+            lastChunkAt: now,
+            label: '正在深度思考…',
+          }));
+        } else if (kind === 'tool_use') {
+          const tName = typeof frame.toolName === 'string' ? frame.toolName : '工具';
+          setStreamingMetrics((prev) => ({
+            ...prev,
+            startedAt: prev.startedAt ?? now,
+            lastChunkAt: now,
+            label: `正在执行 ${tName}…`,
+          }));
+        }
         const msg = frame as unknown as NormalizedMessage;
         setMessages((prev) => {
           if (msg.id && prev.some((m) => m.id === msg.id)) return prev;
@@ -1134,12 +1208,72 @@ export function App() {
       permissionMode,
       ...buildSocketAttachmentOptions(attachments),
     });
+    const now = Date.now();
+    streamTokenCounterRef.current = { startedAt: 0, chars: 0 };
+    setStreamingMetrics({
+      startedAt: now,
+      lastChunkAt: now,
+      tokensPerSec: null,
+      outputTokens: null,
+      label: '正在处理中…',
+    });
     getDesktopIPC()?.reportActivity?.({
       phase: 'running',
       title: text.slice(0, 60),
       sessionId: sid,
       provider: screen.provider,
     });
+  };
+  sendInThreadRef.current = handleSendInThread;
+
+  const handleQueueInThread = (text: string, attachments: ComposerAttachment[]) => {
+    if (screen.kind !== 'thread') return;
+    const sid = screen.sessionId;
+    const item: QueuedComposerMessage = {
+      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      text,
+      attachments: attachments.map(({ file: _file, ...rest }) => rest),
+      createdAt: Date.now(),
+    };
+    setQueuedBySession((prev) => ({
+      ...prev,
+      [sid]: [...(prev[sid] ?? []), item],
+    }));
+  };
+
+  const handleRemoveQueuedInThread = (id: string) => {
+    if (screen.kind !== 'thread') return;
+    const sid = screen.sessionId;
+    setQueuedBySession((prev) => ({
+      ...prev,
+      [sid]: (prev[sid] ?? []).filter((item) => item.id !== id),
+    }));
+  };
+
+  const handleEditQueuedInThread = (id: string): QueuedComposerMessage | null => {
+    if (screen.kind !== 'thread') return null;
+    const sid = screen.sessionId;
+    const list = queuedBySessionRef.current[sid] ?? [];
+    const target = list.find((item) => item.id === id) ?? null;
+    if (target) {
+      setQueuedBySession((prev) => ({
+        ...prev,
+        [sid]: (prev[sid] ?? []).filter((item) => item.id !== id),
+      }));
+    }
+    return target;
+  };
+
+  const handleSendQueuedNowInThread = (id: string) => {
+    if (screen.kind !== 'thread') return;
+    const popped = handleEditQueuedInThread(id);
+    if (!popped) return;
+    const sid = screen.sessionId;
+    if (busySessionIdsRef.current.has(sid)) {
+      handleSteerInThread(popped.text, popped.attachments);
+    } else {
+      handleSendInThread(popped.text, popped.attachments);
+    }
   };
 
   const handleSteerInThread = (text: string, attachments: ComposerAttachment[]) => {
@@ -1444,8 +1578,95 @@ export function App() {
   }, [activeProject?.projectId, branchByProjectId]);
 
   const activeGitBranch = activeProject?.projectId ? branchByProjectId[activeProject.projectId] || null : null;
+  activeProjectIdRef.current = activeProject?.projectId ?? null;
+
+  const refreshWorkingChanges = useCallback(async () => {
+    const pid = activeProject?.projectId;
+    if (!pid) {
+      setWorkingChanges(null);
+      return;
+    }
+    try {
+      const summary = await bridgeApi.getGitChangesSummary(pid);
+      if (activeProjectIdRef.current === pid) {
+        setWorkingChanges(summary);
+      }
+    } catch {
+      if (activeProjectIdRef.current === pid) {
+        setWorkingChanges(null);
+      }
+    }
+  }, [activeProject?.projectId]);
+
+  useEffect(() => {
+    if (screen.kind !== 'thread' || !activeProject?.projectId) {
+      setWorkingChanges(null);
+      return;
+    }
+    void refreshWorkingChanges();
+  }, [screen.kind, activeThreadSessionId, activeProject?.projectId, refreshWorkingChanges]);
+
+  // Fetch provider usage summary once for the Kettu composer.foot tightest limit bar.
+  useEffect(() => {
+    let cancelled = false;
+    void bridgeApi
+      .getUsageSummary()
+      .then((res) => {
+        if (cancelled) return;
+        const next: Partial<Record<string, UsageWindow>> = {};
+        for (const p of res.providers ?? []) {
+          const sorted = [...(p.windows ?? [])].sort((a, b) => b.usedPercent - a.usedPercent);
+          if (sorted[0]) next[p.provider] = sorted[0];
+        }
+        setTightestUsageByProvider(next);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const activeThreadBusy = Boolean(activeThreadSessionId && busySessionIds.has(activeThreadSessionId));
+
+  // Auto-drain the head queued message as soon as the active thread finishes its turn.
+  useEffect(() => {
+    if (screen.kind !== 'thread') return;
+    const sid = screen.sessionId;
+    if (activeThreadBusy) return;
+    const queue = queuedBySession[sid];
+    if (!queue || queue.length === 0) return;
+    const [head, ...rest] = queue;
+    const timer = window.setTimeout(() => {
+      setQueuedBySession((prev) => ({ ...prev, [sid]: rest }));
+      sendInThreadRef.current(head.text, head.attachments);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [screen, activeThreadBusy, queuedBySession]);
+
+  const activeThreadQueue =
+    screen.kind === 'thread' ? queuedBySession[screen.sessionId] ?? [] : [];
+
+  const activeThreadNotices = useMemo<ComposerNotice[]>(() => {
+    const list: ComposerNotice[] = [];
+    if (!wsConnected) {
+      list.push({
+        id: 'ws-disconnected',
+        place: 'box',
+        tone: 'warning',
+        title: '与本地 Bridge 的实时连接已断开',
+        note: '正在自动重连，消息发送将在恢复后继续。',
+        buttons: [
+          {
+            id: 'reconnect',
+            label: '立即重连',
+            main: true,
+            onClick: () => socketRef.current?.reconnectNow(),
+          },
+        ],
+      });
+    }
+    return list;
+  }, [wsConnected]);
   const threadApprovals = activeThreadSessionId
     ? approvals.filter((a) => a.sessionId === activeThreadSessionId)
     : [];
@@ -1852,6 +2073,7 @@ export function App() {
           <>
             <ThreadView
               sessionId={screen.sessionId}
+              projectId={activeProject?.projectId ?? null}
               projectPath={activeProject?.fullPath ?? null}
               sendSeq={sendSeq}
               messages={messages}
@@ -1860,7 +2082,9 @@ export function App() {
               isLoadingOlder={isLoadingOlderMessages}
               onLoadOlder={handleLoadOlderMessages}
               streamingText={streamingText}
+              streamingMetrics={streamingMetrics}
               pendingApprovals={threadApprovals}
+              workingChanges={workingChanges}
               sideQuestions={sideQuestions}
               sideDrawerOpen={sideDrawerOpen}
               isBusy={activeThreadBusy}
@@ -1874,6 +2098,12 @@ export function App() {
               onAskSideQuestion={handleAskSideQuestion}
               onDismissSideQuestion={(id) => void handleDismissSideQuestion(id)}
               onCloseSideDrawer={() => setSideDrawerOpen(false)}
+              onReviewChanges={() => {
+                setPanelTab('git');
+                setPanelOpen(true);
+              }}
+              onRefreshChanges={refreshWorkingChanges}
+              onNotify={notify}
             />
             <div className="k-composer-wrap">
               <Composer
@@ -1895,6 +2125,10 @@ export function App() {
                 permissionMode={permissionMode}
                 isBusy={activeThreadBusy}
                 tokenUsage={tokenUsage}
+                streamingSpeed={activeThreadBusy ? streamingMetrics.tokensPerSec : null}
+                tightestUsage={tightestUsageByProvider[screen.provider] ?? null}
+                queuedMessages={activeThreadQueue}
+                notices={activeThreadNotices}
                 placeholder="继续输入指令..."
                 onProviderChange={() => {}}
                 onProjectChange={(pid) => {
@@ -1907,6 +2141,11 @@ export function App() {
                 onPermissionModeChange={setPermissionMode}
                 onSend={handleSendInThread}
                 onSteer={handleSteerInThread}
+                onQueueMessage={handleQueueInThread}
+                onRemoveQueued={handleRemoveQueuedInThread}
+                onEditQueued={handleEditQueuedInThread}
+                onSendQueuedNow={handleSendQueuedNowInThread}
+                onOpenUsage={() => setScreen({ kind: 'usage' })}
                 onAbort={() => socketRef.current?.abort(screen.sessionId)}
               />
             </div>

@@ -65,10 +65,58 @@
   --radius-panel: 12px;
   --radius-item: 8px;
   --radius-sm: 6px;
+  --ui-scale: 1;
   --ui-size: 13px;
+  --text-small: 12px;
   --prose-size: 15px;
   --thread-max-w: 740px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+
+  /* Kettu 0.1.108 Chat Thread & Composer Semantic Tokens (Light) */
+  --thread-ink: rgba(0, 0, 0, 0.88);
+  --thread-muted: rgba(0, 0, 0, 0.54);
+  --thread-faint: rgba(0, 0, 0, 0.42);
+  --thread-hover: rgba(0, 0, 0, 0.042);
+  --thread-card: #fafafa;
+  --thread-card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.085), 0 1px 2px rgba(0, 0, 0, 0.035);
+  --thread-float-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 6px 16px -6px rgba(0, 0, 0, 0.2);
+  --thread-fox: #f2581b;
+  --thread-fox-halo: rgba(242, 88, 27, 0.2);
+  --thread-add: #1a8f58;
+  --thread-del: #d8423b;
+  --thread-done: #1f9d63;
+  --subagent-radius: 11px;
+  --subagent-bg: #fafafa;
+  --subagent-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.09);
+  --subagent-done: #1f9d63;
+  --subagent-failed: #d8423b;
+
+  --composer-bg: #ffffff;
+  --composer-tray-bg: #f5f5f5;
+  --composer-queue: #f5f5f5;
+  --composer-card: #ffffff;
+  --composer-ink: rgba(0, 0, 0, 0.88);
+  --composer-strong: rgba(0, 0, 0, 0.92);
+  --composer-text: rgba(0, 0, 0, 0.78);
+  --composer-muted: rgba(0, 0, 0, 0.54);
+  --composer-faint: rgba(0, 0, 0, 0.4);
+  --composer-line: rgba(0, 0, 0, 0.08);
+  --composer-line-strong: rgba(0, 0, 0, 0.14);
+  --composer-chip: rgba(0, 0, 0, 0.05);
+  --composer-chip-hover: rgba(0, 0, 0, 0.085);
+  --composer-hover-fill: rgba(0, 0, 0, 0.045);
+  --composer-thumb: #ffffff;
+  --composer-thumb-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.1);
+  --composer-pop-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 16px 36px -12px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.05);
+  --composer-send-bg: #18181b;
+  --composer-send-fg: #ffffff;
+  --composer-meter-ok: #1f9d63;
+  --composer-meter-mid: #0060e2;
+  --composer-meter-high: #d97706;
+  --composer-meter-full: #d8423b;
 }
 
 [data-theme='dark'] {
@@ -118,6 +166,48 @@
   --warn-soft: rgba(251, 191, 36, 0.16);
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.16);
+
+  /* Kettu 0.1.108 Chat Thread & Composer Semantic Tokens (Dark) */
+  --thread-ink: rgba(255, 255, 255, 0.92);
+  --thread-muted: rgba(255, 255, 255, 0.56);
+  --thread-faint: rgba(255, 255, 255, 0.42);
+  --thread-hover: rgba(255, 255, 255, 0.06);
+  --thread-card: #1a1a1e;
+  --thread-card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 3px rgba(0, 0, 0, 0.35);
+  --thread-float-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 6px 16px -6px rgba(0, 0, 0, 0.6);
+  --thread-fox: #ff7a45;
+  --thread-fox-halo: rgba(255, 122, 69, 0.24);
+  --thread-add: #34d399;
+  --thread-del: #f87171;
+  --thread-done: #34d399;
+  --subagent-bg: #1a1a1e;
+  --subagent-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  --subagent-done: #34d399;
+  --subagent-failed: #f87171;
+
+  --composer-bg: #1c1c1e;
+  --composer-tray-bg: #161618;
+  --composer-queue: #161618;
+  --composer-card: #1c1c1e;
+  --composer-ink: rgba(255, 255, 255, 0.92);
+  --composer-strong: rgba(255, 255, 255, 0.96);
+  --composer-text: rgba(255, 255, 255, 0.8);
+  --composer-muted: rgba(255, 255, 255, 0.56);
+  --composer-faint: rgba(255, 255, 255, 0.4);
+  --composer-line: rgba(255, 255, 255, 0.09);
+  --composer-line-strong: rgba(255, 255, 255, 0.16);
+  --composer-chip: rgba(255, 255, 255, 0.07);
+  --composer-chip-hover: rgba(255, 255, 255, 0.12);
+  --composer-hover-fill: rgba(255, 255, 255, 0.065);
+  --composer-thumb: rgba(255, 255, 255, 0.16);
+  --composer-thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --composer-pop-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 16px 36px -12px rgba(0, 0, 0, 0.65), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --composer-send-bg: #f4f4f5;
+  --composer-send-fg: #111113;
+  --composer-meter-ok: #34d399;
+  --composer-meter-mid: #5b9aff;
+  --composer-meter-high: #fbbf24;
+  --composer-meter-full: #f87171;
 }
 
 :root[data-text-size='small'] { --prose-size: 14px; }
@@ -5423,4 +5513,1447 @@ html:not([data-airhelm-desktop='mac']) .k-side__head {
 
 .k-composer__error-close:hover {
   background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+/* ============================================================================
+ * Kettu 0.1.108 Chat Page Alignment (Thread + Composer + Cards + KaTeX)
+ * ============================================================================ */
+
+/* 1. 3-dot wave indicator (shared by thread.working, thread.latest, composer.send) */
+.k-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+}
+
+.k-dots i {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 99px;
+  background: currentColor;
+  animation: k-dot-wait 1.2s infinite ease-in-out;
+}
+
+.k-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.k-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.k-dots--on-send i {
+  width: 3px;
+  height: 3px;
+}
+
+@keyframes k-dot-wait {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* 2. Timeline Rail for Thinking & Tool Steps (thread.thought / thread.tool) */
+.k-rail-item {
+  position: relative;
+  min-width: 0;
+}
+
+.k-activity-group__rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 2px;
+  padding-left: 14px;
+}
+
+.k-activity-group__rail::before {
+  content: '';
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 7.5px;
+  width: 1px;
+  background: var(--line);
+}
+
+.k-step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--thread-muted);
+  font-size: var(--ui-size);
+}
+
+.k-step[data-rail='true'] {
+  padding-left: 16px;
+}
+
+.k-step__dot {
+  position: absolute;
+  top: calc(12px * var(--ui-scale));
+  left: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--thread-faint);
+  transition: background-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+}
+
+.k-step[data-status='running'] > .k-step__dot,
+.k-step[data-thinking='true'] > .k-step__dot {
+  background: var(--thread-fox);
+  box-shadow: 0 0 0 3px var(--thread-fox-halo);
+}
+
+.k-step[data-status='error'] > .k-step__dot {
+  background: var(--danger);
+}
+
+.k-step__head {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: calc(30px * var(--ui-scale));
+  margin-left: -10px;
+  padding: 0 10px;
+  border-radius: 10px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease;
+}
+
+.k-step[data-rail='true'] > .k-step__head {
+  margin-left: 0;
+}
+
+.k-step__head:hover {
+  background: var(--thread-hover);
+}
+
+.k-step__icon,
+.k-step__chevron {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--thread-faint);
+}
+
+.k-step__name {
+  flex: none;
+  max-width: 58%;
+  overflow: hidden;
+  color: var(--thread-ink);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-step__summary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--thread-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-step__said,
+.k-step__time {
+  flex: none;
+  color: var(--thread-faint);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.k-step[data-status='error'] .k-step__said {
+  color: var(--danger);
+}
+
+.k-step__body {
+  margin: 2px 0 8px;
+  padding: 10px 12px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--thread-card);
+  box-shadow: var(--thread-card-shadow);
+}
+
+.k-step__body[data-rail='true'] {
+  margin-left: 16px;
+}
+
+.k-step__body-label {
+  margin-bottom: 4px;
+  color: var(--thread-faint);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.k-step__body-pre {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--row);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.k-step__body-pre--prose {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.62;
+}
+
+/* 3. User bubble hover meta row (thread.user) & Assistant footer (thread.footer) */
+.k-msg-user__row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: 2px -4px 0 0;
+  min-height: 24px;
+}
+
+.k-msg-user__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--thread-faint);
+  font-size: var(--text-small);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.k-msg-user:hover .k-msg-user__meta,
+.k-msg-user__meta:focus-within {
+  opacity: 1;
+}
+
+.k-msg-user__at {
+  margin-right: 2px;
+}
+
+.k-msg-footer {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: calc(28px * var(--ui-scale));
+  margin-top: 4px;
+  margin-left: -6px;
+  color: var(--thread-faint);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.k-msg-footer > button,
+.k-msg-footer__meta {
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.k-msg-assistant:hover .k-msg-footer > button,
+.k-msg-assistant:hover .k-msg-footer__meta,
+.k-msg-footer[data-shown='true'] > button,
+.k-msg-footer[data-shown='true'] > .k-msg-footer__meta,
+.k-msg-footer:focus-within > button,
+.k-msg-footer:focus-within > .k-msg-footer__meta {
+  opacity: 1;
+}
+
+.k-footer-btn {
+  display: inline-grid;
+  place-items: center;
+  width: calc(26px * var(--ui-scale));
+  height: calc(26px * var(--ui-scale));
+  border-radius: 7px;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.k-footer-btn:hover {
+  background: var(--thread-hover);
+  color: var(--thread-ink);
+}
+
+.k-msg-footer__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 4. Context Compaction Divider (thread.compaction) */
+.k-compaction {
+  margin: 8px 0;
+}
+
+.k-compaction__line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--thread-muted);
+  font-size: var(--text-small);
+}
+
+.k-compaction__line hr {
+  flex: 1;
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: var(--line-soft);
+}
+
+.k-compaction__words {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
+button.k-compaction__words {
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+button.k-compaction__words:hover {
+  background: var(--thread-hover);
+  color: var(--thread-ink);
+}
+
+.k-compaction__words[data-state='failed'] {
+  color: var(--danger);
+}
+
+.k-compaction__summary {
+  margin-top: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--bg-code-block);
+  box-shadow: var(--thread-card-shadow);
+}
+
+.k-compaction__summary b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--thread-faint);
+  font-size: var(--text-small);
+  font-weight: 500;
+}
+
+.k-compaction__summary-body {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--row);
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+}
+
+/* 5. Subagent Card (thread.subagent) */
+.k-subagent {
+  min-width: 0;
+  margin: 4px 0;
+}
+
+.k-subagent__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: calc(44px * var(--ui-scale));
+  padding: 0 12px 0 14px;
+  border-radius: var(--subagent-radius);
+  background: var(--subagent-bg);
+  box-shadow: var(--subagent-shadow);
+  color: var(--thread-ink);
+  font-size: var(--ui-size);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease;
+}
+
+.k-subagent__row:hover {
+  background: var(--thread-hover);
+}
+
+.k-subagent__agent,
+.k-subagent__chevron {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--thread-faint);
+}
+
+.k-subagent__name {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.k-subagent__about {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--thread-muted);
+  text-overflow: ellipsis;
+}
+
+.k-subagent__meta {
+  flex: none;
+  color: var(--thread-muted);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.k-subagent__done {
+  flex: none;
+  color: var(--subagent-done);
+}
+
+.k-subagent__failed {
+  flex: none;
+  color: var(--subagent-failed);
+}
+
+.k-subagent__running {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--thread-faint);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: k-spin-turn 0.8s linear infinite;
+}
+
+@keyframes k-spin-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.k-subagent__drawer {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--thread-card);
+  box-shadow: var(--thread-card-shadow);
+}
+
+.k-subagent__timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.k-subagent__step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-left: 14px;
+  font-size: 12px;
+  color: var(--thread-muted);
+}
+
+.k-subagent__step-dot {
+  position: absolute;
+  left: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--thread-faint);
+}
+
+.k-subagent__step-dot[data-error='true'] {
+  background: var(--danger);
+}
+
+.k-subagent__step-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.k-subagent__step-icon {
+  flex: none;
+  color: var(--thread-faint);
+}
+
+.k-subagent__step-name {
+  flex: none;
+  color: var(--thread-ink);
+  font-weight: 500;
+}
+
+.k-subagent__step-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-subagent__truncated {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--thread-faint);
+}
+
+.k-subagent__result {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.k-subagent__result-label {
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--thread-faint);
+  font-weight: 500;
+}
+
+.k-subagent__result-pre {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--row);
+}
+
+/* 6. Turn Working Status Line (thread.working) */
+.k-working-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: calc(22px * var(--ui-scale));
+  min-width: 0;
+  margin-top: 10px;
+  color: var(--thread-muted);
+  font-size: calc(12.5px * var(--ui-scale));
+  white-space: nowrap;
+}
+
+.k-working-line__attention {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 2px;
+  border-radius: 50%;
+  background: var(--thread-fox);
+  box-shadow: 0 0 0 3px var(--thread-fox-halo);
+}
+
+.k-working-line__words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.k-working-line__count {
+  color: var(--thread-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 7. Floating 34px Latest/Status Ball (thread.latest) */
+.k-latest-ball {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.k-latest-ball__face {
+  display: grid;
+  place-items: center;
+  width: calc(34px * var(--ui-scale));
+  height: calc(34px * var(--ui-scale));
+  border-radius: 50%;
+  background: var(--thread-card);
+  box-shadow: var(--thread-float-shadow);
+  color: var(--thread-ink);
+  transition: background-color var(--duration-fast) ease, transform var(--duration-fast) ease;
+}
+
+.k-latest-ball:hover .k-latest-ball__face {
+  background: var(--bg-app);
+  transform: translateY(-1px);
+}
+
+.k-latest-ball__face[data-mark='ended'] {
+  color: var(--thread-fox);
+}
+
+.k-latest-ball__face[data-mark='failed'] {
+  color: var(--danger);
+}
+
+.k-latest-ball__attention {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--thread-fox);
+  box-shadow: 0 0 0 3px var(--thread-fox-halo);
+}
+
+/* 8. Working Changes Summary Card (thread.changes) + Turn Undo Dialog */
+.k-changes-card {
+  margin: 12px 0 4px;
+  padding: 8px;
+  container-type: inline-size;
+  border-radius: 11px;
+  background: var(--bg-code-block);
+  box-shadow: var(--thread-card-shadow);
+  color: var(--thread-ink);
+  font-size: var(--ui-size);
+}
+
+.k-changes-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.k-changes-card__toggle,
+.k-changes-card__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: calc(26px * var(--ui-scale));
+  border-radius: 7px;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.k-changes-card__toggle {
+  gap: 7px;
+  padding: 0 9px 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.k-changes-card__toggle:hover {
+  background: var(--thread-hover);
+}
+
+.k-changes-card__toggle b {
+  font-weight: 500;
+}
+
+.k-changes-card__chevron,
+.k-changes-card__muted {
+  color: var(--thread-muted);
+}
+
+.k-change-add {
+  color: var(--thread-add);
+  font-variant-numeric: tabular-nums;
+}
+
+.k-change-del {
+  color: var(--thread-del);
+  font-variant-numeric: tabular-nums;
+}
+
+.k-changes-card__btn {
+  padding: 0 9px;
+  color: var(--thread-muted);
+  font-size: calc(12.5px * var(--ui-scale));
+  font-weight: 500;
+}
+
+.k-changes-card__btn:hover:not(:disabled) {
+  background: var(--thread-hover);
+  color: var(--thread-ink);
+}
+
+.k-changes-card__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.k-changes-card__btn[data-main='true'] {
+  background: var(--composer-send-bg);
+  color: var(--composer-send-fg);
+}
+
+.k-changes-card__btn[data-main='true']:hover:not(:disabled) {
+  opacity: 0.9;
+  background: var(--composer-send-bg);
+  color: var(--composer-send-fg);
+}
+
+.k-changes-card__btn-icon {
+  display: none;
+}
+
+@container (inline-size < 480px) {
+  .k-changes-card__btn {
+    justify-content: center;
+    width: 26px;
+    padding: 0;
+  }
+  .k-changes-card__btn-icon {
+    display: block;
+  }
+  .k-changes-card__btn span {
+    display: none;
+  }
+}
+
+.k-changes-commit-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.k-changes-commit-box__input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-app);
+  color: var(--ink);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.k-changes-commit-box__input:focus {
+  border-color: var(--accent);
+}
+
+.k-changes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.k-changes-item__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease;
+}
+
+.k-changes-item__row:hover {
+  background: var(--thread-hover);
+}
+
+.k-change-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  flex: none;
+  background: var(--bg-chip);
+  color: var(--muted);
+}
+
+.k-change-badge[data-status='M'] {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.k-change-badge[data-status='A'],
+.k-change-badge[data-status='U'] {
+  color: var(--thread-add);
+  background: var(--success-soft);
+}
+
+.k-change-badge[data-status='D'] {
+  color: var(--thread-del);
+  background: var(--danger-soft);
+}
+
+.k-changes-item__path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--thread-ink);
+}
+
+.k-changes-item__folder,
+.k-undo-file-item__folder {
+  color: var(--thread-faint);
+}
+
+.k-change-nums {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  flex: none;
+}
+
+.k-changes-item__diff {
+  margin: 2px 0 6px;
+  border-radius: 8px;
+  background: var(--bg-app);
+  border: 1px solid var(--line-soft);
+  overflow: hidden;
+}
+
+.k-changes-item__diff-loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.k-changes-item__diff-pre {
+  margin: 0;
+  padding: 6px 0;
+  max-height: 240px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.k-diff-line {
+  padding: 0 10px;
+  white-space: pre;
+}
+
+.k-diff-line--add {
+  background: color-mix(in srgb, var(--thread-add) 14%, transparent);
+  color: var(--thread-add);
+}
+
+.k-diff-line--del {
+  background: color-mix(in srgb, var(--thread-del) 14%, transparent);
+  color: var(--thread-del);
+}
+
+.k-diff-line--hunk {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+/* Turn Undo Modal Dialog */
+.k-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(4px);
+}
+
+.k-modal-card {
+  width: min(460px, 100%);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--bg-app);
+  box-shadow: var(--dialog-shadow);
+  overflow: hidden;
+}
+
+.k-modal-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 10px 16px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.k-modal-card__body {
+  padding: 12px 16px;
+  overflow: auto;
+}
+
+.k-modal-card__desc {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.k-undo-select-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.k-link-btn {
+  font-size: 12px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.k-link-btn:hover {
+  text-decoration: underline;
+}
+
+.k-undo-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 4px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+}
+
+.k-undo-file-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.k-undo-file-item:hover {
+  background: var(--bg-hover);
+}
+
+.k-undo-file-item__path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-modal-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.k-btn--danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.k-btn--danger:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+/* 9. Kettu 0.1.108 Code Block Header (thread.code) & KaTeX Math Polish */
+.k-codeblock__file {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-codeblock__folder {
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.k-codeblock__btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 7px;
+  opacity: 0;
+  transition: opacity 150ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.k-codeblock:hover .k-codeblock__btn,
+.k-codeblock:focus-within .k-codeblock__btn,
+.k-codeblock__btn[aria-pressed='true'] {
+  opacity: 1;
+}
+
+.k-prose .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 0;
+  margin: 10px 0;
+}
+
+.k-prose .katex {
+  font-size: 1.04em;
+}
+
+/* 10. Composer Queue Drawer (composer.queue) */
+.k-composer-queue {
+  margin: 0 10px;
+  padding: 4px 10px 4px 12px;
+  border-radius: 14px 14px 0 0;
+  background: var(--composer-queue);
+  box-shadow: inset 0 0 0 0.5px var(--composer-line);
+}
+
+.k-composer-card[data-has-queue='true'] {
+  position: relative;
+  z-index: 1;
+}
+
+.k-composer-queue__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  white-space: nowrap;
+}
+
+.k-composer-queue__num {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--composer-card);
+  box-shadow: inset 0 0 0 0.5px var(--composer-line-strong);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--composer-ink);
+}
+
+.k-composer-queue__text {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--composer-text);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+}
+
+.k-composer-queue__dim {
+  color: var(--composer-faint);
+  font-size: var(--text-small);
+}
+
+.k-composer-queue__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--composer-muted);
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+
+.k-composer-queue__actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.k-composer-queue__actions[data-single='true'],
+.k-composer-queue__row:hover .k-composer-queue__actions,
+.k-composer-queue__row:focus-within .k-composer-queue__actions {
+  display: flex;
+}
+
+.k-composer-queue__row:hover .k-composer-queue__count,
+.k-composer-queue__row:focus-within .k-composer-queue__count {
+  display: none;
+}
+
+.k-composer-queue__actions button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  color: var(--composer-muted);
+  cursor: pointer;
+}
+
+.k-composer-queue__actions button:hover {
+  background: var(--composer-hover-fill);
+  color: var(--composer-ink);
+}
+
+/* 11. Unified Composer Notice (composer.notice) */
+.k-notice-wrap--above {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+
+.k-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--composer-text);
+  font-size: var(--ui-size);
+}
+
+.k-notice[data-place='box'] {
+  flex-wrap: wrap;
+  margin: 6px 10px 2px;
+  padding: 7px 8px 7px 11px;
+  border-radius: 10px;
+  background: var(--composer-chip);
+}
+
+.k-notice[data-place='box'][data-tone='warning'] {
+  background: var(--warn-soft);
+}
+
+.k-notice[data-place='box'][data-tone='danger'] {
+  background: var(--danger-soft);
+}
+
+.k-notice[data-place='above'] {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  width: min(350px, 100%);
+  padding: 10px 10px 10px 14px;
+  border-radius: 12px;
+  background: var(--composer-card);
+  box-shadow: var(--composer-pop-shadow);
+}
+
+.k-notice__icon {
+  flex: none;
+  color: var(--composer-muted);
+}
+
+.k-notice[data-tone='warning'] > .k-notice__icon {
+  color: var(--warn);
+}
+
+.k-notice[data-tone='danger'] > .k-notice__icon,
+.k-notice__error {
+  color: var(--danger);
+}
+
+.k-notice__words {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.k-notice__words b {
+  display: block;
+  color: var(--composer-ink);
+  font-weight: 500;
+  font-size: 12.5px;
+}
+
+.k-notice__note,
+.k-notice__error {
+  display: block;
+  font-size: var(--text-small);
+}
+
+.k-notice__note {
+  color: var(--composer-muted);
+}
+
+.k-notice__buttons {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.k-notice__buttons button {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: var(--text-small);
+  font-weight: 500;
+  color: var(--composer-text);
+  cursor: pointer;
+}
+
+.k-notice__buttons button:hover,
+.k-notice__buttons button[data-main='true'] {
+  background: var(--composer-chip-hover);
+  color: var(--composer-ink);
+}
+
+.k-notice__close {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--composer-muted);
+  cursor: pointer;
+}
+
+.k-notice__close:hover {
+  background: var(--composer-hover-fill);
+  color: var(--composer-ink);
+}
+
+/* 12. Sliding Effort Segmented Track (composer.effort) */
+.k-effort-segment {
+  display: grid;
+  gap: 5px;
+  padding: 5px 6px 4px;
+  touch-action: none;
+}
+
+.k-effort-segment__label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--composer-muted);
+}
+
+.k-effort-segment__track {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--composer-chip);
+}
+
+.k-effort-segment__thumb {
+  position: absolute;
+  inset: 2px auto 2px 2px;
+  width: calc((100% - 4px) / var(--count));
+  border-radius: 6px;
+  background: var(--composer-thumb);
+  box-shadow: var(--composer-thumb-shadow);
+  transform: translateX(calc(var(--index) * 100%));
+  transition: transform var(--duration-base) var(--ease-standard);
+}
+
+.k-effort-segment__level {
+  position: relative;
+  z-index: 1;
+  height: 24px;
+  padding: 0 4px;
+  overflow: hidden;
+  border-radius: 6px;
+  color: var(--composer-text);
+  font-size: var(--text-small);
+  font-weight: 500;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.k-effort-segment__level:hover,
+.k-effort-segment__level[data-chosen='true'] {
+  color: var(--composer-strong);
+}
+
+/* 13. Kettu 0.1.108 5-State Circular Send Button (composer.send) */
+.k-send-btn {
+  display: inline-grid;
+  place-items: center;
+  width: auto;
+  height: auto;
+  padding: 0;
+  border-radius: 99px;
+  background: none !important;
+  color: inherit;
+  flex: none;
+  cursor: pointer;
+}
+
+.k-send-btn:disabled {
+  background: none !important;
+  cursor: default;
+}
+
+.k-send-btn__face {
+  display: grid;
+  place-items: center;
+  width: calc(28px * var(--ui-scale));
+  height: calc(28px * var(--ui-scale));
+  border-radius: 99px;
+  background: var(--composer-send-bg);
+  color: var(--composer-send-fg);
+  transition:
+    background-color var(--duration-base) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) ease;
+}
+
+.k-send-btn:not(:disabled):hover .k-send-btn__face {
+  opacity: 0.88;
+}
+
+.k-send-btn:not(:disabled):active .k-send-btn__face {
+  transform: scale(0.94);
+}
+
+.k-send-btn__face[data-state='stop'] {
+  background: var(--composer-ink);
+  color: var(--composer-card);
+}
+
+.k-send-btn__face[data-enabled='false'] {
+  background: var(--composer-chip-hover);
+  color: var(--composer-faint);
+  transform: none;
+}
+
+/* 14. Composer Footer Metrics (composer.foot: tok/s, k-bar, k-ring) */
+.k-composer-foot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-width: 0;
+}
+
+.k-foot-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 99px;
+  color: var(--muted);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+button.k-foot-link {
+  cursor: pointer;
+}
+
+button.k-foot-link:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.k-foot-link small {
+  color: var(--faint);
+  font-size: inherit;
+}
+
+.k-foot-link[data-level='high'] {
+  color: var(--composer-meter-high);
+}
+
+.k-foot-link[data-level='full'] {
+  color: var(--composer-meter-full);
+}
+
+.k-ring__track {
+  stroke: var(--line-strong);
+}
+
+.k-ring__fill {
+  stroke: var(--composer-meter-ok);
+  transition: stroke-dashoffset 240ms var(--ease-standard);
+}
+
+.k-ring[data-level='mid'] .k-ring__fill {
+  stroke: var(--composer-meter-mid);
+}
+
+.k-ring[data-level='high'] .k-ring__fill {
+  stroke: var(--composer-meter-high);
+}
+
+.k-ring[data-level='full'] .k-ring__fill {
+  stroke: var(--composer-meter-full);
+}
+
+.k-mini-bar {
+  display: inline-block;
+  width: 28px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.k-mini-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--composer-meter-ok);
+}
+
+.k-mini-bar[data-level='mid'] > i {
+  background: var(--composer-meter-mid);
+}
+
+.k-mini-bar[data-level='high'] > i {
+  background: var(--composer-meter-high);
+}
+
+.k-mini-bar[data-level='full'] > i {
+  background: var(--composer-meter-full);
+}
+
+.k-mode-pills__btn[data-full='true'] {
+  color: var(--danger);
+}
+
+/* 15. Empty / Start title alignment (thread.empty) */
+.k-start__title {
+  letter-spacing: -0.025em;
+  text-wrap: balance;
 }

@@ -78,8 +78,107 @@ export type MessageAttachmentItem = {
   size?: number;
 };
 
+export type CompactionInfo = {
+  phase: 'running' | 'done' | 'failed';
+  trigger?: 'manual' | 'auto';
+  preTokens?: number;
+  postTokens?: number;
+  durationMs?: number;
+  error?: string | null;
+};
+
+export type SubagentActivity = {
+  kind: 'tool' | 'text' | 'thinking';
+  timestamp?: string;
+  toolId?: string;
+  toolName?: string;
+  toolInput?: unknown;
+  toolResult?: { content?: string; isError?: boolean } | null;
+  content?: string;
+};
+
+export type SubagentInfo = {
+  id: string;
+  name?: string;
+  type?: string;
+  description?: string;
+  status: 'running' | 'completed' | 'failed' | 'stopped';
+  model?: string;
+  activityCount?: number;
+};
+
+export type TaskUsage = {
+  totalTokens: number;
+  toolUses: number;
+  durationMs: number;
+};
+
+export type WorkingChangeStatus = 'M' | 'A' | 'D' | 'R' | 'U';
+
+export type WorkingChangeFile = {
+  path: string;
+  oldPath?: string;
+  status: WorkingChangeStatus;
+  added: number;
+  removed: number;
+  binary: boolean;
+};
+
+export type WorkingChangesSummary = {
+  isRepo: boolean;
+  branch: string;
+  totalAdded: number;
+  totalRemoved: number;
+  files: WorkingChangeFile[];
+};
+
+export type QueuedComposerMessage = {
+  id: string;
+  text: string;
+  attachments: Array<{
+    id: string;
+    kind: 'image' | 'video' | 'audio' | 'file' | 'pasted-text';
+    name: string;
+    url: string;
+    path?: string;
+    data?: string;
+    mediaType?: string;
+    mimeType?: string;
+    size?: number;
+    status: 'uploading' | 'ready' | 'error';
+    error?: string;
+    pastedText?: string;
+  }>;
+  createdAt: number;
+};
+
+export type ComposerNotice = {
+  id: string;
+  place: 'tray' | 'box' | 'above';
+  tone?: 'info' | 'warning' | 'danger';
+  title: string;
+  note?: string;
+  error?: string;
+  closable?: boolean;
+  buttons?: Array<{
+    id: string;
+    label: string;
+    main?: boolean;
+    onClick: () => void;
+  }>;
+};
+
+export type StreamingMetrics = {
+  startedAt: number | null;
+  lastChunkAt: number | null;
+  tokensPerSec: number | null;
+  outputTokens: number | null;
+  label: string;
+};
+
 export type NormalizedMessage = {
   id: string;
+  transcriptAnchorId?: string;
   sessionId: string;
   timestamp: string;
   provider: ProviderId;
@@ -107,6 +206,9 @@ export type NormalizedMessage = {
   text?: string;
   model?: string;
   displayText?: string;
+  isCompactSummary?: boolean;
+  compact?: CompactionInfo;
+  contextCleared?: boolean;
   toolName?: string;
   toolInput?: Record<string, unknown> | unknown;
   toolId?: string;
@@ -114,6 +216,12 @@ export type NormalizedMessage = {
     content?: string;
     isError?: boolean;
   };
+  subagent?: SubagentInfo;
+  subagentTools?: SubagentActivity[];
+  usage?: TaskUsage;
+  tokens?: number;
+  durationMs?: number;
+  costUsd?: number;
   isError?: boolean;
   requestId?: string;
   input?: unknown;

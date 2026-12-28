@@ -18,6 +18,7 @@ import type {
   SideQuestionItem,
   SlashCommandItem,
   TokenUsageSnapshot,
+  WorkingChangesSummary,
 } from '@desktop/lib/types';
 
 export function getAuthToken(): string | null {
@@ -651,6 +652,46 @@ export const bridgeApi = {
       `/api/git/diff?project=${encodeURIComponent(projectId)}&file=${encodeURIComponent(file)}`,
     );
     return res.diff ?? '';
+  },
+
+  async getGitChangesSummary(projectId: string): Promise<WorkingChangesSummary> {
+    return apiFetch<WorkingChangesSummary>(
+      `/api/git/changes-summary?project=${encodeURIComponent(projectId)}`,
+    );
+  },
+
+  async undoGitFiles(
+    projectId: string,
+    files: string[],
+  ): Promise<{
+    success: boolean;
+    restored: string[];
+    deleted: string[];
+    errors: Array<{ path: string; error: string }>;
+  }> {
+    return apiFetch('/api/git/undo-files', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId, files }),
+    });
+  },
+
+  async commitGitFiles(
+    projectId: string,
+    message: string,
+    files: string[],
+  ): Promise<{ success: boolean; output?: string }> {
+    return apiFetch('/api/git/commit', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId, message, files }),
+    });
+  },
+
+  async generateGitCommitMessage(projectId: string, files: string[]): Promise<string> {
+    const res = await apiFetch<{ message?: string }>('/api/git/generate-commit-message', {
+      method: 'POST',
+      body: JSON.stringify({ project: projectId, files }),
+    });
+    return res.message ?? '';
   },
 
   async searchSessions(queryText: string): Promise<ConversationItem[]> {

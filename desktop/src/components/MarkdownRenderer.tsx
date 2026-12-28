@@ -1,3 +1,4 @@
+import 'katex/dist/katex.min.css';
 import {
   AlertTriangle,
   Check,
@@ -28,7 +29,11 @@ import {
   type ReactNode,
 } from 'react';
 import ReactMarkdown from 'react-markdown';
+import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import { PrismAsyncLight as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 
 import { HtmlPreviewCard, LocalHtmlFileCard } from '@desktop/components/HtmlPreviewCard';
 import {
@@ -243,18 +248,89 @@ function extractPureImageParagraph(node: HastNode | undefined): LocalImageGridIt
   return images.length >= 2 ? images : null;
 }
 
-/** Collapsible code block with line-wrap toggle and copy button (Kettu markdown-impl). */
+/**
+ * Normalizes `\[...\]` and `\(...\)` LaTeX math delimiters outside fenced/inline
+ * code spans into `$$...$$` and `$...$` so `remark-math` + `rehype-katex` renders them.
+ */
+function normalizeMathDelimiters(markdown: string): string {
+  if (!markdown.includes('\\(') && !markdown.includes('\\[')) return markdown;
+  const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return segments
+    .map((seg, idx) => {
+      if (idx % 2 === 1) return seg;
+      return seg
+        .replace(/\\\[([\s\S]+?)\\\]/g, (_m, expr: string) => `\n$$\n${expr.trim()}\n$$\n`)
+        .replace(/\\\(([^()\n]+?(?:\([^()\n]*\)[^()\n]*)*)\\\)/g, (_m, expr: string) => `$${expr.trim()}$`);
+    })
+    .join('');
+}
+
+function parseCodeHeaderMeta(
+  className: string | undefined,
+  metaStr: string | undefined,
+): { lang: string; file: { folder: string; name: string } | null } {
+  const rawClass = className || '';
+  const langMatch = /language-([^\s]+)/.exec(rawClass);
+  const rawToken = langMatch?.[1] ?? '';
+  let lang = rawToken;
+  let filePath = '';
+
+  if (rawToken.includes(':')) {
+    const colonIdx = rawToken.indexOf(':');
+    lang = rawToken.slice(0, colonIdx);
+    filePath = rawToken.slice(colonIdx + 1);
+  }
+
+  if (!filePath && metaStr) {
+    const titleMatch = /(?:title|file|path)=["']?([^\s"']+)["']?/i.exec(metaStr);
+    if (titleMatch?.[1]) {
+      filePath = titleMatch[1];
+    }
+  }
+
+  lang = lang.replace(/[^a-zA-Z0-9_+-]/g, '').toLowerCase();
+  if (!filePath) return { lang, file: null };
+
+  const norm = filePath.replace(/\\/g, '/');
+  const slash = norm.lastIndexOf('/');
+  return {
+    lang,
+    file: slash >= 0 ? { folder: norm.slice(0, slash + 1), name: norm.slice(slash + 1) } : { folder: '', name: norm },
+  };
+}
+
+/** Collapsible code block matching Kettu 0.1.108 `thread.code` header + Prism highlighting. */
 const COLLAPSE_LINE_THRESHOLD = 22;
+
+function useIsDarkTheme(): boolean {
+  const [dark, setDark] = useState(
+    () => typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark',
+  );
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const obs = new MutationObserver(() => {
+      setDark(document.documentElement.getAttribute('data-theme') === 'dark');
+    });
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => obs.disconnect();
+  }, []);
+  return dark;
+}
 
 function CodeBlock({
   code,
   lang,
+  file,
+  streaming,
 }: {
   code: string;
   lang: string;
+  file?: { folder: string; name: string } | null;
+  streaming?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [wrapped, setWrapped] = useState(false);
+  const isDark = useIsDarkTheme();
   const lineCount = useMemo(() => code.split('\n').length, [code]);
   const isLong = lineCount > COLLAPSE_LINE_THRESHOLD;
   const [collapsed, setCollapsed] = useState(false);
@@ -266,13 +342,22 @@ function CodeBlock({
     });
   };
 
+  const canHighlight = Boolean(lang && lang !== 'text' && lang !== 'plaintext' && !streaming && code.length < 40_000);
+
   return (
     <div className="k-codeblock" data-wrapped={wrapped ? 'true' : undefined}>
       <div className="k-codeblock__bar">
+        {file ? (
+          <span className="k-codeblock__file" title={`${file.folder}${file.name}`}>
+            {file.folder && <span className="k-codeblock__folder">{file.folder}</span>}
+            {file.name}
+          </span>
+        ) : null}
         <span className="k-codeblock__lang">
           {lang || 'text'}
           {lineCount > 1 && <span className="k-codeblock__lines"> · {lineCount} 行</span>}
         </span>
+        <div style={{ flex: 1 }} />
         <div className="k-codeblock__actions">
           <button
             type="button"
@@ -281,8 +366,7 @@ function CodeBlock({
             onClick={() => setWrapped((w) => !w)}
             title={wrapped ? '关闭自动换行' : '开启自动换行'}
           >
-            <WrapText size={12} />
-            <span>{wrapped ? '不换行' : '换行'}</span>
+            <WrapText size={13} />
           </button>
           {isLong && (
             <button
@@ -291,21 +375,46 @@ function CodeBlock({
               onClick={() => setCollapsed((c) => !c)}
               title={collapsed ? '展开全部代码' : '折叠代码'}
             >
-              {collapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
-              <span>{collapsed ? '展开' : '折叠'}</span>
+              {collapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
             </button>
           )}
-          <button type="button" className="k-codeblock__btn" onClick={handleCopy} title="复制代码">
-            {copied ? <Check size={12} /> : <Copy size={12} />}
-            <span>{copied ? '已复制' : '复制'}</span>
+          <button type="button" className="k-codeblock__btn" onClick={handleCopy} title={copied ? '已复制' : '复制代码'}>
+            {copied ? <Check size={13} /> : <Copy size={13} />}
           </button>
         </div>
       </div>
-      {!collapsed && (
-        <pre className="k-codeblock__pre">
-          <code>{code}</code>
-        </pre>
-      )}
+      {!collapsed &&
+        (canHighlight ? (
+          <SyntaxHighlighter
+            language={lang}
+            style={isDark ? oneDark : oneLight}
+            PreTag="pre"
+            wrapLongLines={wrapped}
+            customStyle={{
+              margin: 0,
+              padding: '12px 14px',
+              background: 'transparent',
+              fontSize: '12.5px',
+              lineHeight: 1.6,
+              fontFamily: 'var(--font-mono)',
+              overflowX: wrapped ? 'hidden' : 'auto',
+            }}
+            codeTagProps={{
+              style: {
+                fontFamily: 'var(--font-mono)',
+                background: 'transparent',
+                whiteSpace: wrapped ? 'pre-wrap' : 'pre',
+                wordBreak: wrapped ? 'break-word' : 'normal',
+              },
+            }}
+          >
+            {code}
+          </SyntaxHighlighter>
+        ) : (
+          <pre className="k-codeblock__pre">
+            <code>{code}</code>
+          </pre>
+        ))}
     </div>
   );
 }
@@ -698,7 +807,10 @@ const MarkdownRendererInner = function MarkdownRenderer({
   streaming = false,
   onOpenMedia,
 }: MarkdownRendererProps) {
-  const processedContent = useMemo(() => preprocessMarkdownContent(content), [content]);
+  const processedContent = useMemo(
+    () => normalizeMathDelimiters(preprocessMarkdownContent(content)),
+    [content],
+  );
   const unclosedFence = useMemo(
     () => streaming && hasUnclosedTrailingCodeFence(processedContent),
     [streaming, processedContent],
@@ -744,17 +856,17 @@ const MarkdownRendererInner = function MarkdownRenderer({
     <MessageMediaClaimContext.Provider value={claimedDuringRender}>
       <div className="k-prose">
         <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkLocalMediaAndFiles]}
+          remarkPlugins={[remarkGfm, remarkMath, remarkLocalMediaAndFiles]}
+          rehypePlugins={[rehypeKatex]}
           components={{
             pre({ children }) {
               return <>{children}</>;
             },
             code({ className, children, node }) {
               const raw = String(children ?? '').replace(/\n$/, '');
-              const match = /language-([\w+-]+)/.exec(className || '');
-              const lang = (match?.[1] ?? '').toLowerCase();
-              const hastNode = node as HastNode | undefined;
-              const isBlock = Boolean(match) || raw.includes('\n');
+              const hastNode = node as (HastNode & { data?: { meta?: string } }) | undefined;
+              const { lang, file } = parseCodeHeaderMeta(className, hastNode?.data?.meta);
+              const isBlock = Boolean(/language-/.test(className || '')) || raw.includes('\n');
 
               if (!isBlock) {
                 return <code>{children}</code>;
@@ -786,7 +898,7 @@ const MarkdownRendererInner = function MarkdownRenderer({
                 );
               }
 
-              return <CodeBlock code={raw} lang={lang} />;
+              return <CodeBlock code={raw} lang={lang} file={file} streaming={streaming} />;
             },
             p({ children, node }) {
               const hastNode = node as HastNode | undefined;
