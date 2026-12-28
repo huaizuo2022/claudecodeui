@@ -850,28 +850,31 @@ export function ThreadView({
     return gallery;
   }, [blocks]);
 
-  const handleOpenMedia: MediaOpenHandler = useCallback(
-    (item, groupItems) => {
-      if (groupItems && groupItems.length > 0) {
-        const idx = groupItems.findIndex((x) => x.id === item.id || x.src === item.src);
-        setViewerState({ items: groupItems, index: idx >= 0 ? idx : 0 });
-        return;
-      }
-      // If the opened item is part of thread attachments, allow gallery navigation across them
-      const existingIdx = threadAttachmentGallery.findIndex(
-        (x) => x.id === item.id || (x.src && x.src === item.src),
+  const threadAttachmentGalleryRef = useRef<ViewerMediaItem[]>(threadAttachmentGallery);
+  useEffect(() => {
+    threadAttachmentGalleryRef.current = threadAttachmentGallery;
+  }, [threadAttachmentGallery]);
+
+  const handleOpenMedia: MediaOpenHandler = useCallback((item, groupItems) => {
+    if (groupItems && groupItems.length > 0) {
+      const idx = groupItems.findIndex((x) => x.id === item.id || x.src === item.src);
+      setViewerState({ items: groupItems, index: idx >= 0 ? idx : 0 });
+      return;
+    }
+    // If the opened item is part of thread attachments, allow gallery navigation across them
+    const gallery = threadAttachmentGalleryRef.current;
+    const existingIdx = gallery.findIndex(
+      (x) => x.id === item.id || (x.src && x.src === item.src),
+    );
+    if (existingIdx >= 0) {
+      const merged = gallery.map((x, idx) =>
+        idx === existingIdx ? { ...x, ...item } : x,
       );
-      if (existingIdx >= 0) {
-        const merged = threadAttachmentGallery.map((x, idx) =>
-          idx === existingIdx ? { ...x, ...item } : x,
-        );
-        setViewerState({ items: merged, index: existingIdx });
-        return;
-      }
-      setViewerState({ items: [item], index: 0 });
-    },
-    [threadAttachmentGallery],
-  );
+      setViewerState({ items: merged, index: existingIdx });
+      return;
+    }
+    setViewerState({ items: [item], index: 0 });
+  }, []);
 
   const cancelScheduledFollowScroll = useCallback(() => {
     if (rafRef.current !== null) {

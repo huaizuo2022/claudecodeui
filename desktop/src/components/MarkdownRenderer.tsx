@@ -28,7 +28,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -794,6 +794,280 @@ function shouldRenderHtmlPreview(lang: string, code: string): 'html' | 'svg' | n
   return null;
 }
 
+type MarkdownRenderContextValue = {
+  projectPath?: string | null;
+  streaming: boolean;
+  unclosedFence: boolean;
+  processedContent: string;
+  onOpenMedia?: MediaOpenHandler;
+  claimExtractedRefs: (node: HastNode | undefined) => ExtractedRef[];
+};
+
+const DEFAULT_MD_RENDER_CTX: MarkdownRenderContextValue = {
+  projectPath: null,
+  streaming: false,
+  unclosedFence: false,
+  processedContent: '',
+  onOpenMedia: undefined,
+  claimExtractedRefs: () => [],
+};
+
+const MarkdownRenderContext = createContext<MarkdownRenderContextValue>(DEFAULT_MD_RENDER_CTX);
+
+function openLocalFile(rawPath: string): void {
+  const ipc = getDesktopIPC();
+  if (ipc?.openFile) {
+    void ipc.openFile(rawPath);
+  } else if (ipc?.showInFolder) {
+    void ipc.showInFolder(rawPath);
+  }
+}
+
+const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkLocalMediaAndFiles];
+const REHYPE_PLUGINS = [rehypeKatex];
+
+function MdPre({ children }: { children?: ReactNode }) {
+  return <>{children}</>;
+}
+
+function MdCode({
+  className,
+  children,
+  node,
+}: {
+  className?: string;
+  children?: ReactNode;
+  node?: unknown;
+}) {
+  const { processedContent, unclosedFence, streaming, onOpenMedia } = useContext(MarkdownRenderContext);
+  const raw = String(children ?? '').replace(/\n$/, '');
+  const hastNode = node as (HastNode & { data?: { meta?: string } }) | undefined;
+  const { lang, file } = parseCodeHeaderMeta(className, hastNode?.data?.meta);
+  const isBlock = Boolean(/language-/.test(className || '')) || raw.includes('\n');
+
+  if (!isBlock) {
+    return <code>{children}</code>;
+  }
+
+  const endOffset = hastNode?.position?.end?.offset;
+  const isTrailingBlock =
+    typeof endOffset === 'number' && endOffset >= processedContent.trimEnd().length - 2;
+  const isStreamingIncomplete = Boolean(unclosedFence && isTrailingBlock);
+
+  if (lang === 'mermaid') {
+    return (
+      <MermaidBlock
+        code={raw}
+        isStreamingIncomplete={isStreamingIncomplete}
+        onOpenMedia={onOpenMedia}
+      />
+    );
+  }
+
+  const previewLang = shouldRenderHtmlPreview(lang, raw);
+  if (previewLang) {
+    return (
+      <HtmlPreviewCard
+        code={raw}
+        lang={previewLang}
+        isStreamingIncomplete={isStreamingIncomplete}
+      />
+    );
+  }
+
+  return <CodeBlock code={raw} lang={lang} file={file} streaming={streaming} />;
+}
+
+function MdParagraph({ children, node }: { children?: ReactNode; node?: unknown }) {
+  const { projectPath, onOpenMedia, claimExtractedRefs } = useContext(MarkdownRenderContext);
+  const hastNode = node as HastNode | undefined;
+  const imageGrid = extractPureImageParagraph(hastNode);
+  if (imageGrid) {
+    return (
+      <LocalImageGrid
+        items={imageGrid}
+        projectPath={projectPath}
+        onOpenMedia={onOpenMedia}
+      />
+    );
+  }
+
+  const extracted = claimExtractedRefs(hastNode);
+  // Avoid nesting block media elements inside `<p>` (invalid HTML) when a paragraph
+  // contains an inline-upgraded LocalImageCard/LocalVideoCard/LocalAudioCard.
+  const hasMediaChild =
+    Array.isArray(hastNode?.children) &&
+    hastNode.children.some((c) => c.type === 'element' && c.tagName === 'img');
+
+  return (
+    <>
+      {hasMediaChild ? <div className="k-prose__media-p">{children}</div> : <p>{children}</p>}
+      {extracted.length > 0 && (
+        <ExtractedLocalRefsStrip
+          refs={extracted}
+          projectPath={projectPath}
+          onOpenMedia={onOpenMedia}
+        />
+      )}
+    </>
+  );
+}
+
+function MdListItem({ children, node }: { children?: ReactNode; node?: unknown }) {
+  const { projectPath, onOpenMedia, claimExtractedRefs } = useContext(MarkdownRenderContext);
+  const extracted = claimExtractedRefs(node as HastNode | undefined);
+  return (
+    <li>
+      {children}
+      {extracted.length > 0 && (
+        <ExtractedLocalRefsStrip
+          refs={extracted}
+          projectPath={projectPath}
+          onOpenMedia={onOpenMedia}
+        />
+      )}
+    </li>
+  );
+}
+
+function MdTable({ children, node }: { children?: ReactNode; node?: unknown }) {
+  const { projectPath, onOpenMedia, claimExtractedRefs } = useContext(MarkdownRenderContext);
+  const extracted = claimExtractedRefs(node as HastNode | undefined);
+  return (
+    <>
+      <SmartTable>{children}</SmartTable>
+      {extracted.length > 0 && (
+        <ExtractedLocalRefsStrip
+          refs={extracted}
+          projectPath={projectPath}
+          onOpenMedia={onOpenMedia}
+        />
+      )}
+    </>
+  );
+}
+
+function MdBlockquote({ children, node }: { children?: ReactNode; node?: unknown }) {
+  const alert = classifyGithubAlert(node as HastNode | undefined);
+  if (alert) {
+    return (
+      <div className={`k-alert k-alert--${alert.kind}`} role="note">
+        <div className="k-alert__title">
+          <AlertIcon kind={alert.kind} />
+          <span>{alert.label}</span>
+        </div>
+        <div className="k-alert__body">{stripAlertMarker(children)}</div>
+      </div>
+    );
+  }
+  return <blockquote>{children}</blockquote>;
+}
+
+function MdAnchor({ href, children }: { href?: string; children?: ReactNode }) {
+  const rawHref = (href ?? '').trim();
+  const decodedLocal = decodeLocalFileUrl(rawHref);
+
+  if (decodedLocal) {
+    const fileName = fileNameFromPath(decodedLocal);
+    return (
+      <a
+        href="#local-file"
+        className="k-file-link"
+        title={`点击打开本地文件：${decodedLocal}`}
+        onClick={(e) => {
+          e.preventDefault();
+          openLocalFile(decodedLocal);
+        }}
+      >
+        <FileText size={12} className="k-file-link__icon" />
+        <span>{children || fileName}</span>
+      </a>
+    );
+  }
+
+  const isHttp = /^https?:\/\//i.test(rawHref);
+  const isMailOrTel = /^(mailto|tel):/i.test(rawHref);
+
+  if (!rawHref || rawHref.startsWith('#')) {
+    return <span className="k-prose-deadlink">{children}</span>;
+  }
+
+  return (
+    <a
+      href={rawHref}
+      target="_blank"
+      rel="noreferrer"
+      className={isHttp ? 'k-ext-link' : undefined}
+      title={rawHref}
+      onClick={(e) => {
+        const ipc = getDesktopIPC();
+        if ((isHttp || isMailOrTel) && ipc?.openExternal) {
+          e.preventDefault();
+          void ipc.openExternal(rawHref);
+        }
+      }}
+    >
+      {children}
+      {isHttp && <ExternalLink size={11} className="k-ext-link__icon" />}
+    </a>
+  );
+}
+
+function MdImage({ src, alt }: { src?: string; alt?: string }) {
+  const { projectPath, onOpenMedia } = useContext(MarkdownRenderContext);
+  const rawSrc = (src ?? '').trim();
+  if (!rawSrc) return null;
+  const decodedLocal = decodeLocalMediaUrl(rawSrc);
+  const target = decodedLocal ?? rawSrc;
+  const mediaKind = getMediaKindFromPath(target);
+
+  if (mediaKind === 'video') {
+    return (
+      <LocalVideoCard
+        src={decodedLocal ? '' : rawSrc}
+        rawPath={decodedLocal ?? undefined}
+        title={alt || fileNameFromPath(target)}
+        projectPath={projectPath}
+        onOpenMedia={onOpenMedia}
+      />
+    );
+  }
+
+  if (mediaKind === 'audio') {
+    return (
+      <LocalAudioCard
+        src={decodedLocal ? '' : rawSrc}
+        rawPath={decodedLocal ?? undefined}
+        title={alt || fileNameFromPath(target)}
+        projectPath={projectPath}
+      />
+    );
+  }
+
+  return (
+    <LocalImageCard
+      src={decodedLocal ? '' : rawSrc}
+      rawPath={decodedLocal ?? undefined}
+      alt={alt}
+      projectPath={projectPath}
+      onOpenMedia={onOpenMedia}
+    />
+  );
+}
+
+// Module-level stable component map so ReactMarkdown reconciles media/code subtrees
+// in place instead of unmounting and remounting images on every re-render.
+const MARKDOWN_COMPONENTS: Components = {
+  pre: MdPre,
+  code: MdCode,
+  p: MdParagraph,
+  li: MdListItem,
+  table: MdTable,
+  blockquote: MdBlockquote,
+  a: MdAnchor,
+  img: MdImage,
+};
+
 export type MarkdownRendererProps = {
   content: string;
   projectPath?: string | null;
@@ -843,235 +1117,28 @@ const MarkdownRendererInner = function MarkdownRenderer({
     return unique;
   };
 
-  const openLocalFile = (rawPath: string) => {
-    const ipc = getDesktopIPC();
-    if (ipc?.openFile) {
-      void ipc.openFile(rawPath);
-    } else if (ipc?.showInFolder) {
-      void ipc.showInFolder(rawPath);
-    }
+  const renderCtx: MarkdownRenderContextValue = {
+    projectPath,
+    streaming,
+    unclosedFence,
+    processedContent,
+    onOpenMedia,
+    claimExtractedRefs,
   };
 
   return (
     <MessageMediaClaimContext.Provider value={claimedDuringRender}>
-      <div className="k-prose">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkMath, remarkLocalMediaAndFiles]}
-          rehypePlugins={[rehypeKatex]}
-          components={{
-            pre({ children }) {
-              return <>{children}</>;
-            },
-            code({ className, children, node }) {
-              const raw = String(children ?? '').replace(/\n$/, '');
-              const hastNode = node as (HastNode & { data?: { meta?: string } }) | undefined;
-              const { lang, file } = parseCodeHeaderMeta(className, hastNode?.data?.meta);
-              const isBlock = Boolean(/language-/.test(className || '')) || raw.includes('\n');
-
-              if (!isBlock) {
-                return <code>{children}</code>;
-              }
-
-              const endOffset = hastNode?.position?.end?.offset;
-              const isTrailingBlock =
-                typeof endOffset === 'number' && endOffset >= processedContent.trimEnd().length - 2;
-              const isStreamingIncomplete = Boolean(unclosedFence && isTrailingBlock);
-
-              if (lang === 'mermaid') {
-                return (
-                  <MermaidBlock
-                    code={raw}
-                    isStreamingIncomplete={isStreamingIncomplete}
-                    onOpenMedia={onOpenMedia}
-                  />
-                );
-              }
-
-              const previewLang = shouldRenderHtmlPreview(lang, raw);
-              if (previewLang) {
-                return (
-                  <HtmlPreviewCard
-                    code={raw}
-                    lang={previewLang}
-                    isStreamingIncomplete={isStreamingIncomplete}
-                  />
-                );
-              }
-
-              return <CodeBlock code={raw} lang={lang} file={file} streaming={streaming} />;
-            },
-            p({ children, node }) {
-              const hastNode = node as HastNode | undefined;
-              const imageGrid = extractPureImageParagraph(hastNode);
-              if (imageGrid) {
-                return (
-                  <LocalImageGrid
-                    items={imageGrid}
-                    projectPath={projectPath}
-                    onOpenMedia={onOpenMedia}
-                  />
-                );
-              }
-
-              const extracted = claimExtractedRefs(hastNode);
-              // Avoid nesting block media elements inside `<p>` (invalid HTML) when a paragraph
-              // contains an inline-upgraded LocalImageCard/LocalVideoCard/LocalAudioCard.
-              const hasMediaChild =
-                Array.isArray(hastNode?.children) &&
-                hastNode.children.some((c) => c.type === 'element' && c.tagName === 'img');
-
-              return (
-                <>
-                  {hasMediaChild ? <div className="k-prose__media-p">{children}</div> : <p>{children}</p>}
-                  {extracted.length > 0 && (
-                    <ExtractedLocalRefsStrip
-                      refs={extracted}
-                      projectPath={projectPath}
-                      onOpenMedia={onOpenMedia}
-                    />
-                  )}
-                </>
-              );
-            },
-            li({ children, node }) {
-              const extracted = claimExtractedRefs(node as HastNode | undefined);
-              return (
-                <li>
-                  {children}
-                  {extracted.length > 0 && (
-                    <ExtractedLocalRefsStrip
-                      refs={extracted}
-                      projectPath={projectPath}
-                      onOpenMedia={onOpenMedia}
-                    />
-                  )}
-                </li>
-              );
-            },
-            table({ children, node }) {
-              const extracted = claimExtractedRefs(node as HastNode | undefined);
-              return (
-                <>
-                  <SmartTable>{children}</SmartTable>
-                  {extracted.length > 0 && (
-                    <ExtractedLocalRefsStrip
-                      refs={extracted}
-                      projectPath={projectPath}
-                      onOpenMedia={onOpenMedia}
-                    />
-                  )}
-                </>
-              );
-            },
-            blockquote({ children, node }) {
-              const alert = classifyGithubAlert(node as HastNode | undefined);
-              if (alert) {
-                return (
-                  <div className={`k-alert k-alert--${alert.kind}`} role="note">
-                    <div className="k-alert__title">
-                      <AlertIcon kind={alert.kind} />
-                      <span>{alert.label}</span>
-                    </div>
-                    <div className="k-alert__body">{stripAlertMarker(children)}</div>
-                  </div>
-                );
-              }
-              return <blockquote>{children}</blockquote>;
-            },
-            a({ href, children }) {
-              const rawHref = (href ?? '').trim();
-              const decodedLocal = decodeLocalFileUrl(rawHref);
-
-              if (decodedLocal) {
-                const fileName = fileNameFromPath(decodedLocal);
-                return (
-                  <a
-                    href="#local-file"
-                    className="k-file-link"
-                    title={`点击打开本地文件：${decodedLocal}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      openLocalFile(decodedLocal);
-                    }}
-                  >
-                    <FileText size={12} className="k-file-link__icon" />
-                    <span>{children || fileName}</span>
-                  </a>
-                );
-              }
-
-              const isHttp = /^https?:\/\//i.test(rawHref);
-              const isMailOrTel = /^(mailto|tel):/i.test(rawHref);
-
-              if (!rawHref || rawHref.startsWith('#')) {
-                return <span className="k-prose-deadlink">{children}</span>;
-              }
-
-              return (
-                <a
-                  href={rawHref}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={isHttp ? 'k-ext-link' : undefined}
-                  title={rawHref}
-                  onClick={(e) => {
-                    const ipc = getDesktopIPC();
-                    if ((isHttp || isMailOrTel) && ipc?.openExternal) {
-                      e.preventDefault();
-                      void ipc.openExternal(rawHref);
-                    }
-                  }}
-                >
-                  {children}
-                  {isHttp && <ExternalLink size={11} className="k-ext-link__icon" />}
-                </a>
-              );
-            },
-            img({ src, alt }) {
-              const rawSrc = (src ?? '').trim();
-              if (!rawSrc) return null;
-              const decodedLocal = decodeLocalMediaUrl(rawSrc);
-              const target = decodedLocal ?? rawSrc;
-              const mediaKind = getMediaKindFromPath(target);
-
-              if (mediaKind === 'video') {
-                return (
-                  <LocalVideoCard
-                    src={decodedLocal ? '' : rawSrc}
-                    rawPath={decodedLocal ?? undefined}
-                    title={alt || fileNameFromPath(target)}
-                    projectPath={projectPath}
-                    onOpenMedia={onOpenMedia}
-                  />
-                );
-              }
-
-              if (mediaKind === 'audio') {
-                return (
-                  <LocalAudioCard
-                    src={decodedLocal ? '' : rawSrc}
-                    rawPath={decodedLocal ?? undefined}
-                    title={alt || fileNameFromPath(target)}
-                    projectPath={projectPath}
-                  />
-                );
-              }
-
-              return (
-                <LocalImageCard
-                  src={decodedLocal ? '' : rawSrc}
-                  rawPath={decodedLocal ?? undefined}
-                  alt={alt}
-                  projectPath={projectPath}
-                  onOpenMedia={onOpenMedia}
-                />
-              );
-            },
-          }}
-        >
-          {processedContent}
-        </ReactMarkdown>
-      </div>
+      <MarkdownRenderContext.Provider value={renderCtx}>
+        <div className="k-prose">
+          <ReactMarkdown
+            remarkPlugins={REMARK_PLUGINS}
+            rehypePlugins={REHYPE_PLUGINS}
+            components={MARKDOWN_COMPONENTS}
+          >
+            {processedContent}
+          </ReactMarkdown>
+        </div>
+      </MarkdownRenderContext.Provider>
     </MessageMediaClaimContext.Provider>
   );
 };

@@ -10,7 +10,7 @@ import {
   Play,
   RefreshCw,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
 import { bridgeApi, buildLocalMediaUrl } from '@desktop/lib/bridgeApi';
 import {
@@ -154,12 +154,28 @@ export type LocalImageCardProps = {
   onOpenMedia?: MediaOpenHandler;
 };
 
+type ImageDims = { w: number; h: number };
+
+const MAX_LOADED_IMAGE_CACHE = 400;
+const LOADED_IMAGE_CACHE = new Map<string, ImageDims>();
+
+function rememberLoadedImage(url: string, dims: ImageDims): void {
+  if (!url) return;
+  if (LOADED_IMAGE_CACHE.has(url)) {
+    LOADED_IMAGE_CACHE.delete(url);
+  } else if (LOADED_IMAGE_CACHE.size >= MAX_LOADED_IMAGE_CACHE) {
+    const oldest = LOADED_IMAGE_CACHE.keys().next().value;
+    if (oldest !== undefined) LOADED_IMAGE_CACHE.delete(oldest);
+  }
+  LOADED_IMAGE_CACHE.set(url, dims);
+}
+
 /**
  * Kettu-style inline image card: natural aspect ratio sizing (up to 600px wide,
  * 420px tall), transparency checkerboard for PNG/SVG/WebP, skeleton loading,
  * click-to-lightbox, and clean retryable fallback card on error.
  */
-export function LocalImageCard({
+export const LocalImageCard = memo(function LocalImageCard({
   src,
   rawPath,
   alt,
@@ -169,36 +185,53 @@ export function LocalImageCard({
   onOpenMedia,
 }: LocalImageCardProps) {
   const [retryTick, setRetryTick] = useState(0);
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [failureReason, setFailureReason] = useState<string | undefined>(undefined);
-  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
-
   const { resolvedSrc, usesLocalMediaApi } = resolveMediaSourceUrl(src, rawPath, projectPath, retryTick);
+  const cachedDims = resolvedSrc ? LOADED_IMAGE_CACHE.get(resolvedSrc) ?? null : null;
+
+  const [imgState, setImgState] = useState<{
+    src: string;
+    loaded: boolean;
+    failed: boolean;
+    failureReason?: string;
+    dims: ImageDims | null;
+  } | null>(null);
+
+  const stateForSrc = imgState && imgState.src === resolvedSrc ? imgState : null;
+  const effectiveDims = stateForSrc?.dims ?? cachedDims;
+  const effectiveLoaded = Boolean(stateForSrc?.loaded || cachedDims);
+  const failed = Boolean(stateForSrc?.failed);
+  const failureReason = stateForSrc?.failureReason;
+
   const displayName = alt?.trim() || fileNameFromPath(rawPath || src);
   const transparent = isTransparentImageCandidate(rawPath || src, mimeType);
 
-  useEffect(() => {
-    setFailed(false);
-    setFailureReason(undefined);
-    setLoaded(false);
-  }, [resolvedSrc]);
-
   const handleError = () => {
-    setFailed(true);
-    setLoaded(true);
+    if (resolvedSrc) LOADED_IMAGE_CACHE.delete(resolvedSrc);
+    const failedSrc = resolvedSrc;
+    setImgState({ src: failedSrc, loaded: true, failed: true, dims: null });
     if (usesLocalMediaApi && rawPath) {
       void bridgeApi
         .getLocalMediaMeta(rawPath, projectPath)
-        .then(() => setFailureReason('图片解码失败，文件可能已损坏'))
+        .then(() =>
+          setImgState((prev) =>
+            prev && prev.src === failedSrc
+              ? { ...prev, failureReason: '图片解码失败，文件可能已损坏' }
+              : prev,
+          ),
+        )
         .catch((err) => {
           const msg = err instanceof Error ? err.message : '';
-          if (/404|not found/i.test(msg)) setFailureReason('文件不存在或已被移动');
-          else if (/403|denied/i.test(msg)) setFailureReason('路径超出允许访问范围');
-          else setFailureReason('无法加载图片');
+          const reason = /404|not found/i.test(msg)
+            ? '文件不存在或已被移动'
+            : /403|denied/i.test(msg)
+              ? '路径超出允许访问范围'
+              : '无法加载图片';
+          setImgState((prev) =>
+            prev && prev.src === failedSrc ? { ...prev, failureReason: reason } : prev,
+          );
         });
     } else {
-      setFailureReason('图片加载失败');
+      setImgState({ src: failedSrc, loaded: true, failed: true, failureReason: '图片加载失败', dims: null });
     }
   };
 
@@ -210,7 +243,10 @@ export function LocalImageCard({
         rawPath={rawPath}
         src={resolvedSrc}
         reason={failureReason}
-        onRetry={() => setRetryTick((n) => n + 1)}
+        onRetry={() => {
+          if (resolvedSrc) LOADED_IMAGE_CACHE.delete(resolvedSrc);
+          setRetryTick((n) => n + 1);
+        }}
       />
     );
   }
@@ -218,8 +254,8 @@ export function LocalImageCard({
   // Kettu aspect-ratio sizing: never stretch tiny icons, cap tall portraits at 420px
   const maxW = compact ? 360 : 600;
   const maxH = compact ? 260 : 420;
-  const computedWidth = naturalSize
-    ? Math.min(maxW, naturalSize.w, Math.round(maxH * (naturalSize.w / Math.max(1, naturalSize.h))))
+  const computedWidth = effectiveDims
+    ? Math.min(maxW, effectiveDims.w, Math.round(maxH * (effectiveDims.w / Math.max(1, effectiveDims.h))))
     : undefined;
 
   return (
@@ -227,7 +263,7 @@ export function LocalImageCard({
       <button
         type="button"
         className={`k-media-img-card__frame ${transparent ? 'k-media-checker' : ''}`}
-        data-loaded={loaded ? 'true' : undefined}
+        data-loaded={effectiveLoaded ? 'true' : undefined}
         style={computedWidth ? { width: `min(100%, ${computedWidth}px)` } : undefined}
         onClick={() =>
           onOpenMedia?.({
@@ -238,42 +274,59 @@ export function LocalImageCard({
             alt: alt || displayName,
             name: fileNameFromPath(rawPath || resolvedSrc),
             mimeType,
-            width: naturalSize?.w,
-            height: naturalSize?.h,
+            width: effectiveDims?.w,
+            height: effectiveDims?.h,
           })
         }
         title="点击放大查看"
       >
-        {!loaded && <span className="k-media-img-card__skeleton" aria-hidden="true" />}
+        {!effectiveLoaded && <span className="k-media-img-card__skeleton" aria-hidden="true" />}
         <img
           src={resolvedSrc}
           alt={alt || displayName}
           loading="lazy"
+          decoding="async"
           className="k-media-img-card__img"
           onLoad={(e) => {
             const el = e.currentTarget;
-            if (el.naturalWidth && el.naturalHeight) {
-              setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight });
+            const dims =
+              el.naturalWidth && el.naturalHeight
+                ? { w: el.naturalWidth, h: el.naturalHeight }
+                : effectiveDims;
+            if (dims) {
+              rememberLoadedImage(resolvedSrc, dims);
             }
-            setLoaded(true);
+            setImgState((prev) => {
+              if (
+                prev &&
+                prev.src === resolvedSrc &&
+                prev.loaded &&
+                !prev.failed &&
+                prev.dims?.w === dims?.w &&
+                prev.dims?.h === dims?.h
+              ) {
+                return prev;
+              }
+              return { src: resolvedSrc, loaded: true, failed: false, dims: dims ?? null };
+            });
           }}
           onError={handleError}
         />
       </button>
-      {(alt?.trim() || naturalSize) && (
+      {(alt?.trim() || effectiveDims) && (
         <figcaption className="k-media-img-card__cap">
           {alt?.trim() && <span className="k-media-img-card__alt">{alt.trim()}</span>}
-          {alt?.trim() && naturalSize && <span aria-hidden="true">·</span>}
-          {naturalSize && (
+          {alt?.trim() && effectiveDims && <span aria-hidden="true">·</span>}
+          {effectiveDims && (
             <span className="k-media-img-card__dim">
-              {naturalSize.w} × {naturalSize.h}
+              {effectiveDims.w} × {effectiveDims.h}
             </span>
           )}
         </figcaption>
       )}
     </figure>
   );
-}
+});
 
 export type LocalImageGridItem = {
   src: string;
@@ -287,7 +340,7 @@ export type LocalImageGridItem = {
  * 2+ consecutive images, showing a `+N` overflow badge on tile 3 and opening
  * all images together in the unified gallery lightbox.
  */
-export function LocalImageGrid({
+export const LocalImageGrid = memo(function LocalImageGrid({
   items,
   projectPath,
   onOpenMedia,
@@ -340,7 +393,7 @@ export function LocalImageGrid({
       })}
     </div>
   );
-}
+});
 
 const PLAYBACK_SPEEDS = [1, 1.5, 2] as const;
 
@@ -364,7 +417,7 @@ export type LocalVideoCardProps = {
  * - Detects unsupported codecs (`videoWidth === 0`) and network errors, falling
  *   back cleanly to `MediaFallbackCard` (with Reveal in Finder / Open externally)
  */
-export function LocalVideoCard({
+export const LocalVideoCard = memo(function LocalVideoCard({
   src,
   rawPath,
   title,
@@ -637,7 +690,7 @@ export function LocalVideoCard({
       </figcaption>
     </figure>
   );
-}
+});
 
 export type LocalAudioCardProps = {
   src: string;
@@ -652,7 +705,7 @@ export type LocalAudioCardProps = {
  * compact native `<audio controls preload="metadata">` + metadata bar with
  * duration, file size, Reveal in Finder, and Download.
  */
-export function LocalAudioCard({
+export const LocalAudioCard = memo(function LocalAudioCard({
   src,
   rawPath,
   title,
@@ -755,4 +808,4 @@ export function LocalAudioCard({
       />
     </div>
   );
-}
+});

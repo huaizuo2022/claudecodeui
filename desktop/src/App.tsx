@@ -69,6 +69,53 @@ import type {
 
 const THREAD_HISTORY_PAGE_SIZE = 160;
 
+function areStringSetsEqual(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const v of a) {
+    if (!b.has(v)) return false;
+  }
+  return true;
+}
+
+function areRunningSessionsEqual(a: RunningSessionItem[], b: RunningSessionItem[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i].sessionId !== b[i].sessionId ||
+      a[i].provider !== b[i].provider ||
+      a[i].statusText !== b[i].statusText ||
+      a[i].sessionTitle !== b[i].sessionTitle
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areMessagesShallowEqual(a: NormalizedMessage[], b: NormalizedMessage[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.kind !== y.kind ||
+      x.role !== y.role ||
+      x.content !== y.content ||
+      x.text !== y.text ||
+      x.displayText !== y.displayText ||
+      x.toolResult?.content !== y.toolResult?.content ||
+      x.toolResult?.isError !== y.toolResult?.isError ||
+      x.compact?.phase !== y.compact?.phase ||
+      x.subagent?.status !== y.subagent?.status
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Merges a freshly fetched latest tail page onto already-loaded messages without
  * discarding older pages the user has scrolled up to read.
@@ -490,17 +537,17 @@ export function App() {
       setRecent(recentList);
       setPinned(pinnedList);
       setArchived(archivedList);
-      setRunning(runningList);
+      setRunning((prev) => (areRunningSessionsEqual(prev, runningList) ? prev : runningList));
       if (caps.length > 0) setCapabilities(caps);
       if (botList) setBots(botList);
-      setBusySessionIds(() => {
+      setBusySessionIds((prev) => {
         const next = new Set(runningList.map((r) => r.sessionId));
         const now = Date.now();
         for (const [sid, ts] of optimisticBusyAtRef.current.entries()) {
           if (now - ts < 6000) next.add(sid);
           else optimisticBusyAtRef.current.delete(sid);
         }
-        return next;
+        return areStringSetsEqual(prev, next) ? prev : next;
       });
       if (includeProjects) {
         void refreshProjects();
@@ -543,15 +590,15 @@ export function App() {
       void bridgeApi
         .listRunningSessions()
         .then((list) => {
-          setRunning(list);
-          setBusySessionIds(() => {
+          setRunning((prev) => (areRunningSessionsEqual(prev, list) ? prev : list));
+          setBusySessionIds((prev) => {
             const next = new Set(list.map((r) => r.sessionId));
             const now = Date.now();
             for (const [sid, ts] of optimisticBusyAtRef.current.entries()) {
               if (now - ts < 6000) next.add(sid);
               else optimisticBusyAtRef.current.delete(sid);
             }
-            return next;
+            return areStringSetsEqual(prev, next) ? prev : next;
           });
         })
         .catch(() => {});
@@ -634,7 +681,7 @@ export function App() {
               const merged = mergeLatestHistoryPage(prev, res.messages, res.hasMore, true);
               const serverCount = merged.filter((m) => !m.id.startsWith('local-')).length;
               loadedServerOffsetRef.current = Math.max(serverCount, res.messages.length);
-              return merged;
+              return areMessagesShallowEqual(prev, merged) ? prev : merged;
             });
           })
           .catch(() => {});
