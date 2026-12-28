@@ -4,6 +4,8 @@ import { promises as fsPromises } from 'node:fs';
 
 import chokidar, { type FSWatcher } from 'chokidar';
 
+import { prewarmAntigravityRuntime } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
@@ -505,6 +507,21 @@ export async function initializeSessionsWatcher(): Promise<void> {
       const message = error instanceof Error ? error.message : String(error);
       console.error('Failed to initialize Antigravity summary DB watcher', { homeDir, error: message });
     }
+  }
+
+  // Warm Antigravity's model catalog and default shared ACP worker in the
+  // background so the first UI switch and turn skip ~6-10s of cold startup.
+  if (
+    process.env.ANTIGRAVITY_PREWARM !== 'false'
+    && process.env.NODE_ENV !== 'test'
+    && !process.env.NODE_TEST_CONTEXT
+  ) {
+    void providerRegistry
+      .resolveProvider('antigravity')
+      .models
+      .getSupportedModels()
+      .catch(() => undefined);
+    void prewarmAntigravityRuntime();
   }
 }
 

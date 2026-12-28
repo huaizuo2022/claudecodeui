@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import {
@@ -59,6 +60,8 @@ const readTimeoutFromEnv = (name: string, fallback: number): number => {
 const TOOL_APPROVAL_TIMEOUT_MS = readTimeoutFromEnv('ANTIGRAVITY_TOOL_APPROVAL_TIMEOUT_MS', 0);
 const DEFAULT_IDLE_SESSION_TTL_MS = readTimeoutFromEnv('ANTIGRAVITY_SESSION_IDLE_TTL_MS', 20 * 60_000);
 const MAX_POOLED_SESSIONS = 12;
+const MAX_SHARED_WORKERS = 4;
+const MAX_SESSIONS_PER_SHARED_WORKER = 64;
 const MAX_REMEMBERED_APPROVAL_SESSIONS = 500;
 const SESSION_WILDCARD_APPROVAL = '*';
 
@@ -83,6 +86,7 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
 type AntigravityTurn = {
   key: string;
   client: AntigravityAcpClient | null;
+  sharedWorker: SharedAcpWorker | null;
   providerSessionId: string | null;
   aborted: boolean;
   abortFinished: Promise<void> | null;
@@ -104,6 +108,26 @@ type PooledAcpSession = {
     configOptions?: AcpConfigOption[];
   };
   busy: boolean;
+  lastActiveAt: number;
+  idleTimer: ReturnType<typeof setTimeout> | undefined;
+};
+
+type SharedSessionEntry = {
+  providerSessionId: string;
+  workingDir: string;
+  contextFingerprint: string;
+  sessionInfo: PooledAcpSession['sessionInfo'];
+  lastActiveAt: number;
+};
+
+type SharedAcpWorker = {
+  key: string;
+  client: AntigravityAcpClient;
+  bypassPermissions: boolean;
+  resumeAppDataDir: string | null;
+  initPromise: Promise<void>;
+  sessions: Map<string, SharedSessionEntry>;
+  activeTurns: number;
   lastActiveAt: number;
   idleTimer: ReturnType<typeof setTimeout> | undefined;
 };
@@ -155,6 +179,16 @@ function isRetryableZeroOutputError(error: unknown): boolean {
 
 function supportsPersistentPooling(client: AntigravityAcpClient): boolean {
   return typeof client.setHandlers === 'function' && typeof client.isClosed === 'function';
+}
+
+function supportsMultiplexedSharing(client: AntigravityAcpClient): boolean {
+  return typeof client.registerSessionHandlers === 'function'
+    && typeof client.addCloseListener === 'function'
+    && typeof client.isClosed === 'function';
+}
+
+function buildSharedWorkerKey(bypassPermissions: boolean, resumeAppDataDir: string | null): string {
+  return `${bypassPermissions ? 'bypass' : 'interactive'}:${resumeAppDataDir ?? 'cli'}`;
 }
 
 function waitForTurnDelay(turn: AntigravityTurn, delayMs: number): Promise<boolean> {
@@ -375,12 +409,182 @@ const defaultDependencies: AntigravityRuntimeDependencies = {
 export function createAntigravityRuntime(
   dependencyOverrides: Partial<AntigravityRuntimeDependencies> = {},
 ): IProviderRuntime {
+  return createAntigravityRuntimeInternal(dependencyOverrides).runtime;
+}
+
+function createAntigravityRuntimeInternal(
+  dependencyOverrides: Partial<AntigravityRuntimeDependencies> = {},
+): {
+  runtime: IProviderRuntime;
+  prewarm: () => Promise<void>;
+} {
   const dependencies = { ...defaultDependencies, ...dependencyOverrides };
   const idleSessionTtlMs = dependencies.idleSessionTtlMs ?? DEFAULT_IDLE_SESSION_TTL_MS;
   const notFoundRetryDelaysMs = dependencies.notFoundRetryDelaysMs ?? DEFAULT_NOT_FOUND_RETRY_DELAYS_MS;
   const notFoundMaxRetriesPerTurn = dependencies.notFoundMaxRetriesPerTurn ?? DEFAULT_NOT_FOUND_MAX_RETRIES_PER_TURN;
   const poisonRetryBackoffMs = dependencies.poisonRetryBackoffMs ?? DEFAULT_POISON_RETRY_BACKOFF_MS;
   const sessionPool = new Map<string, PooledAcpSession>();
+  const sharedWorkers = new Map<string, SharedAcpWorker>();
+
+  const scheduleSharedWorkerIdleEviction = (worker: SharedAcpWorker): void => {
+    clearTimeout(worker.idleTimer);
+    if (worker.activeTurns > 0) {
+      return;
+    }
+    if (worker.client.isClosed() || idleSessionTtlMs <= 0) {
+      void evictSharedWorker(worker.key, worker.client);
+      return;
+    }
+    worker.lastActiveAt = Date.now();
+    worker.idleTimer = setTimeout(() => {
+      if (worker.activeTurns === 0 && sharedWorkers.get(worker.key) === worker) {
+        void evictSharedWorker(worker.key, worker.client);
+      }
+    }, idleSessionTtlMs);
+    worker.idleTimer.unref?.();
+  };
+
+  const evictSharedWorker = async (key: string, expectedClient?: AntigravityAcpClient): Promise<void> => {
+    const worker = sharedWorkers.get(key);
+    if (!worker) {
+      return;
+    }
+    if (expectedClient && worker.client !== expectedClient) {
+      return;
+    }
+    clearTimeout(worker.idleTimer);
+    sharedWorkers.delete(key);
+    allPooledClients.delete(worker.client);
+    worker.sessions.clear();
+    await worker.client.close();
+  };
+
+  const evictOldestIdleSharedWorkerIfFull = async (): Promise<void> => {
+    if (sharedWorkers.size < MAX_SHARED_WORKERS) {
+      return;
+    }
+    let oldestIdle: SharedAcpWorker | null = null;
+    for (const worker of sharedWorkers.values()) {
+      if (worker.activeTurns > 0) {
+        continue;
+      }
+      if (!oldestIdle || worker.lastActiveAt < oldestIdle.lastActiveAt) {
+        oldestIdle = worker;
+      }
+    }
+    if (oldestIdle) {
+      await evictSharedWorker(oldestIdle.key, oldestIdle.client);
+    }
+  };
+
+  const recordSharedSession = (worker: SharedAcpWorker, key: string, entry: SharedSessionEntry): void => {
+    worker.sessions.delete(key);
+    worker.sessions.set(key, entry);
+    if (worker.sessions.size > MAX_SESSIONS_PER_SHARED_WORKER) {
+      const oldestKey = worker.sessions.keys().next().value;
+      if (oldestKey !== undefined) {
+        worker.sessions.delete(oldestKey);
+      }
+    }
+  };
+
+  const acquireSharedWorker = async (
+    bypassPermissions: boolean,
+    resumeAppDataDir: string | null,
+    extraArgs: string[],
+    initialCwd: string,
+    fallbackHandlers?: {
+      onSessionUpdate?: (sessionId: string | null, update: AnyRecord) => void;
+      onPermissionRequest?: (
+        params: AcpPermissionRequestParams,
+      ) => Promise<{ outcome: { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' } }>;
+      onClose?: (error: Error) => void;
+    },
+  ): Promise<{ worker: SharedAcpWorker | null; fallbackClient: AntigravityAcpClient | null }> => {
+    if (idleSessionTtlMs <= 0) {
+      return { worker: null, fallbackClient: null };
+    }
+
+    const workerKey = buildSharedWorkerKey(bypassPermissions, resumeAppDataDir);
+    const existing = sharedWorkers.get(workerKey);
+    if (existing && !existing.client.isClosed()) {
+      clearTimeout(existing.idleTimer);
+      try {
+        await existing.initPromise;
+      } catch {
+        // Initialization failed; fall through to create a fresh worker.
+      }
+      if (sharedWorkers.get(workerKey) === existing && !existing.client.isClosed()) {
+        return { worker: existing, fallbackClient: null };
+      }
+    } else if (existing) {
+      await evictSharedWorker(workerKey, existing.client);
+    }
+
+    if (sharedWorkers.size >= MAX_SHARED_WORKERS) {
+      await evictOldestIdleSharedWorkerIfFull();
+      const createdWhileEvicting = sharedWorkers.get(workerKey);
+      if (createdWhileEvicting && !createdWhileEvicting.client.isClosed()) {
+        clearTimeout(createdWhileEvicting.idleTimer);
+        try {
+          await createdWhileEvicting.initPromise;
+        } catch {
+          // Fall through to spawn a fresh worker if the concurrent init failed.
+        }
+        if (sharedWorkers.get(workerKey) === createdWhileEvicting && !createdWhileEvicting.client.isClosed()) {
+          return { worker: createdWhileEvicting, fallbackClient: null };
+        }
+      }
+    }
+    installExitHook();
+
+    const client = dependencies.createClient({
+      cwd: initialCwd,
+      extraArgs,
+      ...(fallbackHandlers ?? {}),
+    });
+
+    if (!supportsMultiplexedSharing(client)) {
+      return { worker: null, fallbackClient: client };
+    }
+
+    // Shared workers route every session's updates and permission requests via
+    // `registerSessionHandlers`, so clear any one-turn fallback callbacks.
+    client.setHandlers?.({});
+
+    const worker: SharedAcpWorker = {
+      key: workerKey,
+      client,
+      bypassPermissions,
+      resumeAppDataDir,
+      initPromise: Promise.resolve(),
+      sessions: new Map(),
+      activeTurns: 0,
+      lastActiveAt: Date.now(),
+      idleTimer: undefined,
+    };
+
+    sharedWorkers.set(workerKey, worker);
+    allPooledClients.add(client);
+    client.addCloseListener(() => {
+      if (sharedWorkers.get(workerKey) === worker) {
+        clearTimeout(worker.idleTimer);
+        sharedWorkers.delete(workerKey);
+        allPooledClients.delete(client);
+        worker.sessions.clear();
+      }
+    });
+
+    worker.initPromise = client.initialize()
+      .then(() => undefined)
+      .catch(async (error) => {
+        await evictSharedWorker(workerKey, client);
+        throw error;
+      });
+
+    await worker.initPromise;
+    return { worker, fallbackClient: null };
+  };
 
   const evictPooledEntry = async (key: string, expectedClient?: AntigravityAcpClient): Promise<void> => {
     const entry = sessionPool.get(key);
@@ -693,6 +897,7 @@ export function createAntigravityRuntime(
     const turn: AntigravityTurn = {
       key: turnKey,
       client: null,
+      sharedWorker: null,
       providerSessionId: resumeSessionId,
       aborted: false,
       abortFinished: null,
@@ -718,7 +923,38 @@ export function createAntigravityRuntime(
     let notFoundTotalRetries = 0;
     let poisonRetries = 0;
     const poolRef: { current: PooledAcpSession | null } = { current: null };
+    const sharedWorkerRef: { current: SharedAcpWorker | null } = { current: null };
+    let unregisterSessionHandlers: (() => void) | null = null;
+    let unregisterCloseListener: (() => void) | null = null;
     let shouldCloseClientOnFinish = false;
+
+    const detachSharedTurnHandlers = () => {
+      unregisterSessionHandlers?.();
+      unregisterSessionHandlers = null;
+      unregisterCloseListener?.();
+      unregisterCloseListener = null;
+    };
+
+    const releaseSharedTurn = (options: { evictWorker?: boolean; dropSessionCache?: boolean } = {}) => {
+      detachSharedTurnHandlers();
+      const worker = sharedWorkerRef.current;
+      if (!worker) {
+        return;
+      }
+      sharedWorkerRef.current = null;
+      if (turn.sharedWorker === worker) {
+        turn.sharedWorker = null;
+      }
+      worker.activeTurns = Math.max(0, worker.activeTurns - 1);
+      if (options.dropSessionCache) {
+        worker.sessions.delete(turn.key);
+      }
+      if (options.evictWorker && (worker.client.isClosed() || worker.activeTurns === 0)) {
+        void evictSharedWorker(worker.key, worker.client);
+      } else {
+        scheduleSharedWorkerIdleEviction(worker);
+      }
+    };
 
     const cancelPendingTurnPrompts = (reason: string) => {
       for (const promptId of Array.from(turnPromptIds)) {
@@ -732,6 +968,144 @@ export function createAntigravityRuntime(
       sessionInfo: PooledAcpSession['sessionInfo'];
       reused: boolean;
     }> => {
+      const sessionOpenOpts = {
+        ...(mcpServers.length > 0 ? { mcpServers } : {}),
+        ...(systemPromptAppend ? { systemPromptAppend } : {}),
+      };
+      const hasSessionOpenOpts = mcpServers.length > 0 || Boolean(systemPromptAppend);
+      const effectiveResumeId = turn.providerSessionId ?? resumeSessionId;
+
+      // Fast path: reuse or create a shared multiplexed `agy acp` worker keyed
+      // by process-level flags (`bypassPermissions`, `resumeAppDataDir`) so new
+      // sessions skip the multi-second subprocess + MCP cold start.
+      let fallbackClient: AntigravityAcpClient | null = null;
+      if (!sessionPool.has(turn.key) && idleSessionTtlMs > 0) {
+        const acquired = await acquireSharedWorker(
+          bypassPermissions,
+          resumeAppDataDir,
+          extraArgs,
+          workingDir,
+          {
+            onSessionUpdate: handleSessionUpdate,
+            onPermissionRequest: handlePermissionRequest,
+            onClose: () => cancelPendingTurnPrompts('transport_closed'),
+          },
+        );
+        fallbackClient = acquired.fallbackClient;
+
+        if (acquired.worker) {
+          const worker = acquired.worker;
+          worker.activeTurns += 1;
+          clearTimeout(worker.idleTimer);
+          sharedWorkerRef.current = worker;
+          turn.sharedWorker = worker;
+          turn.client = worker.client;
+          unregisterCloseListener = worker.client.addCloseListener(() => {
+            cancelPendingTurnPrompts('transport_closed');
+          });
+
+          try {
+            const cachedSession = worker.sessions.get(turn.key);
+            if (
+              cachedSession
+              && cachedSession.workingDir === workingDir
+              && cachedSession.contextFingerprint === contextFingerprint
+              && (!effectiveResumeId || cachedSession.providerSessionId === effectiveResumeId)
+            ) {
+              cachedSession.lastActiveAt = Date.now();
+              turn.providerSessionId = cachedSession.providerSessionId;
+              unregisterSessionHandlers = worker.client.registerSessionHandlers(cachedSession.providerSessionId, {
+                onSessionUpdate: handleSessionUpdate,
+                onPermissionRequest: handlePermissionRequest,
+              });
+              return {
+                client: worker.client,
+                activeProviderSessionId: cachedSession.providerSessionId,
+                sessionInfo: cachedSession.sessionInfo,
+                reused: true,
+              };
+            }
+
+            let sessionInfo: PooledAcpSession['sessionInfo'] | undefined;
+            if (effectiveResumeId) {
+              isLoadingHistory = true;
+              unregisterSessionHandlers = worker.client.registerSessionHandlers(effectiveResumeId, {
+                onSessionUpdate: handleSessionUpdate,
+                onPermissionRequest: handlePermissionRequest,
+              });
+              try {
+                sessionInfo = hasSessionOpenOpts
+                  ? await worker.client.loadSession(effectiveResumeId, workingDir, sessionOpenOpts)
+                  : await worker.client.loadSession(effectiveResumeId, workingDir);
+              } catch (loadError) {
+                const loadMsg = loadError instanceof Error ? loadError.message : String(loadError);
+                if (appSessionId && effectiveResumeId === appSessionId && /session not found/i.test(loadMsg)) {
+                  console.warn(`[Antigravity] Dangling session ${effectiveResumeId} not found in ACP; creating fresh session.`);
+                  unregisterSessionHandlers?.();
+                  unregisterSessionHandlers = null;
+                } else {
+                  throw loadError;
+                }
+              } finally {
+                isLoadingHistory = false;
+              }
+            }
+
+            if (!sessionInfo) {
+              sessionInfo = hasSessionOpenOpts
+                ? await worker.client.newSession(workingDir, sessionOpenOpts)
+                : await worker.client.newSession(workingDir);
+              turn.providerSessionId = sessionInfo.sessionId;
+              if (!appSessionId && turn.key !== sessionInfo.sessionId) {
+                activeTurns.delete(turn.key);
+                turn.key = sessionInfo.sessionId;
+                activeTurns.set(turn.key, turn);
+              }
+              writer.setSessionId?.(sessionInfo.sessionId);
+              writer.send(createNormalizedMessage({
+                kind: 'session_created',
+                newSessionId: sessionInfo.sessionId,
+                sessionId: sessionInfo.sessionId,
+                provider: PROVIDER,
+              }));
+            }
+
+            const activeProviderSessionId = turn.providerSessionId ?? sessionInfo.sessionId;
+            turn.providerSessionId = activeProviderSessionId;
+
+            if (!unregisterSessionHandlers) {
+              unregisterSessionHandlers = worker.client.registerSessionHandlers(activeProviderSessionId, {
+                onSessionUpdate: handleSessionUpdate,
+                onPermissionRequest: handlePermissionRequest,
+              });
+            }
+
+            recordSharedSession(worker, turn.key, {
+              providerSessionId: activeProviderSessionId,
+              workingDir,
+              contextFingerprint,
+              sessionInfo,
+              lastActiveAt: Date.now(),
+            });
+
+            return {
+              client: worker.client,
+              activeProviderSessionId,
+              sessionInfo,
+              reused: false,
+            };
+          } catch (error) {
+            releaseSharedTurn({ evictWorker: worker.client.isClosed(), dropSessionCache: true });
+            if (turn.client === worker.client) {
+              turn.client = null;
+            }
+            throw error;
+          }
+        }
+      }
+
+      // Compatibility path: single-session pool (or ephemeral client) when the
+      // injected client does not support per-session multiplexing or pooling is disabled.
       const existing = sessionPool.get(turn.key);
       if (
         existing
@@ -767,25 +1141,26 @@ export function createAntigravityRuntime(
       }
       await evictOldestIdleSessionIfFull();
 
-      const client = dependencies.createClient({
+      const client = fallbackClient ?? dependencies.createClient({
         cwd: workingDir,
         extraArgs,
         onSessionUpdate: handleSessionUpdate,
         onPermissionRequest: handlePermissionRequest,
         onClose: () => cancelPendingTurnPrompts('transport_closed'),
       });
+      if (fallbackClient && typeof fallbackClient.setHandlers === 'function') {
+        fallbackClient.setHandlers({
+          onSessionUpdate: handleSessionUpdate,
+          onPermissionRequest: handlePermissionRequest,
+          onClose: () => cancelPendingTurnPrompts('transport_closed'),
+        });
+      }
       turn.client = client;
 
       try {
         await client.initialize();
 
-        const sessionOpenOpts = {
-          ...(mcpServers.length > 0 ? { mcpServers } : {}),
-          ...(systemPromptAppend ? { systemPromptAppend } : {}),
-        };
-        const hasSessionOpenOpts = mcpServers.length > 0 || Boolean(systemPromptAppend);
         let sessionInfo: PooledAcpSession['sessionInfo'] | undefined;
-        const effectiveResumeId = turn.providerSessionId ?? resumeSessionId;
         if (effectiveResumeId) {
           isLoadingHistory = true;
           try {
@@ -938,7 +1313,13 @@ export function createAntigravityRuntime(
         try {
           if (!prepared || (prepared.client.isClosed?.() ?? false)) {
             prepared = await spawnAndPrepareClient();
+            if (turn.aborted) {
+              throw new Error('Antigravity turn aborted before prompt.');
+            }
             await syncSessionConfig(prepared.client, prepared.activeProviderSessionId, prepared.sessionInfo);
+          }
+          if (turn.aborted) {
+            throw new Error('Antigravity turn aborted before prompt.');
           }
           result = await prepared.client.prompt(prepared.activeProviderSessionId, nextPromptBlocks);
           break;
@@ -979,7 +1360,9 @@ export function createAntigravityRuntime(
               `[Antigravity] Zero-output ACP failure on session ${turnSessionId()}, evicting process and retrying (${poisonRetries}/${poisonRetryBackoffMs.length}) in ${delayMs}ms:`,
               attemptError instanceof Error ? attemptError.message : String(attemptError),
             );
-            if (poolRef.current) {
+            if (sharedWorkerRef.current) {
+              releaseSharedTurn({ evictWorker: true, dropSessionCache: true });
+            } else if (poolRef.current) {
               await evictPooledEntry(poolRef.current.key, poolRef.current.client);
               poolRef.current = null;
             } else if (turn.client) {
@@ -1075,7 +1458,13 @@ export function createAntigravityRuntime(
 
       const clientToFinish = turn.client;
       const pooledEntry = poolRef.current;
-      if (pooledEntry && !shouldCloseClientOnFinish && !turn.aborted && clientToFinish && !(clientToFinish.isClosed?.() ?? false)) {
+      if (sharedWorkerRef.current) {
+        const transportDead = Boolean(clientToFinish?.isClosed?.());
+        releaseSharedTurn({
+          evictWorker: transportDead,
+          dropSessionCache: shouldCloseClientOnFinish || turn.aborted || transportDead,
+        });
+      } else if (pooledEntry && !shouldCloseClientOnFinish && !turn.aborted && clientToFinish && !(clientToFinish.isClosed?.() ?? false)) {
         releasePooledEntry(pooledEntry);
       } else if (pooledEntry) {
         await evictPooledEntry(pooledEntry.key, pooledEntry.client);
@@ -1108,6 +1497,14 @@ export function createAntigravityRuntime(
       if (turn.providerSessionId && turn.client) {
         turn.client.cancelSession(turn.providerSessionId);
       }
+
+      // On a shared multiplexed worker, `session/cancel` stops only this
+      // session without disrupting concurrent turns running on the same process.
+      if (turn.sharedWorker) {
+        turn.sharedWorker.sessions.delete(turn.key);
+        return;
+      }
+
       await evictPooledEntry(turn.key);
       if (turn.client) {
         await turn.client.close();
@@ -1142,30 +1539,73 @@ export function createAntigravityRuntime(
     return turn.setPermissionMode(permissionMode);
   };
 
+  const prewarm = async (): Promise<void> => {
+    if (idleSessionTtlMs <= 0) {
+      return;
+    }
+    try {
+      const { worker, fallbackClient } = await acquireSharedWorker(
+        true,
+        null,
+        ['--dangerously-skip-permissions'],
+        os.homedir(),
+      );
+      if (worker) {
+        scheduleSharedWorkerIdleEviction(worker);
+      } else if (fallbackClient) {
+        await fallbackClient.close();
+      }
+    } catch {
+      // Best-effort prewarm: ignore if `agy` is unavailable or unauthenticated.
+    }
+  };
+
   return {
-    run,
-    abort,
-    steer,
-    setPermissionMode,
-    permissions: {
-      resolve(requestId: string, decision: ProviderPermissionDecision): void {
-        pendingPrompts.get(requestId)?.answer(decision);
-      },
-      listPending(sessionId: string) {
-        return Array.from(pendingPrompts.values())
-          .filter((prompt) => prompt.sessionId === sessionId)
-          .map((prompt) => ({
-            requestId: prompt.requestId,
-            toolName: prompt.toolName,
-            input: prompt.input,
-            context: prompt.context,
-            sessionId,
-            receivedAt: prompt.receivedAt,
-          }));
+    prewarm,
+    runtime: {
+      run,
+      abort,
+      steer,
+      setPermissionMode,
+      permissions: {
+        resolve(requestId: string, decision: ProviderPermissionDecision): void {
+          pendingPrompts.get(requestId)?.answer(decision);
+        },
+        listPending(sessionId: string) {
+          return Array.from(pendingPrompts.values())
+            .filter((prompt) => prompt.sessionId === sessionId)
+            .map((prompt) => ({
+              requestId: prompt.requestId,
+              toolName: prompt.toolName,
+              input: prompt.input,
+              context: prompt.context,
+              sessionId,
+              receivedAt: prompt.receivedAt,
+            }));
+        },
       },
     },
   };
 }
 
+const defaultAntigravityRuntimeController = createAntigravityRuntimeInternal();
+
 /** Used by `AntigravityProvider` to execute live `agy acp` sessions. */
-export const antigravityRuntime: IProviderRuntime = createAntigravityRuntime();
+export const antigravityRuntime: IProviderRuntime = defaultAntigravityRuntimeController.runtime;
+
+/**
+ * Warms the default shared `agy acp` worker in the background so the first
+ * Antigravity turn skips subprocess spawn + handshake overhead.
+ *
+ * Used by `sessions-watcher.service.ts` on server startup.
+ */
+export function prewarmAntigravityRuntime(): Promise<void> {
+  if (
+    process.env.ANTIGRAVITY_PREWARM === 'false'
+    || process.env.NODE_ENV === 'test'
+    || Boolean(process.env.NODE_TEST_CONTEXT)
+  ) {
+    return Promise.resolve();
+  }
+  return defaultAntigravityRuntimeController.prewarm();
+}

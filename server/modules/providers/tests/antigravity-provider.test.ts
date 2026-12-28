@@ -1025,3 +1025,197 @@ test('AntigravityForkProvider invokes ACP session/fork with app-data-dir and ret
   assert.match(forked.jsonlPath, /forked-agy-999\/\.system_generated\/logs\/transcript_full\.jsonl$/);
   assert.equal(closed, true);
 });
+
+test('createAntigravityRuntime multiplexes concurrent sessions on one shared ACP worker and isolates abort', async () => {
+  const sessions = new AntigravitySessionsProvider();
+  let spawnCount = 0;
+  let initializeCount = 0;
+  let newSessionCount = 0;
+  let loadSessionCount = 0;
+  let closeCount = 0;
+  const cancelledIds: string[] = [];
+
+  type FakeSessionHandler = {
+    onSessionUpdate?: (sessionId: string | null, update: AnyRecord) => void;
+    onPermissionRequest?: AntigravityAcpClientOptions['onPermissionRequest'];
+  };
+
+  const sessionResolvers = new Map<string, () => void>();
+  const runtime = createAntigravityRuntime({
+    idleSessionTtlMs: 60_000,
+    createClient: () => {
+      spawnCount += 1;
+      let closed = false;
+      const handlersBySession = new Map<string, FakeSessionHandler>();
+      const closeListeners = new Set<(error: Error) => void>();
+
+      return {
+        isClosed: () => closed,
+        setHandlers() {},
+        registerSessionHandlers(sessionId: string, handlers: FakeSessionHandler) {
+          handlersBySession.set(sessionId, handlers);
+          return () => {
+            if (handlersBySession.get(sessionId) === handlers) {
+              handlersBySession.delete(sessionId);
+            }
+          };
+        },
+        addCloseListener(listener: (error: Error) => void) {
+          closeListeners.add(listener);
+          return () => {
+            closeListeners.delete(listener);
+          };
+        },
+        async initialize() {
+          initializeCount += 1;
+          // Small delay so concurrent callers test single-flight worker init.
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return { protocolVersion: 1 };
+        },
+        async newSession(cwd: string) {
+          newSessionCount += 1;
+          return { sessionId: `shared-sess-${newSessionCount}-${path.basename(cwd)}`, configOptions: [] };
+        },
+        async loadSession(sessionId: string) {
+          loadSessionCount += 1;
+          return { sessionId, configOptions: [] };
+        },
+        async setConfigOption() {
+          return [];
+        },
+        async prompt(sessionId: string, blocks: AcpPromptContentBlock[]) {
+          const text = blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
+          if (text === 'WAIT_AND_CANCEL') {
+            await new Promise<void>((resolve) => {
+              sessionResolvers.set(sessionId, resolve);
+            });
+            return { stopReason: 'cancelled' };
+          }
+          handlersBySession.get(sessionId)?.onSessionUpdate?.(sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: `Echo:${text}` },
+          });
+          return { stopReason: 'end_turn' };
+        },
+        cancelSession(sessionId: string) {
+          cancelledIds.push(sessionId);
+          sessionResolvers.get(sessionId)?.();
+          sessionResolvers.delete(sessionId);
+        },
+        async close() {
+          if (!closed) {
+            closed = true;
+            closeCount += 1;
+            for (const listener of Array.from(closeListeners)) {
+              listener(new Error('closed'));
+            }
+            closeListeners.clear();
+          }
+        },
+      } as unknown as AntigravityAcpClient;
+    },
+  });
+
+  const makeContext = (providerIdRef: { current: string | null }): ProviderRuntimeContext => ({
+    resolveProviderSessionId: () => providerIdRef.current,
+    resolveResumeModel: async () => undefined,
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'gemini-4-neon' }),
+    normalizeMessage: (raw, sessionId) => sessions.normalizeMessage(raw, sessionId),
+    isProviderInstalled: async () => true,
+  });
+
+  const deltasA: string[] = [];
+  const deltasB: string[] = [];
+  const providerIdA = { current: null as string | null };
+  const providerIdB = { current: null as string | null };
+
+  // Two distinct sessions in different workspaces run concurrently on ONE shared ACP process.
+  await Promise.all([
+    runtime.run(
+      'ALPHA',
+      { sessionId: 'app-shared-a', cwd: '/tmp/ws-a', permissionMode: 'bypassPermissions' },
+      {
+        send(payload) {
+          const msg = payload as NormalizedMessage;
+          if (msg.kind === 'stream_delta' && msg.content) deltasA.push(msg.content);
+        },
+        setSessionId(id) {
+          providerIdA.current = id;
+        },
+      },
+      makeContext(providerIdA),
+    ),
+    runtime.run(
+      'BETA',
+      { sessionId: 'app-shared-b', cwd: '/tmp/ws-b', permissionMode: 'bypassPermissions' },
+      {
+        send(payload) {
+          const msg = payload as NormalizedMessage;
+          if (msg.kind === 'stream_delta' && msg.content) deltasB.push(msg.content);
+        },
+        setSessionId(id) {
+          providerIdB.current = id;
+        },
+      },
+      makeContext(providerIdB),
+    ),
+  ]);
+
+  assert.equal(spawnCount, 1);
+  assert.equal(initializeCount, 1);
+  assert.equal(newSessionCount, 2);
+  assert.equal(loadSessionCount, 0);
+  assert.equal(closeCount, 0);
+  assert.deepEqual(deltasA, ['Echo:ALPHA']);
+  assert.deepEqual(deltasB, ['Echo:BETA']);
+
+  // Second turn on session A reuses its cached session entry without calling loadSession/newSession.
+  deltasA.length = 0;
+  await runtime.run(
+    'ALPHA-2',
+    { sessionId: 'app-shared-a', cwd: '/tmp/ws-a', permissionMode: 'bypassPermissions' },
+    {
+      send(payload) {
+        const msg = payload as NormalizedMessage;
+        if (msg.kind === 'stream_delta' && msg.content) deltasA.push(msg.content);
+      },
+    },
+    makeContext(providerIdA),
+  );
+  assert.equal(spawnCount, 1);
+  assert.equal(newSessionCount, 2);
+  assert.equal(loadSessionCount, 0);
+  assert.deepEqual(deltasA, ['Echo:ALPHA-2']);
+
+  // Aborting session A sends session/cancel without killing the shared process or affecting session B.
+  const waitingTurnA = runtime.run(
+    'WAIT_AND_CANCEL',
+    { sessionId: 'app-shared-a', cwd: '/tmp/ws-a', permissionMode: 'bypassPermissions' },
+    { send() {} },
+    makeContext(providerIdA),
+  );
+  // Wait briefly until session A enters prompt().
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  const aborted = await runtime.abort('app-shared-a');
+  await waitingTurnA;
+  assert.equal(aborted, true);
+  assert.deepEqual(cancelledIds, [providerIdA.current]);
+  assert.equal(closeCount, 0);
+
+  // Session B still runs cleanly on the exact same shared worker.
+  deltasB.length = 0;
+  await runtime.run(
+    'BETA-2',
+    { sessionId: 'app-shared-b', cwd: '/tmp/ws-b', permissionMode: 'bypassPermissions' },
+    {
+      send(payload) {
+        const msg = payload as NormalizedMessage;
+        if (msg.kind === 'stream_delta' && msg.content) deltasB.push(msg.content);
+      },
+    },
+    makeContext(providerIdB),
+  );
+  assert.equal(spawnCount, 1);
+  assert.equal(closeCount, 0);
+  assert.deepEqual(deltasB, ['Echo:BETA-2']);
+});

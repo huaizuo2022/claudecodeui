@@ -569,9 +569,12 @@ export const bridgeApi = {
     return res.data?.providers ?? [];
   },
 
-  async getProviderModels(provider: ProviderId): Promise<ProviderModelOption[]> {
+  async getProviderModels(
+    provider: ProviderId,
+    options?: { refresh?: boolean },
+  ): Promise<ProviderModelOption[]> {
     const path = `/api/providers/${encodeURIComponent(provider)}/models`;
-    const refresh = provider === 'antigravity';
+    const refresh = Boolean(options?.refresh);
     const res = await apiFetch<
       ApiEnvelope<{ models?: { OPTIONS?: ProviderModelOption[] } | ProviderModelOption[] }>
     >(refresh ? `${path}/refresh` : path, { method: refresh ? 'POST' : 'GET' });

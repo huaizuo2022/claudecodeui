@@ -108,11 +108,20 @@ type PendingRpcRequest = {
   timer?: ReturnType<typeof setTimeout>;
 };
 
-export type AntigravityAcpClientHandlers = {
+/**
+ * Per-session callbacks registered on a shared multiplexed `AntigravityAcpClient`.
+ *
+ * Used by `antigravity-runtime.provider.ts` so multiple concurrent sessions can
+ * share a single warm `agy acp` subprocess without cross-talk.
+ */
+export type AntigravityAcpSessionHandlers = {
   onSessionUpdate?: (sessionId: string | null, update: AnyRecord) => void;
   onPermissionRequest?: (
     params: AcpPermissionRequestParams,
   ) => Promise<{ outcome: { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' } }>;
+};
+
+export type AntigravityAcpClientHandlers = AntigravityAcpSessionHandlers & {
   onStderr?: (text: string) => void;
   onClose?: (error: Error) => void;
 };
@@ -148,6 +157,8 @@ export class AntigravityAcpClient {
   private onPermissionRequest?: AntigravityAcpClientOptions['onPermissionRequest'];
   private onStderr?: (text: string) => void;
   private onClose?: (error: Error) => void;
+  private readonly sessionHandlers = new Map<string, AntigravityAcpSessionHandlers>();
+  private readonly closeListeners = new Set<(error: Error) => void>();
 
   constructor(options: AntigravityAcpClientOptions) {
     this.onSessionUpdate = options.onSessionUpdate;
@@ -204,6 +215,34 @@ export class AntigravityAcpClient {
     this.onPermissionRequest = handlers.onPermissionRequest;
     this.onStderr = handlers.onStderr;
     this.onClose = handlers.onClose;
+  }
+
+  /**
+   * Registers callbacks scoped to a single ACP `sessionId` on a shared process.
+   * Returns a disposer that removes only this registration.
+   */
+  registerSessionHandlers(sessionId: string, handlers: AntigravityAcpSessionHandlers): () => void {
+    this.sessionHandlers.set(sessionId, handlers);
+    return () => {
+      if (this.sessionHandlers.get(sessionId) === handlers) {
+        this.sessionHandlers.delete(sessionId);
+      }
+    };
+  }
+
+  /**
+   * Subscribes to unexpected transport close events on a shared process.
+   * Returns an unsubscribe callback.
+   */
+  addCloseListener(listener: (error: Error) => void): () => void {
+    if (this.closed) {
+      listener(this.closeError ?? new Error('Antigravity ACP client closed.'));
+      return () => {};
+    }
+    this.closeListeners.add(listener);
+    return () => {
+      this.closeListeners.delete(listener);
+    };
   }
 
   /** Performs the ACP v1 `initialize` handshake. */
@@ -348,6 +387,8 @@ export class AntigravityAcpClient {
     this.closed = true;
     this.closeError ??= new Error('Antigravity ACP client closed.');
     this.rejectAllPending(this.closeError);
+    this.sessionHandlers.clear();
+    this.closeListeners.clear();
 
     try {
       this.lineReader?.close();
@@ -478,7 +519,12 @@ export class AntigravityAcpClient {
       const sessionId = readOptionalString(params?.sessionId) ?? null;
       const update = readObjectRecord(params?.update);
       if (update) {
-        this.onSessionUpdate?.(sessionId, update);
+        const scopedHandler = sessionId ? this.sessionHandlers.get(sessionId)?.onSessionUpdate : undefined;
+        if (scopedHandler) {
+          scopedHandler(sessionId, update);
+        } else {
+          this.onSessionUpdate?.(sessionId, update);
+        }
       }
     }
   }
@@ -486,7 +532,11 @@ export class AntigravityAcpClient {
   private async handleServerRequest(id: JsonRpcId, method: string, params: unknown): Promise<void> {
     if (method === 'session/request_permission') {
       const requestParams = (readObjectRecord(params) ?? {}) as AcpPermissionRequestParams;
-      if (!this.onPermissionRequest) {
+      const sessionId = readOptionalString(requestParams.sessionId);
+      const permissionHandler = (sessionId
+        ? this.sessionHandlers.get(sessionId)?.onPermissionRequest
+        : undefined) ?? this.onPermissionRequest;
+      if (!permissionHandler) {
         this.writeMessage({
           jsonrpc: '2.0',
           id,
@@ -496,7 +546,7 @@ export class AntigravityAcpClient {
       }
 
       try {
-        const response = await this.onPermissionRequest(requestParams);
+        const response = await permissionHandler(requestParams);
         this.writeMessage({ jsonrpc: '2.0', id, result: response });
       } catch (error) {
         this.writeMessage({
@@ -528,7 +578,17 @@ export class AntigravityAcpClient {
     this.closed = true;
     this.closeError = error;
     this.rejectAllPending(error);
+    this.sessionHandlers.clear();
     this.onClose?.(error);
+    const listeners = Array.from(this.closeListeners);
+    this.closeListeners.clear();
+    for (const listener of listeners) {
+      try {
+        listener(error);
+      } catch {
+        // Ignore listener errors during transport shutdown.
+      }
+    }
   }
 
   private rejectAllPending(error: Error): void {

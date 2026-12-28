@@ -579,14 +579,19 @@ export function App() {
 
   // Opening the picker while a provider is loading should share that request.
   const loadingModels = useRef(new Set<ProviderId>());
-  const loadModels = useCallback(async (provider: ProviderId) => {
+  const loadModels = useCallback(async (
+    provider: ProviderId,
+    options?: { refresh?: boolean; silent?: boolean },
+  ) => {
     if (loadingModels.current.has(provider)) return;
     loadingModels.current.add(provider);
     try {
-      const options = await bridgeApi.getProviderModels(provider);
-      setModelsByProvider((prev) => ({ ...prev, [provider]: options }));
+      const list = await bridgeApi.getProviderModels(provider, { refresh: options?.refresh });
+      setModelsByProvider((prev) => ({ ...prev, [provider]: list }));
     } catch {
-      if (provider === 'antigravity') notify('Antigravity 模型加载失败，请重新打开模型菜单重试');
+      if (provider === 'antigravity' && !options?.silent) {
+        notify('Antigravity 模型加载失败，请重新打开模型菜单重试');
+      }
     } finally {
       loadingModels.current.delete(provider);
     }
@@ -597,9 +602,13 @@ export function App() {
     if (!hasModels) void loadModels(activeProvider);
   }, [activeProvider, hasModels, loadModels]);
 
+  // Use the backend's 5-minute model cache on menu open instead of forcing a
+  // ~6s `agy models` subprocess on every click; stale entries refresh silently.
   const refreshGatewayModels = useCallback(() => {
-    if (activeProvider === 'antigravity') void loadModels(activeProvider);
-  }, [activeProvider, loadModels]);
+    if (activeProvider === 'antigravity') {
+      void loadModels(activeProvider, { silent: Boolean(modelsByProvider.antigravity?.length) });
+    }
+  }, [activeProvider, loadModels, modelsByProvider.antigravity?.length]);
 
   // Connect WebSocket once, and re-subscribe + catch up on every reconnect.
   useEffect(() => {
