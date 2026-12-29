@@ -570,75 +570,33 @@ function ChatInterface({
     const unsubSound = desktopBridge.onSoundModeChanged?.((mode) => {
       desktopSoundModeRef.current = mode;
     });
-    const unsubApproval = desktopBridge.onApprovalDecision?.(({ requestId, allow }) => {
-      handlePermissionDecision(requestId, { allow });
-    });
     return () => {
       unsubSound?.();
-      unsubApproval?.();
     };
-  }, [handlePermissionDecision]);
+  }, []);
 
   useEffect(() => {
-    const desktopBridge = getAirhelmDesktopBridge();
     const firstApproval = pendingPermissionRequests[0] ?? null;
-    const sessionTitle = String(
-      selectedSession?.summary || selectedProject?.displayName || selectedProject?.name || 'Airhelm 会话',
-    );
 
-    // Approval gate takes top priority on both Dynamic Island and glass alert chime.
+    // Approval gate triggers the glass alert chime before completion chime logic.
     if (firstApproval) {
       if (prevApprovalIdRef.current !== firstApproval.requestId) {
         prevApprovalIdRef.current = firstApproval.requestId;
         playDesktopSound('glass', desktopSoundModeRef.current);
       }
-      desktopBridge?.reportActivity?.({
-        phase: 'approval',
-        title: `需要审批：${firstApproval.toolName || '工具调用'}`,
-        subtitle: sessionTitle,
-        sessionId: currentSessionId,
-        provider,
-        approval: {
-          requestId: firstApproval.requestId,
-          toolName: firstApproval.toolName || '工具调用',
-        },
-      });
       prevProcessingRef.current = isProcessing;
       return;
     }
 
     prevApprovalIdRef.current = null;
 
-    if (isProcessing) {
-      desktopBridge?.reportActivity?.({
-        phase: 'running',
-        count: Math.max(1, processingSessions.size),
-        title: sessionTitle,
-        subtitle: sessionActivity?.statusText || `${selectedProject?.displayName || provider} · 运行中`,
-        sessionId: currentSessionId,
-        provider,
-      });
-    } else if (prevProcessingRef.current) {
+    if (!isProcessing && prevProcessingRef.current) {
       playDesktopSound('pop', desktopSoundModeRef.current);
-      desktopBridge?.reportActivity?.({
-        phase: 'done',
-        title: `已完成 · ${sessionTitle}`,
-        subtitle: selectedProject?.displayName || provider,
-        sessionId: currentSessionId,
-        provider,
-      });
     }
     prevProcessingRef.current = isProcessing;
   }, [
-    currentSessionId,
     isProcessing,
     pendingPermissionRequests,
-    processingSessions.size,
-    provider,
-    selectedProject?.displayName,
-    selectedProject?.name,
-    selectedSession?.summary,
-    sessionActivity?.statusText,
   ]);
 
   // Lets markdown image paths in the transcript resolve against this project.

@@ -13,7 +13,6 @@ import {
 
 import { BridgeHost } from './bridgeHost.js';
 import { attachNativeContextMenu } from './contextMenu.js';
-import { DynamicIslandController } from './island.js';
 import { TrayPanelController } from './trayPanel.js';
 import {
   MIN_WINDOW_SIZE,
@@ -35,17 +34,13 @@ const ZOOM_STEPS = [0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.5];
 let mainWindow = null;
 let bridgeHost = null;
 let trayPanel = null;
-let dynamicIsland = null;
 let isQuitting = false;
 let saveBoundsTimer = null;
-let islandPollTimer = null;
 let retryBootTimer = null;
 let alwaysOnTop = false;
 let soundMode = 'background';
 let currentZoomFactor = 1;
 let registeredHotkeyLabel = '⌥Space';
-let lastRendererActivityAt = 0;
-let lastRendererHasApproval = false;
 
 function getAppRoot() {
   return app.isPackaged ? app.getAppPath() : path.resolve(__dirname, '..');
@@ -301,10 +296,6 @@ async function createMainWindow() {
     }
   });
 
-  win.on('focus', () => dynamicIsland?.handleMainWindowFocusChanged(true));
-  win.on('blur', () => dynamicIsland?.handleMainWindowFocusChanged(false));
-  win.on('hide', () => dynamicIsland?.handleMainWindowFocusChanged(false));
-
   win.on('resize', scheduleSaveWindowState);
   win.on('move', scheduleSaveWindowState);
   win.on('maximize', scheduleSaveWindowState);
@@ -408,32 +399,6 @@ function registerGlobalHotkey() {
     }
   }
   registeredHotkeyLabel = '';
-}
-
-function startIslandFallbackPolling() {
-  if (islandPollTimer) clearInterval(islandPollTimer);
-  islandPollTimer = setInterval(async () => {
-    if (!dynamicIsland?.isEnabled() || !bridgeHost?.running) return;
-    // Respect fresh renderer approval/done notifications.
-    if (lastRendererHasApproval && Date.now() - lastRendererActivityAt < 12_000) return;
-
-    const running = await bridgeHost.getRunningSessions().catch(() => []);
-    if (running.length > 0) {
-      const top = running[0];
-      const title = (top.sessionTitle || top.projectDisplayName || 'Airhelm 正在运行').trim();
-      const subtitle = [top.projectDisplayName, top.statusText || top.provider].filter(Boolean).join(' · ');
-      dynamicIsland.update({
-        phase: 'running',
-        count: running.length,
-        title,
-        subtitle,
-        sessionId: top.sessionId || null,
-        provider: top.provider || null,
-      });
-    } else if (Date.now() - lastRendererActivityAt > 4500) {
-      dynamicIsland.update({ phase: 'idle' });
-    }
-  }, 4000);
 }
 
 function clearRetryBootTimer() {
@@ -635,27 +600,16 @@ function registerDesktopIpc() {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.setBackgroundColor(resolveBackgroundColor(mode));
   });
-
-  ipcMain.on('airhelm-desktop:report-activity', (_event, payload) => {
-    lastRendererActivityAt = Date.now();
-    lastRendererHasApproval = payload?.phase === 'approval';
-    dynamicIsland?.update(payload);
-  });
 }
 
 async function quitCleanly() {
   if (isQuitting) return;
   isQuitting = true;
-  if (islandPollTimer) {
-    clearInterval(islandPollTimer);
-    islandPollTimer = null;
-  }
   clearRetryBootTimer();
   globalShortcut.unregisterAll();
   if (mainWindow && !mainWindow.isDestroyed()) {
     await saveWindowState(getWindowStatePath(), mainWindow);
   }
-  dynamicIsland?.dispose();
   trayPanel?.dispose();
   await bridgeHost?.stopManaged();
   app.quit();
@@ -695,24 +649,11 @@ if (!gotSingleInstanceLock) {
     }
     bridgeHost = new BridgeHost({ appRoot: getAppRoot() });
 
-    dynamicIsland = new DynamicIslandController({
-      islandDir: path.join(__dirname, 'island'),
-      isMainWindowFocused,
-      onOpenSession: (sessionId) => showMainWindow(sessionId),
-      onApprovalDecision: (requestId, allow) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('airhelm-desktop:approval-decision', { requestId, allow });
-        }
-      },
-    });
-
     trayPanel = new TrayPanelController({
       trayDir: path.join(__dirname, 'tray'),
       trayIconPath: path.join(__dirname, 'assets', 'trayTemplate.png'),
       bridgeHost,
       getHotkeyLabel: () => registeredHotkeyLabel,
-      isIslandEnabled: () => dynamicIsland.isEnabled(),
-      onToggleIsland: () => dynamicIsland.setEnabled(!dynamicIsland.isEnabled()),
       getSoundMode: () => soundMode,
       onToggleSound: () => cycleSoundMode(),
       onOpenMain: (sessionId) => showMainWindow(sessionId),
@@ -730,6 +671,5 @@ if (!gotSingleInstanceLock) {
     trayPanel.init();
     registerGlobalHotkey();
     await bootWorkbench();
-    startIslandFallbackPolling();
   });
 }

@@ -397,7 +397,7 @@ export function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Sync Electron IPC listeners (zoom shortcuts, always-on-top, Dynamic Island navigation & approvals).
+  // Sync Electron IPC listeners (zoom shortcuts, always-on-top, tray session navigation).
   useEffect(() => {
     const ipc = getDesktopIPC();
     if (!ipc) return;
@@ -420,15 +420,10 @@ export function App() {
         provider: match?.provider ?? 'claude',
       });
     });
-    const unsubApproval = ipc.onApprovalDecision?.(({ requestId, allow }) => {
-      socketRef.current?.resolveApproval(requestId, allow);
-      setApprovals((prev) => prev.filter((a) => a.requestId !== requestId));
-    });
     return () => {
       unsubZoom?.();
       unsubSound?.();
       unsubNav?.();
-      unsubApproval?.();
     };
   }, [pinned, recent, starred, updatePrefs]);
 
@@ -945,13 +940,6 @@ export function App() {
         };
         setApprovals((prev) => (prev.some((a) => a.requestId === req.requestId) ? prev : [...prev, req]));
         playChime('approval', prefsRef.current.soundMode);
-        getDesktopIPC()?.reportActivity?.({
-          phase: 'approval',
-          title: `等待审批：${req.toolName}`,
-          sessionId: sid,
-          requestId: req.requestId,
-          toolName: req.toolName,
-        });
         return;
       }
 
@@ -1012,7 +1000,6 @@ export function App() {
           }
         }
         playChime('done', prefsRef.current.soundMode);
-        getDesktopIPC()?.reportActivity?.({ phase: 'done', title: '回复已完成', sessionId: sid });
         void refreshWorkspace();
         return;
       }
@@ -1288,13 +1275,6 @@ export function App() {
         permissionMode,
         ...buildSocketAttachmentOptions(attachments),
       });
-      getDesktopIPC()?.reportActivity?.({
-        phase: 'running',
-        title: text.slice(0, 60),
-        subtitle: project.displayName,
-        sessionId: sid,
-        provider: selectedProvider,
-      });
       void refreshWorkspace();
     } finally {
       setIsCreatingSession(false);
@@ -1337,12 +1317,6 @@ export function App() {
       tokensPerSec: null,
       outputTokens: null,
       label: '正在处理中…',
-    });
-    getDesktopIPC()?.reportActivity?.({
-      phase: 'running',
-      title: text.slice(0, 60),
-      sessionId: sid,
-      provider: screen.provider,
     });
   };
   sendInThreadRef.current = handleSendInThread;
@@ -1468,12 +1442,6 @@ export function App() {
         effort: effectiveEffort,
         permissionMode,
         ...buildSocketAttachmentOptions(attachments),
-      });
-      getDesktopIPC()?.reportActivity?.({
-        phase: 'running',
-        title: `${bot.name}: ${text.slice(0, 50)}`,
-        sessionId: sid,
-        provider: bot.provider,
       });
     } catch (err) {
       notify(err instanceof Error ? err.message : '发送给数字员工失败');

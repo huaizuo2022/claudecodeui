@@ -2104,20 +2104,6 @@ export type DesktopSoundKind = 'pop' | 'glass' | 'tink' | 'basso';
 /** Playback policy for desktop completion & approval sounds: only when unfocused, always, or muted. */
 export type DesktopSoundMode = 'background' | 'always' | 'off';
 
-/** Live agent activity state sent from the workbench renderer to the macOS Dynamic Island overlay. */
-export type DesktopIslandPayload = {
-  phase: 'idle' | 'running' | 'approval' | 'done';
-  count?: number;
-  title?: string;
-  subtitle?: string;
-  sessionId?: string | null;
-  provider?: string | null;
-  approval?: {
-    requestId: string;
-    toolName: string;
-  };
-};
-
 /** Preload IPC surface exposed on `window.airhelmDesktop` inside the packaged Electron macOS app. */
 export type AirhelmDesktopBridge = {
   platform?: string;
@@ -2129,11 +2115,7 @@ export type AirhelmDesktopBridge = {
   getZoomFactor?: () => Promise<number>;
   setZoomFactor?: (factor: number) => Promise<number>;
   syncTheme?: (mode: 'dark' | 'light') => void;
-  reportActivity?: (payload: DesktopIslandPayload) => void;
   onNavigateSession?: (callback: (sessionId: string) => void) => () => void;
-  onApprovalDecision?: (
-    callback: (decision: { requestId: string; allow: boolean }) => void,
-  ) => () => void;
   onSoundModeChanged?: (callback: (mode: DesktopSoundMode) => void) => () => void;
   onZoomChanged?: (callback: (factor: number) => void) => () => void;
 };

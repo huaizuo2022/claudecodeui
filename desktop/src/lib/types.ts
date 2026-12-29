@@ -463,18 +463,7 @@ export type AirhelmDesktopIPC = {
   openFile?: (target: string) => Promise<{ ok: boolean; revealed?: boolean; error?: string }>;
   showInFolder?: (target: string) => Promise<{ ok: boolean; revealed?: boolean; error?: string }>;
   syncTheme?: (mode: 'dark' | 'light') => void;
-  reportActivity?: (payload: {
-    phase: 'idle' | 'running' | 'approval' | 'done' | 'error';
-    title?: string;
-    subtitle?: string;
-    sessionId?: string | null;
-    provider?: string | null;
-    requestId?: string | null;
-    toolName?: string | null;
-    count?: number;
-  }) => void;
   onNavigateSession?: (cb: (sessionId: string) => void) => () => void;
-  onApprovalDecision?: (cb: (d: { requestId: string; allow: boolean }) => void) => () => void;
   onSoundModeChanged?: (cb: (mode: SoundMode) => void) => () => void;
   onZoomChanged?: (cb: (factor: number) => void) => () => void;
 };

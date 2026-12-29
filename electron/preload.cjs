@@ -59,17 +59,11 @@ if (isLocalBridgeOrigin(window.location)) {
     openFile: (target) => ipcRenderer.invoke('airhelm-desktop:open-file', target),
     showInFolder: (target) => ipcRenderer.invoke('airhelm-desktop:show-in-folder', target),
     syncTheme: (mode) => ipcRenderer.send('airhelm-desktop:sync-theme', mode),
-    reportActivity: (payload) => ipcRenderer.send('airhelm-desktop:report-activity', payload),
     getBridgeStatus: () => ipcRenderer.invoke('airhelm-desktop:get-bridge-status'),
     onNavigateSession: (callback) => {
       const listener = (_event, sessionId) => callback(sessionId);
       ipcRenderer.on('airhelm-desktop:navigate-session', listener);
       return () => ipcRenderer.removeListener('airhelm-desktop:navigate-session', listener);
-    },
-    onApprovalDecision: (callback) => {
-      const listener = (_event, decision) => callback(decision);
-      ipcRenderer.on('airhelm-desktop:approval-decision', listener);
-      return () => ipcRenderer.removeListener('airhelm-desktop:approval-decision', listener);
     },
     onSoundModeChanged: (callback) => {
       const listener = (_event, mode) => callback(mode);

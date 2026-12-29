@@ -253,11 +253,15 @@
       border-top: 0.5px solid var(--tray-divider);
     }
 
-    /* 2x2 Tile Grid */
+    /* Tile Grid */
     .tiles {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 7px;
+    }
+
+    .tile.tile-wide {
+      grid-column: 1 / -1;
     }
 
     .tile {
@@ -446,16 +450,6 @@
     </div>
 
     <div class="tiles">
-      <button class="tile" id="qrTile">
-        <span class="tile-icon">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
-        </span>
-        <div class="tile-text">
-          <div class="tile-label">手机扫码</div>
-          <div class="tile-sub" id="qrSub">按需配对</div>
-        </div>
-      </button>
-
       <button class="tile" id="sleepTile">
         <span class="tile-icon">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>
@@ -466,16 +460,6 @@
         </div>
       </button>
 
-      <button class="tile active" id="islandTile">
-        <span class="tile-icon">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="5"/><circle cx="8.5" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
-        </span>
-        <div class="tile-text">
-          <div class="tile-label">灵动岛</div>
-          <div class="tile-sub" id="islandSub">已开启</div>
-        </div>
-      </button>
-
       <button class="tile active" id="soundTile">
         <span class="tile-icon">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
@@ -483,6 +467,16 @@
         <div class="tile-text">
           <div class="tile-label">后台提示音</div>
           <div class="tile-sub" id="soundSub">后台播放</div>
+        </div>
+      </button>
+
+      <button class="tile tile-wide" id="qrTile">
+        <span class="tile-icon">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/></svg>
+        </span>
+        <div class="tile-text">
+          <div class="tile-label">手机扫码</div>
+          <div class="tile-sub" id="qrSub">按需配对</div>
         </div>
       </button>
     </div>
@@ -529,8 +523,6 @@
     const qrSub = document.getElementById('qrSub');
     const sleepTile = document.getElementById('sleepTile');
     const sleepSub = document.getElementById('sleepSub');
-    const islandTile = document.getElementById('islandTile');
-    const islandSub = document.getElementById('islandSub');
     const soundTile = document.getElementById('soundTile');
     const soundSub = document.getElementById('soundSub');
 
@@ -665,10 +657,6 @@
       sleepTile.classList.toggle('active', sleepOn);
       sleepSub.textContent = sleepOn ? '保持唤醒' : '已关闭';
 
-      const islandOn = state.islandEnabled !== false;
-      islandTile.classList.toggle('active', islandOn);
-      islandSub.textContent = islandOn ? '已开启' : '已关闭';
-
       const soundMode = state.soundMode || 'background';
       soundTile.classList.toggle('active', soundMode !== 'off');
       soundSub.textContent = soundMode === 'always' ? '始终播放' : soundMode === 'off' ? '已静音' : '后台播放';
@@ -727,10 +715,6 @@
 
     sleepTile.addEventListener('click', async () => {
       applyState(await window.airhelmTray.togglePreventSleep());
-    });
-
-    islandTile.addEventListener('click', async () => {
-      applyState(await window.airhelmTray.toggleIsland());
     });
 
     soundTile.addEventListener('click', async () => {

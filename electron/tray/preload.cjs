@@ -4,7 +4,6 @@ contextBridge.exposeInMainWorld('airhelmTray', {
   getState: () => ipcRenderer.invoke('tray:get-state'),
   openMainWindow: (sessionId) => ipcRenderer.invoke('tray:open-main', sessionId || null),
   togglePreventSleep: () => ipcRenderer.invoke('tray:toggle-sleep'),
-  toggleIsland: () => ipcRenderer.invoke('tray:toggle-island'),
   toggleSound: () => ipcRenderer.invoke('tray:toggle-sound'),
   createPairing: (mode) => ipcRenderer.invoke('tray:create-pairing', mode),
   stopRelay: () => ipcRenderer.invoke('tray:stop-relay'),

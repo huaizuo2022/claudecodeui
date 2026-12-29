@@ -56,7 +56,7 @@ export default function ProjectEffects({
     };
   }, [navigate, refreshProjectsSilently, setActiveTab, setSidebarOpen]);
 
-  // Allows the macOS Menu Bar popover & Dynamic Island to jump straight to a running session.
+  // Allows the macOS Menu Bar popover to jump straight to a running session.
   useEffect(() => {
     const desktopBridge = getAirhelmDesktopBridge();
     if (!desktopBridge?.onNavigateSession) return undefined;

@@ -30,7 +30,7 @@ function computePanelBounds(iconBounds, height) {
 /**
  * Kettu-style 340px macOS Menu Bar popover panel (`vibrancy: 'popover'`).
  * Surfaces live running sessions, model quota bars, LAN/Relay E2EE phone QR pairing,
- * Dynamic Island & background sound toggles, and Caffeine sleep prevention.
+ * background sound toggle, and Caffeine sleep prevention.
  */
 export class TrayPanelController {
   constructor({
@@ -38,8 +38,6 @@ export class TrayPanelController {
     trayIconPath,
     bridgeHost,
     getHotkeyLabel,
-    isIslandEnabled,
-    onToggleIsland,
     getSoundMode,
     onToggleSound,
     onOpenMain,
@@ -50,8 +48,6 @@ export class TrayPanelController {
     this.trayIconPath = trayIconPath;
     this.bridgeHost = bridgeHost;
     this.getHotkeyLabel = getHotkeyLabel;
-    this.isIslandEnabled = isIslandEnabled;
-    this.onToggleIsland = onToggleIsland;
     this.getSoundMode = getSoundMode;
     this.onToggleSound = onToggleSound;
     this.onOpenMain = onOpenMain;
@@ -111,7 +107,6 @@ export class TrayPanelController {
       runningSessions,
       usageSummary,
       preventSleep: this.isPreventSleepActive(),
-      islandEnabled: this.isIslandEnabled(),
       soundMode: this.getSoundMode(),
       hotkeyLabel: this.getHotkeyLabel(),
     };
@@ -242,10 +237,6 @@ export class TrayPanelController {
     });
     ipcMain.handle('tray:toggle-sleep', () => {
       this.togglePreventSleep();
-      return this.getPanelState();
-    });
-    ipcMain.handle('tray:toggle-island', () => {
-      this.onToggleIsland();
       return this.getPanelState();
     });
     ipcMain.handle('tray:toggle-sound', () => {
