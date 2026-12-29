@@ -683,6 +683,212 @@ test('providerSkillsService adds global skills for claude, codex, and cursor', {
 });
 
 /**
+ * This test covers Antigravity project, user, and plugin skill discovery across
+ * workspace-to-git-root folders and `~/.gemini/config/plugins`, including
+ * `config.json` enable/disable overrides and root-level plugin `SKILL.md` files.
+ */
+test('providerSkillsService lists antigravity project, user, and enabled plugin skills', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-skills-antigravity-'));
+  const repoRoot = path.join(tempRoot, 'repo');
+  const workspacePath = path.join(repoRoot, 'packages', 'app');
+  const configDir = path.join(tempRoot, '.gemini', 'config');
+  const globalPluginsDir = path.join(configDir, 'plugins');
+  await fs.mkdir(path.join(repoRoot, '.git'), { recursive: true });
+  await fs.mkdir(workspacePath, { recursive: true });
+  await fs.mkdir(globalPluginsDir, { recursive: true });
+
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    await writeSkill(
+      path.join(workspacePath, '.agents', 'skills'),
+      'agy-cwd-dir',
+      'agy-cwd',
+      'Antigravity cwd skill',
+    );
+    await writeSkill(
+      path.join(repoRoot, '.gemini', 'skills'),
+      'agy-root-dir',
+      'agy-root',
+      'Antigravity repo root skill',
+    );
+    await writeSkill(
+      path.join(configDir, 'skills'),
+      'agy-user-dir',
+      'agy-user',
+      'Antigravity global config skill',
+    );
+    await writeSkill(
+      path.join(tempRoot, '.agents', 'skills'),
+      'agy-agents-user-dir',
+      'agy-agents-user',
+      'Antigravity shared agents skill',
+    );
+
+    // Workspace-scoped plugin under .agents/plugins
+    const projectPluginDir = path.join(repoRoot, '.agents', 'plugins', 'team-kit');
+    await fs.mkdir(projectPluginDir, { recursive: true });
+    await fs.writeFile(
+      path.join(projectPluginDir, 'plugin.json'),
+      JSON.stringify({ name: 'team-kit' }, null, 2),
+      'utf8',
+    );
+    await writeSkill(
+      path.join(projectPluginDir, 'skills'),
+      'team-review-dir',
+      'team-review',
+      'Workspace plugin skill',
+    );
+
+    // Explicitly enabled global plugin (e.g. i-have-adhd)
+    const adhdPluginDir = path.join(globalPluginsDir, 'i-have-adhd');
+    await fs.mkdir(adhdPluginDir, { recursive: true });
+    await fs.writeFile(
+      path.join(adhdPluginDir, 'plugin.json'),
+      JSON.stringify({ name: 'i-have-adhd', version: '0.5.0' }, null, 2),
+      'utf8',
+    );
+    await writeSkill(
+      path.join(adhdPluginDir, 'skills'),
+      'i-have-adhd',
+      'i-have-adhd',
+      'Shape output for an ADHD reader',
+    );
+
+    // Default-enabled global plugin with both skills/SKILL.md and nested skill folders
+    const androidPluginDir = path.join(globalPluginsDir, 'android-cli-plugin');
+    await fs.mkdir(path.join(androidPluginDir, 'skills'), { recursive: true });
+    await fs.writeFile(
+      path.join(androidPluginDir, 'plugin.json'),
+      JSON.stringify({ name: 'android-cli-plugin' }, null, 2),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(androidPluginDir, 'skills', 'SKILL.md'),
+      '---\nname: android-cli\ndescription: Root plugin skill\n---\n\n',
+      'utf8',
+    );
+    await writeSkill(
+      path.join(androidPluginDir, 'skills'),
+      'compose-preview',
+      'compose-preview',
+      'Nested plugin skill',
+    );
+
+    // Plugin disabled via config.json override
+    const configDisabledPluginDir = path.join(globalPluginsDir, 'meshy');
+    await fs.mkdir(configDisabledPluginDir, { recursive: true });
+    await fs.writeFile(
+      path.join(configDisabledPluginDir, 'plugin.json'),
+      JSON.stringify({ name: 'meshy' }, null, 2),
+      'utf8',
+    );
+    await writeSkill(
+      path.join(configDisabledPluginDir, 'skills'),
+      'meshy',
+      'meshy',
+      'Disabled via config.json',
+    );
+
+    // Plugin shipped disabled in plugin.json without config.json override
+    const manifestDisabledPluginDir = path.join(globalPluginsDir, 'shipped-off');
+    await fs.mkdir(manifestDisabledPluginDir, { recursive: true });
+    await fs.writeFile(
+      path.join(manifestDisabledPluginDir, 'plugin.json'),
+      JSON.stringify({ name: 'shipped-off', disabled: true }, null, 2),
+      'utf8',
+    );
+    await writeSkill(
+      path.join(manifestDisabledPluginDir, 'skills'),
+      'shipped-off-skill',
+      'shipped-off-skill',
+      'Disabled by manifest',
+    );
+
+    // Plugin shipped disabled in .antigravity-plugin/plugin.json but enabled in config.json
+    const overriddenPluginDir = path.join(globalPluginsDir, 're-enabled');
+    await fs.mkdir(path.join(overriddenPluginDir, '.antigravity-plugin'), { recursive: true });
+    await fs.writeFile(
+      path.join(overriddenPluginDir, '.antigravity-plugin', 'plugin.json'),
+      JSON.stringify({ name: 're-enabled-display', disabled: true }, null, 2),
+      'utf8',
+    );
+    await writeSkill(
+      path.join(overriddenPluginDir, 'skills'),
+      're-enabled-skill',
+      're-enabled-skill',
+      'Re-enabled via config.json',
+    );
+
+    // Plugin with malformed plugin.json should fall back to directory name and not break listing
+    const brokenManifestPluginDir = path.join(globalPluginsDir, 'broken-manifest');
+    await fs.mkdir(brokenManifestPluginDir, { recursive: true });
+    await fs.writeFile(path.join(brokenManifestPluginDir, 'plugin.json'), '{not-json', 'utf8');
+    await writeSkill(
+      path.join(brokenManifestPluginDir, 'skills'),
+      'fallback-skill',
+      'fallback-skill',
+      'Fallback plugin skill',
+    );
+
+    await fs.writeFile(
+      path.join(configDir, 'config.json'),
+      JSON.stringify(
+        {
+          plugins: {
+            'i-have-adhd': { enabled: true },
+            'android-cli-plugin': {
+              installedFrom: { id: 'official/android-cli-plugin' },
+            },
+            meshy: { enabled: false },
+            're-enabled': { enabled: true },
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+
+    const skills = await providerSkillsService.listProviderSkills('antigravity', { workspacePath });
+    const byName = new Map(skills.map((skill) => [skill.name, skill]));
+
+    assert.equal(byName.get('agy-cwd')?.scope, 'project');
+    assert.equal(byName.get('agy-cwd')?.command, '/agy-cwd');
+    assert.equal(byName.get('agy-root')?.scope, 'project');
+    assert.equal(byName.get('agy-user')?.scope, 'user');
+    assert.equal(byName.get('agy-agents-user')?.scope, 'user');
+
+    assert.equal(byName.get('team-review')?.scope, 'plugin');
+    assert.equal(byName.get('team-review')?.pluginName, 'team-kit');
+    assert.equal(byName.get('team-review')?.command, '/team-review');
+
+    const adhdSkill = byName.get('i-have-adhd');
+    assert.equal(adhdSkill?.scope, 'plugin');
+    assert.equal(adhdSkill?.pluginName, 'i-have-adhd');
+    assert.equal(adhdSkill?.pluginId, 'i-have-adhd');
+    assert.equal(adhdSkill?.command, '/i-have-adhd');
+
+    assert.equal(byName.get('android-cli')?.scope, 'plugin');
+    assert.equal(byName.get('android-cli')?.command, '/android-cli');
+    assert.equal(byName.get('compose-preview')?.scope, 'plugin');
+    assert.equal(byName.get('compose-preview')?.command, '/compose-preview');
+
+    assert.equal(byName.get('re-enabled-skill')?.scope, 'plugin');
+    assert.equal(byName.get('re-enabled-skill')?.pluginName, 're-enabled-display');
+    assert.equal(byName.get('re-enabled-skill')?.pluginId, 're-enabled');
+
+    assert.equal(byName.get('fallback-skill')?.scope, 'plugin');
+    assert.equal(byName.get('fallback-skill')?.pluginName, 'broken-manifest');
+
+    assert.equal(byName.has('meshy'), false);
+    assert.equal(byName.has('shipped-off-skill'), false);
+  } finally {
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+/**
  * OpenCode reuses other providers' skill folders, so it should not accept
  * direct skill writes through the managed provider endpoint.
  */
