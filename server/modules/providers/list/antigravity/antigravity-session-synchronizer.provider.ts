@@ -1,5 +1,5 @@
 import fsSync from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { access, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -58,14 +58,25 @@ function isSummaryDbPath(filePath: string, homeDir: string): boolean {
   );
 }
 
-function resolveTranscriptFileForSession(homeDir: string, sessionId: string): string | null {
+const TRANSCRIPT_RESOLVE_BATCH_SIZE = 24;
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveTranscriptFileForSession(homeDir: string, sessionId: string): Promise<string | null> {
   const logsDir = path.join(homeDir, 'brain', sessionId, '.system_generated', 'logs');
   const fullPath = path.join(logsDir, 'transcript_full.jsonl');
-  if (fsSync.existsSync(fullPath)) {
+  if (await pathExists(fullPath)) {
     return fullPath;
   }
   const compactPath = path.join(logsDir, 'transcript.jsonl');
-  if (fsSync.existsSync(compactPath)) {
+  if (await pathExists(compactPath)) {
     return compactPath;
   }
   return null;
@@ -408,52 +419,68 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
         }
       }
 
+      const candidateSessionIds: string[] = [];
       for (const entry of entries) {
         if (!entry.isDirectory() || !UUID_LIKE_PATTERN.test(entry.name) || seenSessionIds.has(entry.name)) {
           continue;
         }
-
-        const summaryMeta = summaryLookup.get(entry.name);
-        if (summaryMeta?.isSubagent) {
+        if (summaryLookup.get(entry.name)?.isSubagent) {
           continue;
         }
+        candidateSessionIds.push(entry.name);
+      }
 
-        const transcriptPath = resolveTranscriptFileForSession(homeDir, entry.name);
-        if (!transcriptPath) {
-          continue;
-        }
-
-        const existing = sessionsDb.getSessionByProviderSessionId(entry.name)
-          ?? sessionsDb.getSessionById(entry.name);
-        const timestamps = await readFileTimestamps(transcriptPath);
-        const effectiveUpdatedAt = pickLatestIsoTimestamp(timestamps.updatedAt, summaryMeta?.lastModifiedAt);
-        const normalizedSummaryTitle = summaryMeta?.title
-          ? normalizeSessionName(summaryMeta.title, FALLBACK_SESSION_NAME)
-          : '';
-        const titleChanged = shouldAdoptAntigravitySummaryTitle(
-          existing,
-          normalizedSummaryTitle,
-          summaryMeta?.lastModifiedAt,
+      for (let i = 0; i < candidateSessionIds.length; i += TRANSCRIPT_RESOLVE_BATCH_SIZE) {
+        const batch = candidateSessionIds.slice(i, i + TRANSCRIPT_RESOLVE_BATCH_SIZE);
+        const resolvedBatch = await Promise.all(
+          batch.map(async (sessionId) => {
+            const transcriptPath = await resolveTranscriptFileForSession(homeDir, sessionId);
+            if (!transcriptPath) {
+              return null;
+            }
+            const timestamps = await readFileTimestamps(transcriptPath);
+            return { sessionId, transcriptPath, timestamps };
+          }),
         );
-        // Skip unchanged already-indexed sessions (including archived rows),
-        // while still syncing sessions whose Antigravity title changed or whose
-        // mtime is newer than `since`.
-        if (existing && !titleChanged && since && effectiveUpdatedAt && new Date(effectiveUpdatedAt) < since) {
-          seenSessionIds.add(entry.name);
-          continue;
-        }
 
-        const synced = await this.upsertTranscript(
-          entry.name,
-          transcriptPath,
-          summaryMeta,
-          historyLookup.get(entry.name),
-          timestamps,
-          existing,
-        );
-        if (synced) {
-          seenSessionIds.add(entry.name);
-          processed += 1;
+        for (const resolved of resolvedBatch) {
+          if (!resolved || seenSessionIds.has(resolved.sessionId)) {
+            continue;
+          }
+
+          const { sessionId, transcriptPath, timestamps } = resolved;
+          const summaryMeta = summaryLookup.get(sessionId);
+          const existing = sessionsDb.getSessionByProviderSessionId(sessionId)
+            ?? sessionsDb.getSessionById(sessionId);
+          const effectiveUpdatedAt = pickLatestIsoTimestamp(timestamps.updatedAt, summaryMeta?.lastModifiedAt);
+          const normalizedSummaryTitle = summaryMeta?.title
+            ? normalizeSessionName(summaryMeta.title, FALLBACK_SESSION_NAME)
+            : '';
+          const titleChanged = shouldAdoptAntigravitySummaryTitle(
+            existing,
+            normalizedSummaryTitle,
+            summaryMeta?.lastModifiedAt,
+          );
+          // Skip unchanged already-indexed sessions (including archived rows),
+          // while still syncing sessions whose Antigravity title changed or whose
+          // mtime is newer than `since`.
+          if (existing && !titleChanged && since && effectiveUpdatedAt && new Date(effectiveUpdatedAt) < since) {
+            seenSessionIds.add(sessionId);
+            continue;
+          }
+
+          const synced = await this.upsertTranscript(
+            sessionId,
+            transcriptPath,
+            summaryMeta,
+            historyLookup.get(sessionId),
+            timestamps,
+            existing,
+          );
+          if (synced) {
+            seenSessionIds.add(sessionId);
+            processed += 1;
+          }
         }
       }
     }
@@ -542,7 +569,7 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
         continue;
       }
 
-      const transcriptPath = resolveTranscriptFileForSession(homeDir, conversationId);
+      const transcriptPath = await resolveTranscriptFileForSession(homeDir, conversationId);
       if (!transcriptPath) {
         continue;
       }

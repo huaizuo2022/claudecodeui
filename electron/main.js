@@ -453,16 +453,24 @@ async function bootWorkbench() {
     await win.loadURL(buildErrorHtml(ready.error));
     if (!win.isVisible()) win.show();
     // Auto-recover in the background once the local Bridge finishes starting.
+    let retryProbeInFlight = false;
     retryBootTimer = setInterval(async () => {
-      if (!mainWindow || mainWindow.isDestroyed() || isQuitting) {
-        clearRetryBootTimer();
+      if (retryProbeInFlight || !mainWindow || mainWindow.isDestroyed() || isQuitting) {
+        if (!mainWindow || mainWindow.isDestroyed() || isQuitting) {
+          clearRetryBootTimer();
+        }
         return;
       }
-      const probe = await bridgeHost.ensureReady({ autoLaunch: false });
-      if (probe.ok) {
-        clearRetryBootTimer();
-        const url = devUrl || `${probe.baseUrl}/desktop/`;
-        await mainWindow.loadURL(url);
+      retryProbeInFlight = true;
+      try {
+        const probe = await bridgeHost.ensureReady({ autoLaunch: false });
+        if (probe.ok) {
+          clearRetryBootTimer();
+          const url = devUrl || `${probe.baseUrl}/desktop/`;
+          await mainWindow.loadURL(url);
+        }
+      } finally {
+        retryProbeInFlight = false;
       }
     }, 2000);
     return;

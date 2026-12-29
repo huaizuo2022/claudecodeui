@@ -94,8 +94,11 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
       return { processed: 0, firstSessionId: null };
     }
 
-    const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    let db: Database.Database | undefined;
     try {
+      // Fail fast instead of blocking the Node.js event loop synchronously while
+      // OpenCode holds a write lock; the watcher will re-sync on the next event.
+      db = new Database(dbPath, { readonly: true, fileMustExist: true, timeout: 0 });
       if (pruneChildSessions) {
         this.pruneChildSessions(db);
         this.childSessionsReconciled = true;
@@ -159,10 +162,12 @@ export class OpenCodeSessionSynchronizer implements IProviderSessionSynchronizer
       return { processed, firstSessionId };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.warn('[OpenCodeProvider] Failed to synchronize sessions:', message);
+      if (!message.includes('SQLITE_BUSY') && !message.includes('database is locked')) {
+        console.warn('[OpenCodeProvider] Failed to synchronize sessions:', message);
+      }
       return { processed: 0, firstSessionId: null };
     } finally {
-      db.close();
+      db?.close();
     }
   }
 

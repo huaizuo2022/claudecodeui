@@ -115,6 +115,16 @@ export function getConnection(): Database.Database {
   migrateLegacyDatabase(dbPath);
 
   instance = new Database(dbPath);
+  instance.pragma('busy_timeout = 5000');
+  if (dbPath !== ':memory:') {
+    try {
+      instance.pragma('journal_mode = WAL');
+      instance.pragma('synchronous = NORMAL');
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn('Could not enable SQLite WAL mode', { error: message });
+    }
+  }
 
   // app_config must exist immediately — the auth middleware reads
   // the JWT secret at module-load time, before initializeDatabase() runs.

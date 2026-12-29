@@ -126,8 +126,8 @@ export function createWatcherIgnoredMatcher(
 
 const PROJECTS_UPDATE_DEBOUNCE_MS = 500;
 const PROJECTS_UPDATE_MAX_WAIT_MS = 2_000;
-const SUMMARY_DB_SYNC_DEBOUNCE_MS = 1_500;
-const TRANSCRIPT_SYNC_DEBOUNCE_MS = 400;
+const SUMMARY_DB_SYNC_DEBOUNCE_MS = 2_500;
+const TRANSCRIPT_SYNC_DEBOUNCE_MS = 1_000;
 
 type PendingFileSync = {
   eventType: WatcherEventType;
@@ -384,11 +384,13 @@ async function onUpdate(
       return;
     }
 
-    console.log(`Session synchronization triggered by ${eventType} event for provider "${provider}"`, {
-      filePath,
-      sessionId: result.sessionId,
-      ...(result.sessionIds.length > 1 ? { sessionCount: result.sessionIds.length } : {}),
-    });
+    if (process.env.DEBUG_SESSIONS_WATCHER === '1') {
+      console.log(`Session synchronization triggered by ${eventType} event for provider "${provider}"`, {
+        filePath,
+        sessionId: result.sessionId,
+        ...(result.sessionIds.length > 1 ? { sessionCount: result.sessionIds.length } : {}),
+      });
+    }
     queuePendingWatcherUpdate(eventType, provider, result.sessionIds);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -445,8 +447,8 @@ export async function initializeSessionsWatcher(): Promise<void> {
         followSymlinks: false,
         depth: 6,
         usePolling: usePollingForTrees,
-        interval: 6_000,
-        binaryInterval: 6_000,
+        interval: 10_000,
+        binaryInterval: 10_000,
       });
 
       watcher

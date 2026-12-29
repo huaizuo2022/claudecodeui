@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -73,6 +74,35 @@ async function fileExists(targetPath) {
   }
 }
 
+function isPortListening(port, timeoutMs = 600) {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host: '127.0.0.1', port });
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
+function formatTailError(stderrTail, exitCode, exitSignal) {
+  const lines = String(stderrTail || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const lastLine = lines.length > 0 ? lines[lines.length - 1].slice(0, 220) : '';
+  const status = exitSignal ? `signal ${exitSignal}` : `code ${exitCode ?? 'unknown'}`;
+  return lastLine
+    ? `本机 Airhelm Bridge 提前退出（${status}）：${lastLine}`
+    : `本机 Airhelm Bridge 提前退出（${status}）`;
+}
+
 /**
  * Manages discovery, optional auto-launch, loopback JWT exchange, and
  * on-demand mobile pairing APIs against the local Airhelm Bridge (`127.0.0.1`).
@@ -87,6 +117,8 @@ export class BridgeHost {
     this.lastError = null;
     this.cachedShellEnv = null;
     this.running = false;
+    this.inFlightBoot = null;
+    this.inFlightProbe = null;
   }
 
   getStatusSnapshot() {
@@ -217,38 +249,105 @@ export class BridgeHost {
   }
 
   async ensureReady({ autoLaunch = true } = {}) {
-    const marker = await this.readMarker();
-    const candidatePorts = Array.from(new Set([marker?.port, this.activePort, DEFAULT_PORT].filter(Boolean)));
-
-    const tryAttachExisting = async () => {
-      for (const port of candidatePorts) {
-        if (await this.probeHealth(port, 2500)) {
-          this.activePort = port;
-          this.baseUrl = `http://127.0.0.1:${port}`;
-          this.running = true;
-          this.lastError = null;
-          const freshMarker = await this.readMarker();
-          if (freshMarker?.port === port && freshMarker.localToken) {
-            await this.exchangeLocalToken(port, freshMarker.localToken);
-          }
-          return { ok: true, baseUrl: this.baseUrl, port, jwtToken: this.jwtToken };
-        }
-      }
-      return null;
-    };
-
-    // Probe twice briefly so a LaunchAgent restart (2-3s) doesn't trigger a duplicate spawn.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const attached = await tryAttachExisting();
-      if (attached) return attached;
-      if (attempt < 2) {
-        await new Promise((r) => setTimeout(r, 800));
-      }
+    if (this.inFlightBoot) {
+      return this.inFlightBoot;
     }
 
     if (!autoLaunch) {
+      if (this.inFlightProbe) {
+        return this.inFlightProbe;
+      }
+      const probePromise = this.#probeExistingOnce().finally(() => {
+        if (this.inFlightProbe === probePromise) {
+          this.inFlightProbe = null;
+        }
+      });
+      this.inFlightProbe = probePromise;
+      return probePromise;
+    }
+
+    const bootPromise = this.#ensureReadyWithLaunch().finally(() => {
+      if (this.inFlightBoot === bootPromise) {
+        this.inFlightBoot = null;
+      }
+    });
+    this.inFlightBoot = bootPromise;
+    return bootPromise;
+  }
+
+  async #tryAttachExisting(candidatePorts, timeoutMs = 4500) {
+    for (const port of candidatePorts) {
+      if (await this.probeHealth(port, timeoutMs)) {
+        this.activePort = port;
+        this.baseUrl = `http://127.0.0.1:${port}`;
+        this.running = true;
+        this.lastError = null;
+        const freshMarker = await this.readMarker();
+        if (freshMarker?.port === port && freshMarker.localToken) {
+          await this.exchangeLocalToken(port, freshMarker.localToken);
+        }
+        return { ok: true, baseUrl: this.baseUrl, port, jwtToken: this.jwtToken };
+      }
+    }
+    return null;
+  }
+
+  async #waitForHealthyPort(port, deadline, probeTimeoutMs = 4500, pollIntervalMs = 500) {
+    while (Date.now() < deadline) {
+      if (await this.probeHealth(port, probeTimeoutMs)) {
+        let freshMarker = await this.readMarker();
+        if (!freshMarker?.localToken) {
+          await new Promise((r) => setTimeout(r, 250));
+          freshMarker = await this.readMarker();
+        }
+        this.activePort = port;
+        this.baseUrl = `http://127.0.0.1:${port}`;
+        this.running = true;
+        this.lastError = null;
+        if (freshMarker?.localToken) {
+          await this.exchangeLocalToken(port, freshMarker.localToken);
+        }
+        return { ok: true, baseUrl: this.baseUrl, port, jwtToken: this.jwtToken };
+      }
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+    }
+    return null;
+  }
+
+  async #probeExistingOnce() {
+    const marker = await this.readMarker();
+    const candidatePorts = Array.from(new Set([marker?.port, this.activePort, DEFAULT_PORT].filter(Boolean)));
+    const attached = await this.#tryAttachExisting(candidatePorts, 4000);
+    if (attached) return attached;
+    this.running = false;
+    this.lastError = '本机 Airhelm Bridge 未运行';
+    return { ok: false, error: this.lastError };
+  }
+
+  async #ensureReadyWithLaunch() {
+    if (this.inFlightProbe) {
+      const existing = await this.inFlightProbe;
+      if (existing.ok) return existing;
+    }
+
+    const marker = await this.readMarker();
+    const candidatePorts = Array.from(new Set([marker?.port, this.activePort, DEFAULT_PORT].filter(Boolean)));
+
+    // Probe briefly twice so a LaunchAgent restart or short GC pause doesn't trigger a duplicate spawn.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const attached = await this.#tryAttachExisting(candidatePorts, 4500);
+      if (attached) return attached;
+      if (attempt < 1) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+
+    const port = DEFAULT_PORT;
+    if (await isPortListening(port)) {
+      const attached = await this.#waitForHealthyPort(port, Date.now() + 25_000, 4500, 500);
+      if (attached) return attached;
       this.running = false;
-      this.lastError = '本机 Airhelm Bridge 未运行';
+      this.lastError = `本机 Airhelm Bridge 端口 ${port} 已被占用但健康检查超时，请检查后台 Bridge 进程`;
       return { ok: false, error: this.lastError };
     }
 
@@ -260,7 +359,6 @@ export class BridgeHost {
       return { ok: false, error: this.lastError };
     }
 
-    const port = DEFAULT_PORT;
     const child = spawn(spec.command, spec.args, {
       cwd: spec.cwd,
       env: {
@@ -271,14 +369,35 @@ export class BridgeHost {
         // Local desktop mode: zero reverse-proxy tunnel on startup.
         AIRHELM_RELAY: '0',
         AIRHELM_PAIR: '0',
+        AIRHELM_RELAY_AUTO_RESTORE: '0',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     this.managedChild = child;
 
+    // Drain stdout and stderr immediately so the child can never deadlock on a full 64 KB macOS pipe.
+    let stderrTail = '';
+    child.stdout?.resume();
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk) => {
+      stderrTail = `${stderrTail}${chunk}`.slice(-2048);
+    });
+
     let exitedEarly = false;
-    child.once('exit', () => {
+    let exitCode = null;
+    let exitSignal = null;
+    let spawnError = null;
+    child.once('error', (error) => {
+      spawnError = error;
       exitedEarly = true;
+      if (this.managedChild === child) {
+        this.managedChild = null;
+      }
+    });
+    child.once('exit', (code, signal) => {
+      exitedEarly = true;
+      exitCode = code;
+      exitSignal = signal;
       if (this.managedChild === child) {
         this.managedChild = null;
       }
@@ -286,10 +405,10 @@ export class BridgeHost {
 
     // Keep polling even if our spawned child exits early (e.g. EADDRINUSE because
     // the LaunchAgent finished binding port 3001 right as we spawned).
-    const deadline = Date.now() + 20_000;
+    const deadline = Date.now() + 30_000;
     let earlyExitGraceUntil = 0;
     while (Date.now() < deadline) {
-      if (await this.probeHealth(port, 2000)) {
+      if (await this.probeHealth(port, 4000)) {
         let freshMarker = await this.readMarker();
         if (!freshMarker?.localToken) {
           await new Promise((r) => setTimeout(r, 250));
@@ -305,8 +424,9 @@ export class BridgeHost {
         return { ok: true, baseUrl: this.baseUrl, port, jwtToken: this.jwtToken };
       }
       if (exitedEarly) {
+        const isAddrInUse = stderrTail.includes('EADDRINUSE');
         if (earlyExitGraceUntil === 0) {
-          earlyExitGraceUntil = Date.now() + 4000;
+          earlyExitGraceUntil = Date.now() + (isAddrInUse ? 15_000 : 1_500);
         } else if (Date.now() > earlyExitGraceUntil) {
           break;
         }
@@ -315,7 +435,13 @@ export class BridgeHost {
     }
 
     this.running = false;
-    this.lastError = '启动本机 Airhelm Bridge 超时';
+    if (spawnError) {
+      this.lastError = `启动本机 Airhelm Bridge 失败：${spawnError.message}`;
+    } else if (exitedEarly && !stderrTail.includes('EADDRINUSE')) {
+      this.lastError = formatTailError(stderrTail, exitCode, exitSignal);
+    } else {
+      this.lastError = '启动本机 Airhelm Bridge 超时';
+    }
     return { ok: false, error: this.lastError };
   }
 

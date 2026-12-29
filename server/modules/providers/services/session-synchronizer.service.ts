@@ -33,28 +33,42 @@ const pathExists = async (target: string): Promise<boolean> => {
  * keeps an unmounted or not-yet-created home from being read as "every
  * transcript was deleted" and wiping the whole index.
  */
+const ORPHAN_CHECK_BATCH_SIZE = 24;
+
 const pruneOrphanedSessions = async (): Promise<number> => {
   const knownDirectoryExists = new Map<string, boolean>();
+  const rows = sessionsDb.getSessionsWithTranscriptPath();
   let pruned = 0;
 
-  for (const { session_id: sessionId, jsonl_path: jsonlPath } of sessionsDb.getSessionsWithTranscriptPath()) {
-    if (await pathExists(jsonlPath)) {
-      continue;
-    }
+  for (let i = 0; i < rows.length; i += ORPHAN_CHECK_BATCH_SIZE) {
+    const batch = rows.slice(i, i + ORPHAN_CHECK_BATCH_SIZE);
+    const existenceResults = await Promise.all(
+      batch.map(async ({ session_id: sessionId, jsonl_path: jsonlPath }) => ({
+        sessionId,
+        jsonlPath,
+        exists: await pathExists(jsonlPath),
+      })),
+    );
 
-    const directory = path.dirname(jsonlPath);
-    let directoryExists = knownDirectoryExists.get(directory);
-    if (directoryExists === undefined) {
-      directoryExists = await pathExists(directory);
-      knownDirectoryExists.set(directory, directoryExists);
-    }
+    for (const { sessionId, jsonlPath, exists } of existenceResults) {
+      if (exists) {
+        continue;
+      }
 
-    if (!directoryExists) {
-      continue;
-    }
+      const directory = path.dirname(jsonlPath);
+      let directoryExists = knownDirectoryExists.get(directory);
+      if (directoryExists === undefined) {
+        directoryExists = await pathExists(directory);
+        knownDirectoryExists.set(directory, directoryExists);
+      }
 
-    if (sessionsDb.deleteSessionById(sessionId)) {
-      pruned += 1;
+      if (!directoryExists) {
+        continue;
+      }
+
+      if (sessionsDb.deleteSessionById(sessionId)) {
+        pruned += 1;
+      }
     }
   }
 
