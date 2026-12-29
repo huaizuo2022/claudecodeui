@@ -1270,7 +1270,7 @@ html:not([data-airhelm-desktop='mac']) .k-side__head {
   flex: none;
 }
 
-/* Segmented Switch (Projects / Recent / Running) */
+/* Segmented Switch (Recent / Projects / Starred / Running) */
 .k-seg {
   display: flex;
   align-items: center;
@@ -1282,15 +1282,17 @@ html:not([data-airhelm-desktop='mac']) .k-side__head {
 
 .k-seg__btn {
   flex: 1;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 3px;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 4px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 400;
+  white-space: nowrap;
   color: var(--muted);
   transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
@@ -1364,6 +1366,11 @@ html:not([data-airhelm-desktop='mac']) .k-side__head {
 }
 
 .k-thread-row:is(:hover, :focus-within, [data-menu-open='true']) .k-thread-row__body {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 88px), transparent calc(100% - 72px));
+  mask-image: linear-gradient(90deg, #000 calc(100% - 88px), transparent calc(100% - 72px));
+}
+
+.k-thread-row[data-archived='true']:is(:hover, :focus-within, [data-menu-open='true']) .k-thread-row__body {
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 62px), transparent calc(100% - 46px));
   mask-image: linear-gradient(90deg, #000 calc(100% - 62px), transparent calc(100% - 46px));
 }
@@ -1373,6 +1380,12 @@ html:not([data-airhelm-desktop='mac']) .k-side__head {
   align-items: center;
   gap: 7px;
   min-width: 0;
+}
+
+.k-thread-row__star {
+  color: var(--warn);
+  flex: none;
+  opacity: 0.92;
 }
 
 .k-thread-row__title {
@@ -1433,9 +1446,48 @@ html:not([data-airhelm-desktop='mac']) .k-side__head {
   color: var(--ink);
 }
 
+.k-row-tool[data-starred='true'] {
+  color: var(--warn);
+}
+
+.k-row-tool[data-starred='true']:hover {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
 .k-row-tool[data-danger='true']:hover {
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+.k-star-btn[aria-pressed='true'] {
+  color: var(--warn);
+}
+
+.k-star-btn[aria-pressed='true']:hover {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.k-side-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 14px;
+  text-align: center;
+}
+
+.k-side-empty__title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.k-side-empty__sub {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--faint);
 }
 
 /* Project Folder Header in Sidebar */
@@ -1460,9 +1512,23 @@ html:not([data-airhelm-desktop='mac']) .k-side__head {
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.k-proj-btn:hover {
+.k-proj-btn:hover,
+.k-proj-row:is(:hover, :focus-within, [data-menu-open='true']) .k-proj-btn {
   background: var(--bg-hover);
   color: var(--ink);
+}
+
+.k-proj-btn__body {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.k-proj-row:is(:hover, :focus-within, [data-menu-open='true']) .k-proj-btn__body {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 86px), transparent calc(100% - 70px));
+  mask-image: linear-gradient(90deg, #000 calc(100% - 86px), transparent calc(100% - 70px));
 }
 
 .k-proj-btn__arrow {

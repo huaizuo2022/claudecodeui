@@ -6,6 +6,7 @@ import {
   Search,
   Settings,
   SquarePen,
+  Star,
   Sun,
   ZoomIn,
   ZoomOut,
@@ -25,6 +26,7 @@ import type {
 type CommandPaletteProps = {
   open: boolean;
   recent: ConversationItem[];
+  starred?: ConversationItem[];
   projects: ProjectRecord[];
   isDark: boolean;
   activePaletteId?: string;
@@ -35,6 +37,7 @@ type CommandPaletteProps = {
     provider: ConversationItem['provider'];
   }) => void;
   onNewChat: (projectId?: string | null) => void;
+  onOpenStarred?: () => void;
   onOpenSettings: () => void;
   onOpenUsage: () => void;
   onOpenPairing: () => void;
@@ -54,12 +57,14 @@ type PaletteRow = {
 export function CommandPalette({
   open,
   recent,
+  starred = [],
   projects,
   isDark,
   activePaletteId,
   onClose,
   onSelectSession,
   onNewChat,
+  onOpenStarred,
   onOpenSettings,
   onOpenUsage,
   onOpenPairing,
@@ -108,6 +113,26 @@ export function CommandPalette({
         icon: <SquarePen size={15} />,
         run: () => onNewChat(),
       },
+      ...(onOpenStarred
+        ? [
+            {
+              id: 'act-starred',
+              label: '查看星标收藏',
+              meta:
+                starred.length > 0
+                  ? `${starred.length} 个星标对话`
+                  : undefined,
+              icon: (
+                <Star
+                  size={15}
+                  fill={starred.length > 0 ? 'currentColor' : 'none'}
+                  style={starred.length > 0 ? { color: 'var(--warn)' } : undefined}
+                />
+              ),
+              run: onOpenStarred,
+            },
+          ]
+        : []),
       {
         id: 'act-theme',
         label: isDark ? '切换为浅色外观' : '切换为深色外观',
@@ -177,8 +202,9 @@ export function CommandPalette({
       }
     }
 
+    const starredIds = new Set(starred.map((s) => s.sessionId));
     const seen = new Set<string>();
-    const sessionsPool = [...remoteHits, ...recent];
+    const sessionsPool = [...remoteHits, ...starred, ...recent];
     for (const s of sessionsPool) {
       if (seen.has(s.sessionId)) continue;
       if (
@@ -189,10 +215,16 @@ export function CommandPalette({
         continue;
       }
       seen.add(s.sessionId);
+      const isStarred = starredIds.has(s.sessionId) || Boolean(s.isStarred);
+      const metaParts = [
+        isStarred ? '★' : '',
+        s.projectDisplayName,
+        s.lastActivity ? formatRelativeAge(s.lastActivity) : '',
+      ].filter(Boolean);
       list.push({
         id: `s-${s.sessionId}`,
         label: s.sessionTitle || '未命名对话',
-        meta: `${s.projectDisplayName}${s.lastActivity ? ` · ${formatRelativeAge(s.lastActivity)}` : ''}`,
+        meta: metaParts.join(' · '),
         icon: <ProviderBadge provider={s.provider} />,
         run: () =>
           onSelectSession({
@@ -225,6 +257,7 @@ export function CommandPalette({
     onNewChat,
     onOpenPairing,
     onOpenSettings,
+    onOpenStarred,
     onOpenUsage,
     onSelectPalette,
     onSelectSession,
@@ -234,6 +267,7 @@ export function CommandPalette({
     query,
     recent,
     remoteHits,
+    starred,
   ]);
 
   if (!open) return null;

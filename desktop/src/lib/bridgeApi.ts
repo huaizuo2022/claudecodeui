@@ -226,10 +226,14 @@ export const bridgeApi = {
   },
 
   async toggleProjectStar(projectId: string): Promise<{ isStarred?: boolean }> {
-    return apiFetch<{ isStarred?: boolean }>(
+    const res = await apiFetch<
+      ApiEnvelope<{ isStarred?: boolean }> & { isStarred?: boolean }
+    >(
       `/api/projects/${encodeURIComponent(projectId)}/toggle-star`,
       { method: 'POST' },
     );
+    const isStarred = res.data?.isStarred ?? res.isStarred;
+    return { isStarred };
   },
 
   async listRecentConversations(
@@ -256,6 +260,13 @@ export const bridgeApi = {
   async listPinnedSessions(): Promise<ConversationItem[]> {
     const res = await apiFetch<ApiEnvelope<{ sessions: ConversationItem[] }>>(
       '/api/providers/sessions/pinned',
+    );
+    return res.data?.sessions ?? [];
+  },
+
+  async listStarredSessions(): Promise<ConversationItem[]> {
+    const res = await apiFetch<ApiEnvelope<{ sessions: ConversationItem[] }>>(
+      '/api/providers/sessions/starred',
     );
     return res.data?.sessions ?? [];
   },
@@ -328,10 +339,17 @@ export const bridgeApi = {
     });
   },
 
-  async toggleSessionStar(sessionId: string): Promise<void> {
-    await apiFetch(`/api/providers/sessions/${encodeURIComponent(sessionId)}/toggle-star`, {
+  async toggleSessionStar(sessionId: string): Promise<{ isStarred: boolean }> {
+    const res = await apiFetch<
+      ApiEnvelope<{ isStarred?: boolean }> & { isStarred?: boolean }
+    >(`/api/providers/sessions/${encodeURIComponent(sessionId)}/toggle-star`, {
       method: 'POST',
     });
+    const isStarred = res.data?.isStarred ?? res.isStarred;
+    if (typeof isStarred !== 'boolean') {
+      throw new Error('会话加星响应格式异常');
+    }
+    return { isStarred };
   },
 
   async getSessionTokenUsage(sessionId: string): Promise<TokenUsageSnapshot | null> {

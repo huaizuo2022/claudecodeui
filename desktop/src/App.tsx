@@ -11,6 +11,7 @@ import {
   Pencil,
   Pin,
   ShieldAlert,
+  Star,
   Terminal,
   WifiOff,
 } from 'lucide-react';
@@ -243,6 +244,7 @@ export function App() {
   // Bridge workspace state
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [pinned, setPinned] = useState<ConversationItem[]>([]);
+  const [starred, setStarred] = useState<ConversationItem[]>([]);
   const [recent, setRecent] = useState<ConversationItem[]>([]);
   const [archived, setArchived] = useState<ArchivedSessionItem[]>([]);
   const [running, setRunning] = useState<RunningSessionItem[]>([]);
@@ -344,6 +346,8 @@ export function App() {
   const skipNextHistoryResetRef = useRef<string | null>(null);
   const upsertRefreshTimerRef = useRef<number | null>(null);
   const recentRefreshTimerRef = useRef<number | null>(null);
+  const sessionStarSeqRef = useRef<Map<string, number>>(new Map());
+  const projectStarSeqRef = useRef<Map<string, number>>(new Map());
   const toastTimerRef = useRef<number | null>(null);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
@@ -407,7 +411,8 @@ export function App() {
     const unsubNav = ipc.onNavigateSession?.((sessionId) => {
       const match =
         recent.find((r) => r.sessionId === sessionId) ??
-        pinned.find((p) => p.sessionId === sessionId);
+        pinned.find((p) => p.sessionId === sessionId) ??
+        starred.find((s) => s.sessionId === sessionId);
       setScreen({
         kind: 'thread',
         sessionId,
@@ -425,7 +430,7 @@ export function App() {
       unsubNav?.();
       unsubApproval?.();
     };
-  }, [pinned, recent, updatePrefs]);
+  }, [pinned, recent, starred, updatePrefs]);
 
   const stepZoom = useCallback(
     (delta: number) => {
@@ -520,15 +525,16 @@ export function App() {
     }
   }, []);
 
-  // Fast workspace refresh: never block recent/pinned/running/capabilities on the
+  // Fast workspace refresh: never block recent/pinned/starred/running/capabilities on the
   // heavy /api/projects provider scan. Only trigger /api/projects in the background
   // on initial load or explicit manual refresh.
   const refreshWorkspace = useCallback(async (includeProjects = false) => {
     setIsRefreshing(true);
     try {
-      const [recentList, pinnedList, archivedList, runningList, caps, botList] = await Promise.all([
+      const [recentList, pinnedList, starredList, archivedList, runningList, caps, botList] = await Promise.all([
         fetchRecentForFilter(prefsRef.current.providerFilter),
         bridgeApi.listPinnedSessions().catch(() => [] as ConversationItem[]),
+        bridgeApi.listStarredSessions().catch(() => null),
         bridgeApi.listArchivedSessions().catch(() => [] as ArchivedSessionItem[]),
         bridgeApi.listRunningSessions().catch(() => [] as RunningSessionItem[]),
         bridgeApi.getCapabilities().catch(() => [] as ProviderCapability[]),
@@ -536,6 +542,7 @@ export function App() {
       ]);
       setRecent(recentList);
       setPinned(pinnedList);
+      if (starredList) setStarred(starredList);
       setArchived(archivedList);
       setRunning((prev) => (areRunningSessionsEqual(prev, runningList) ? prev : runningList));
       if (caps.length > 0) setCapabilities(caps);
@@ -752,9 +759,11 @@ export function App() {
             void Promise.all([
               fetchRecentForFilter(prefsRef.current.providerFilter),
               bridgeApi.listPinnedSessions().catch(() => null),
-            ]).then(([recentList, pinnedList]) => {
+              bridgeApi.listStarredSessions().catch(() => null),
+            ]).then(([recentList, pinnedList, starredList]) => {
               setRecent(recentList);
               if (pinnedList) setPinned(pinnedList);
+              if (starredList) setStarred(starredList);
             });
           }, 500);
         }
@@ -1581,7 +1590,8 @@ export function App() {
       );
       const sourceMatch =
         recent.find((r) => r.sessionId === sessionId) ??
-        pinned.find((p) => p.sessionId === sessionId);
+        pinned.find((p) => p.sessionId === sessionId) ??
+        starred.find((s) => s.sessionId === sessionId);
       const matchedProject = projects.find((p) => p.fullPath === forked.projectPath);
       setScreen({
         kind: 'thread',
@@ -1679,12 +1689,145 @@ export function App() {
     }
   };
 
+  const starredSessionIds = useMemo(
+    () => new Set(starred.map((s) => s.sessionId)),
+    [starred],
+  );
+
+  const handleToggleSessionStar = async (
+    sessionId: string,
+    snapshot?: Partial<ConversationItem>,
+  ) => {
+    const existing =
+      starred.find((s) => s.sessionId === sessionId) ??
+      recent.find((r) => r.sessionId === sessionId) ??
+      pinned.find((p) => p.sessionId === sessionId) ??
+      null;
+
+    let projectMatch: ProjectRecord | null = null;
+    let projectSessionMatch: ProjectRecord['sessions'][number] | null = null;
+    if (!existing) {
+      for (const proj of projects) {
+        const found = proj.sessions?.find((s) => s.id === sessionId);
+        if (found) {
+          projectMatch = proj;
+          projectSessionMatch = found;
+          break;
+        }
+      }
+    }
+
+    const wasStarred = starredSessionIds.has(sessionId);
+    const nextStarred = !wasStarred;
+
+    const entry: ConversationItem = {
+      sessionId,
+      provider:
+        existing?.provider ??
+        snapshot?.provider ??
+        projectSessionMatch?.provider ??
+        'claude',
+      projectId:
+        existing?.projectId ??
+        snapshot?.projectId ??
+        projectMatch?.projectId ??
+        null,
+      projectDisplayName:
+        existing?.projectDisplayName ??
+        snapshot?.projectDisplayName ??
+        projectMatch?.displayName ??
+        '',
+      sessionTitle:
+        existing?.sessionTitle ??
+        snapshot?.sessionTitle ??
+        projectSessionMatch?.summary ??
+        '未命名对话',
+      lastActivity:
+        existing?.lastActivity ??
+        snapshot?.lastActivity ??
+        projectSessionMatch?.lastActivity ??
+        new Date().toISOString(),
+      isProjectStarred:
+        existing?.isProjectStarred ??
+        snapshot?.isProjectStarred ??
+        projectMatch?.isStarred ??
+        false,
+      isStarred: nextStarred,
+    };
+
+    const applyLocalSessionStar = (targetStarred: boolean) => {
+      setStarred((prev) => {
+        const rest = prev.filter((item) => item.sessionId !== sessionId);
+        if (!targetStarred) return rest;
+        const nextList = [{ ...entry, isStarred: true }, ...rest];
+        nextList.sort(
+          (a, b) => Date.parse(b.lastActivity || '') - Date.parse(a.lastActivity || ''),
+        );
+        return nextList;
+      });
+      setRecent((prev) =>
+        prev.map((item) =>
+          item.sessionId === sessionId ? { ...item, isStarred: targetStarred } : item,
+        ),
+      );
+      setPinned((prev) =>
+        prev.map((item) =>
+          item.sessionId === sessionId ? { ...item, isStarred: targetStarred } : item,
+        ),
+      );
+    };
+
+    const seq = (sessionStarSeqRef.current.get(sessionId) ?? 0) + 1;
+    sessionStarSeqRef.current.set(sessionId, seq);
+    applyLocalSessionStar(nextStarred);
+
+    try {
+      const res = await bridgeApi.toggleSessionStar(sessionId);
+      if (sessionStarSeqRef.current.get(sessionId) !== seq) return;
+      applyLocalSessionStar(res.isStarred);
+      notify(res.isStarred ? '已为会话加星' : '已取消会话加星');
+    } catch (err) {
+      if (sessionStarSeqRef.current.get(sessionId) !== seq) return;
+      applyLocalSessionStar(wasStarred);
+      notify(err instanceof Error ? err.message : '更新会话星标状态失败');
+    }
+  };
+
   const handleToggleProjectStar = async (projectId: string) => {
+    const targetProject = projects.find((p) => p.projectId === projectId);
+    const wasStarred = Boolean(targetProject?.isStarred);
+    const nextStarred = !wasStarred;
+
+    const applyLocalProjectStar = (targetStarred: boolean) => {
+      setProjects((prev) =>
+        prev.map((proj) =>
+          proj.projectId === projectId ? { ...proj, isStarred: targetStarred } : proj,
+        ),
+      );
+      const syncConv = (list: ConversationItem[]) =>
+        list.map((item) =>
+          item.projectId === projectId
+            ? { ...item, isProjectStarred: targetStarred }
+            : item,
+        );
+      setRecent(syncConv);
+      setPinned(syncConv);
+      setStarred(syncConv);
+    };
+
+    const seq = (projectStarSeqRef.current.get(projectId) ?? 0) + 1;
+    projectStarSeqRef.current.set(projectId, seq);
+    applyLocalProjectStar(nextStarred);
+
     try {
       const res = await bridgeApi.toggleProjectStar(projectId);
-      notify(res.isStarred ? '已星标收藏项目' : '已取消项目星标');
-      void refreshWorkspace(true);
+      if (projectStarSeqRef.current.get(projectId) !== seq) return;
+      const settled = typeof res.isStarred === 'boolean' ? res.isStarred : nextStarred;
+      applyLocalProjectStar(settled);
+      notify(settled ? '已为项目加星' : '已取消项目加星');
     } catch (err) {
+      if (projectStarSeqRef.current.get(projectId) !== seq) return;
+      applyLocalProjectStar(wasStarred);
       notify(err instanceof Error ? err.message : '更新项目收藏状态失败');
     }
   };
@@ -1779,9 +1922,13 @@ export function App() {
     screen.kind === 'thread'
       ? recent.find((r) => r.sessionId === screen.sessionId) ??
         pinned.find((p) => p.sessionId === screen.sessionId) ??
+        starred.find((s) => s.sessionId === screen.sessionId) ??
         archived.find((a) => a.sessionId === screen.sessionId) ??
         null
       : null;
+
+  const activeThreadStarred =
+    screen.kind === 'thread' && starredSessionIds.has(screen.sessionId);
 
   const activeProject =
     screen.kind === 'thread'
@@ -1939,6 +2086,7 @@ export function App() {
         providerFilter={prefs.providerFilter}
         projects={projects}
         pinned={pinned}
+        starred={starred}
         recent={recent}
         archived={archived}
         running={running}
@@ -1995,6 +2143,7 @@ export function App() {
           });
         }}
         onTogglePin={(sid, isPinned) => void handleTogglePin(sid, isPinned)}
+        onToggleSessionStar={(sid, item) => void handleToggleSessionStar(sid, item)}
         onRenameSession={(sid, title) => void handleRenameSession(sid, title)}
         onForkSession={(sid) => void handleForkSession(sid)}
         onClearSessionContext={(sid) => void handleClearSessionContext(sid)}
@@ -2123,6 +2272,28 @@ export function App() {
                         <Copy size={12.5} />
                       )}
                     </button>
+                    <button
+                      type="button"
+                      className="k-icon-btn k-star-btn"
+                      aria-pressed={activeThreadStarred}
+                      title={activeThreadStarred ? '取消会话加星' : '为当前会话加星'}
+                      onClick={() =>
+                        void handleToggleSessionStar(screen.sessionId, {
+                          sessionId: screen.sessionId,
+                          provider: screen.provider,
+                          projectId: activeProject?.projectId ?? screen.projectId,
+                          projectDisplayName:
+                            activeProject?.displayName ??
+                            activeConversation?.projectDisplayName ??
+                            '',
+                          sessionTitle: activeConversation?.sessionTitle || '对话',
+                          lastActivity:
+                            activeConversation?.lastActivity ?? new Date().toISOString(),
+                        })
+                      }
+                    >
+                      <Star size={13} fill={activeThreadStarred ? 'currentColor' : 'none'} />
+                    </button>
                   </>
                 )}
                 {activeProject && (
@@ -2198,7 +2369,8 @@ export function App() {
                   }
                   const match =
                     recent.find((r) => r.sessionId === target.sessionId) ??
-                    pinned.find((p) => p.sessionId === target.sessionId);
+                    pinned.find((p) => p.sessionId === target.sessionId) ??
+                    starred.find((s) => s.sessionId === target.sessionId);
                   setScreen({
                     kind: 'thread',
                     sessionId: target.sessionId,
@@ -2472,6 +2644,7 @@ export function App() {
       <CommandPalette
         open={paletteOpen}
         recent={recent}
+        starred={starred}
         projects={projects}
         isDark={isDark}
         activePaletteId={isDark ? prefs.darkPalette : prefs.lightPalette}
@@ -2487,6 +2660,10 @@ export function App() {
         onNewChat={(projectId) => {
           if (projectId) setSelectedProjectId(projectId);
           setScreen({ kind: 'start', projectId: projectId ?? selectedProjectId });
+        }}
+        onOpenStarred={() => {
+          setSidebarCollapsed(false);
+          updatePrefs({ sidebarView: 'starred' });
         }}
         onOpenSettings={() => {
           setScreen((cur) => {

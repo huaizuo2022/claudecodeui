@@ -99,6 +99,7 @@ type SidebarProps = {
   providerFilter: ProviderId[];
   projects: ProjectRecord[];
   pinned: ConversationItem[];
+  starred: ConversationItem[];
   recent: ConversationItem[];
   archived: ArchivedSessionItem[];
   running: RunningSessionItem[];
@@ -119,6 +120,7 @@ type SidebarProps = {
     provider: ConversationItem['provider'];
   }) => void;
   onTogglePin: (sessionId: string, currentlyPinned: boolean) => void;
+  onToggleSessionStar: (sessionId: string, item?: ConversationItem) => void;
   onRenameSession: (sessionId: string, newTitle: string) => void;
   onForkSession: (sessionId: string) => void;
   onClearSessionContext: (sessionId: string) => void;
@@ -150,6 +152,7 @@ export function Sidebar({
   providerFilter,
   projects,
   pinned,
+  starred,
   recent,
   archived,
   running,
@@ -166,6 +169,7 @@ export function Sidebar({
   onOpenBotChat,
   onSelectSession,
   onTogglePin,
+  onToggleSessionStar,
   onRenameSession,
   onForkSession,
   onClearSessionContext,
@@ -391,6 +395,7 @@ export function Sidebar({
   );
 
   const pinnedIds = useMemo(() => new Set(pinned.map((item) => item.sessionId)), [pinned]);
+  const starredIds = useMemo(() => new Set(starred.map((item) => item.sessionId)), [starred]);
   const runningIds = useMemo(() => new Set(running.map((item) => item.sessionId)), [running]);
   const activeSessionId = screen.kind === 'thread' ? screen.sessionId : null;
   const isSettings = screen.kind === 'settings';
@@ -405,6 +410,7 @@ export function Sidebar({
   ) => {
     const isActive = activeSessionId === item.sessionId;
     const isPinned = pinnedIds.has(item.sessionId);
+    const isStarred = starredIds.has(item.sessionId);
     const isBusy = runningIds.has(item.sessionId);
     const age = formatRelativeAge(item.lastActivity);
     const isArchived = Boolean(options?.archived);
@@ -470,6 +476,14 @@ export function Sidebar({
                   <ProviderBadge provider={item.provider} />
                 )}
                 <span className="k-thread-row__title">{item.sessionTitle || '未命名对话'}</span>
+                {isStarred && !isArchived && (
+                  <Star
+                    size={11}
+                    fill="currentColor"
+                    className="k-thread-row__star"
+                    aria-label="已加星"
+                  />
+                )}
               </span>
               {showProject && (
                 <span className="k-thread-row__sub">
@@ -501,17 +515,31 @@ export function Sidebar({
                 <ArchiveRestore size={13} />
               </button>
             ) : (
-              <button
-                type="button"
-                className="k-row-tool"
-                title={isPinned ? '取消置顶' : '置顶对话'}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onTogglePin(item.sessionId, isPinned);
-                }}
-              >
-                <Pin size={13} fill={isPinned ? 'currentColor' : 'none'} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="k-row-tool"
+                  data-starred={isStarred ? 'true' : undefined}
+                  title={isStarred ? '取消会话加星' : '为会话加星'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleSessionStar(item.sessionId, item);
+                  }}
+                >
+                  <Star size={13} fill={isStarred ? 'currentColor' : 'none'} />
+                </button>
+                <button
+                  type="button"
+                  className="k-row-tool"
+                  title={isPinned ? '取消置顶' : '置顶对话'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTogglePin(item.sessionId, isPinned);
+                  }}
+                >
+                  <Pin size={13} fill={isPinned ? 'currentColor' : 'none'} />
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -519,7 +547,7 @@ export function Sidebar({
               data-ctx-trigger="true"
               aria-haspopup="menu"
               aria-expanded={isMenuOpen}
-              title="更多操作（复制 Session ID / 恢复命令 / 重命名 / Fork / 归档 / 删除）"
+              title="更多操作（加星 / 复制 Session ID / 恢复命令 / 重命名 / Fork / 归档 / 删除）"
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
@@ -560,6 +588,7 @@ export function Sidebar({
         bg: 'var(--bg-chip)',
       };
       const isPinned = pinnedIds.has(item.sessionId);
+      const isStarred = starredIds.has(item.sessionId);
       const isBusy = runningIds.has(item.sessionId);
       const matchedProject = item.projectId ? projectById.get(item.projectId) ?? null : null;
       const resolvedProjectPath = explicitProjectPath || matchedProject?.fullPath || null;
@@ -780,6 +809,20 @@ export function Sidebar({
         },
         {
           kind: 'item',
+          key: 'session-star',
+          label: isStarred ? '取消会话加星' : '为会话加星',
+          sublabel: '仅标记此会话，与手机端星标同步',
+          icon: (
+            <Star
+              size={13.5}
+              fill={isStarred ? 'currentColor' : 'none'}
+              style={isStarred ? { color: 'var(--warn)' } : undefined}
+            />
+          ),
+          onSelect: () => onToggleSessionStar(item.sessionId, item),
+        },
+        {
+          kind: 'item',
           key: 'rename',
           label: '重命名',
           icon: <Pencil size={13.5} />,
@@ -811,14 +854,30 @@ export function Sidebar({
       if (matchedProject || resolvedProjectPath) {
         entries.push({ kind: 'separator', key: 'sep-project' });
         if (matchedProject) {
-          entries.push({
-            kind: 'item',
-            key: 'new-chat-in-project',
-            label: '在此项目新建对话',
-            hint: matchedProject.displayName,
-            icon: <SquarePen size={13.5} />,
-            onSelect: () => onNewChat(matchedProject.projectId),
-          });
+          entries.push(
+            {
+              kind: 'item',
+              key: 'new-chat-in-project',
+              label: '在此项目新建对话',
+              hint: matchedProject.displayName,
+              icon: <SquarePen size={13.5} />,
+              onSelect: () => onNewChat(matchedProject.projectId),
+            },
+            {
+              kind: 'item',
+              key: 'proj-star-from-session',
+              label: matchedProject.isStarred ? '取消项目加星' : '为项目加星',
+              hint: matchedProject.displayName,
+              icon: (
+                <Star
+                  size={13.5}
+                  fill={matchedProject.isStarred ? 'currentColor' : 'none'}
+                  style={matchedProject.isStarred ? { color: 'var(--warn)' } : undefined}
+                />
+              ),
+              onSelect: () => onToggleProjectStar(matchedProject.projectId),
+            },
+          );
         }
         if (resolvedProjectPath) {
           entries.push({
@@ -1053,6 +1112,7 @@ export function Sidebar({
   }, [
     menuState,
     pinnedIds,
+    starredIds,
     runningIds,
     projectById,
     providerIdLookup,
@@ -1069,6 +1129,7 @@ export function Sidebar({
     onDeleteSession,
     onAbortSession,
     onTogglePin,
+    onToggleSessionStar,
     onForkSession,
     onClearSessionContext,
     onNewChat,
@@ -1131,6 +1192,11 @@ export function Sidebar({
   const visibleRecent = recent.filter(
     (item) => matchesProvider(item.provider) && !isBotSession(item.sessionId, item.projectDisplayName),
   );
+  const visibleStarredSessions = starred
+    .filter(
+      (item) => matchesProvider(item.provider) && !isBotSession(item.sessionId, item.projectDisplayName),
+    )
+    .sort((a, b) => Date.parse(b.lastActivity || '') - Date.parse(a.lastActivity || ''));
   const visibleArchived = archived.filter(
     (item) => matchesProvider(item.provider) && !isBotSession(item.sessionId, item.projectDisplayName),
   );
@@ -1143,8 +1209,148 @@ export function Sidebar({
         (s) => matchesProvider(s.provider) && !isBotSession(s.id, proj.displayName),
       ),
     }))
-    .filter((proj) => !hasFilter || proj.sessions.length > 0);
+    .filter((proj) => !hasFilter || proj.sessions.length > 0)
+    .sort((a, b) => Number(Boolean(b.isStarred)) - Number(Boolean(a.isStarred)));
+  const visibleStarredProjects = visibleProjects.filter((proj) => Boolean(proj.isStarred));
+  const starredTotalCount = visibleStarredProjects.length + visibleStarredSessions.length;
   const unpinnedRecent = visibleRecent.filter((item) => !pinnedIds.has(item.sessionId));
+
+  const renderProjectItem = (project: ProjectRecord) => {
+    const isExpanded = !collapsedProjects.has(project.projectId);
+    const sessions = project.sessions ?? [];
+    const isProjRenaming = renamingProjectId === project.projectId;
+    const isProjMenuOpen = openMenuProjectId === project.projectId;
+    return (
+      <div key={project.projectId}>
+        <div
+          className="k-proj-row k-thread-row"
+          data-menu-open={isProjMenuOpen ? 'true' : undefined}
+          onContextMenu={(e) => {
+            if (e.shiftKey || isProjRenaming) return;
+            e.preventDefault();
+            e.stopPropagation();
+            openProjectMenu(project, { kind: 'point', x: e.clientX, y: e.clientY });
+          }}
+        >
+          {isProjRenaming ? (
+            <form
+              className="k-rename-inline"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const next = renameProjectDraft.trim();
+                if (next) onRenameProject(project.projectId, next);
+                setRenamingProjectId(null);
+              }}
+            >
+              <input
+                type="text"
+                className="k-rename-inline__input"
+                value={renameProjectDraft}
+                autoFocus
+                onChange={(e) => setRenameProjectDraft(e.target.value)}
+                onBlur={() => setRenamingProjectId(null)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setRenamingProjectId(null);
+                }}
+              />
+            </form>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="k-proj-btn"
+                aria-expanded={isExpanded}
+                onClick={() => onToggleProject(project.projectId)}
+                title={`${project.fullPath}（右键查看更多操作）`}
+              >
+                <span className="k-proj-btn__body">
+                  <ChevronRight size={13} className="k-proj-btn__arrow" />
+                  <MacFolderIcon size={14} />
+                  <span className="k-proj-btn__name">{project.displayName}</span>
+                  {project.isStarred && (
+                    <Star
+                      size={11}
+                      fill="currentColor"
+                      style={{ color: 'var(--warn)', flex: 'none' }}
+                    />
+                  )}
+                  <span className="k-nav-item__count">
+                    {hasFilter ? sessions.length : (project.sessionMeta?.total ?? sessions.length)}
+                  </span>
+                </span>
+              </button>
+              <div className="k-thread-row__tools" style={{ top: 2 }}>
+                <button
+                  type="button"
+                  className="k-row-tool"
+                  data-starred={project.isStarred ? 'true' : undefined}
+                  title={project.isStarred ? '取消项目加星' : '为项目加星'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleProjectStar(project.projectId);
+                  }}
+                >
+                  <Star size={13} fill={project.isStarred ? 'currentColor' : 'none'} />
+                </button>
+                <button
+                  type="button"
+                  className="k-row-tool"
+                  title={`在 ${project.displayName} 中新建对话`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onNewChat(project.projectId);
+                  }}
+                >
+                  <Plus size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="k-row-tool"
+                  data-ctx-trigger="true"
+                  aria-haspopup="menu"
+                  aria-expanded={isProjMenuOpen}
+                  title="更多项目操作"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isProjMenuOpen) {
+                      closeMenu();
+                      return;
+                    }
+                    openProjectMenu(project, {
+                      kind: 'rect',
+                      rect: e.currentTarget.getBoundingClientRect(),
+                      align: 'right',
+                    });
+                  }}
+                >
+                  <MoreHorizontal size={13} />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+        {isExpanded && sessions.length > 0 && (
+          <div style={{ paddingLeft: 10 }}>
+            {sessions.slice(0, 12).map((session) =>
+              renderConversationRow(
+                {
+                  sessionId: session.id,
+                  provider: session.provider,
+                  projectId: project.projectId,
+                  projectDisplayName: project.displayName,
+                  sessionTitle: session.summary || '未命名对话',
+                  lastActivity: session.lastActivity ?? null,
+                },
+                false,
+                { projectPath: project.fullPath },
+              ),
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const totalBotRunning = bots.reduce(
     (sum, b) =>
@@ -1392,20 +1598,85 @@ export function Sidebar({
           <button
             type="button"
             className="k-seg__btn"
+            aria-pressed={sidebarView === 'starred'}
+            onClick={() => onChangeView('starred')}
+            title="星标项目与星标对话"
+          >
+            <Star
+              size={11}
+              fill={starredTotalCount > 0 ? 'currentColor' : 'none'}
+              style={starredTotalCount > 0 ? { color: 'var(--warn)', flex: 'none' } : { flex: 'none' }}
+            />
+            <span>星标</span>
+            {starredTotalCount > 0 && (
+              <span style={{ fontSize: 10.5, color: 'var(--warn)', fontWeight: 600 }}>
+                {starredTotalCount > 99 ? '99+' : starredTotalCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            className="k-seg__btn"
             aria-pressed={sidebarView === 'running'}
             onClick={() => onChangeView('running')}
           >
-            <Activity size={12} />
+            <Activity size={11} style={{ flex: 'none' }} />
             <span>运行</span>
             {visibleRunning.length > 0 && (
-              <span style={{ fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>
+              <span style={{ fontSize: 10.5, color: 'var(--success)', fontWeight: 600 }}>
                 {visibleRunning.length}
               </span>
             )}
           </button>
         </div>
 
-        {sidebarView === 'running' ? (
+        {sidebarView === 'starred' ? (
+          <div style={{ marginTop: 8 }}>
+            {visibleStarredProjects.length === 0 && visibleStarredSessions.length === 0 ? (
+              <div className="k-side-empty">
+                <Star size={20} style={{ color: 'var(--faint)', opacity: 0.7 }} />
+                <div className="k-side-empty__title">
+                  {hasFilter ? '所选代理暂无星标内容' : '暂无星标内容'}
+                </div>
+                <div className="k-side-empty__sub">
+                  悬停或右键任意对话、项目，或在对话顶部点击星标图标即可收藏
+                </div>
+              </div>
+            ) : (
+              <>
+                {visibleStarredProjects.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <div className="k-side__label-row">
+                      <span className="k-side__label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Star size={11} fill="currentColor" style={{ color: 'var(--warn)' }} />
+                        星标项目
+                      </span>
+                      <span className="k-nav-item__count" style={{ color: 'var(--warn)' }}>
+                        {visibleStarredProjects.length}
+                      </span>
+                    </div>
+                    {visibleStarredProjects.map((project) => renderProjectItem(project))}
+                  </div>
+                )}
+
+                {visibleStarredSessions.length > 0 && (
+                  <div style={{ marginTop: visibleStarredProjects.length > 0 ? 10 : 0 }}>
+                    <div className="k-side__label-row">
+                      <span className="k-side__label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Star size={11} fill="currentColor" style={{ color: 'var(--warn)' }} />
+                        星标对话
+                      </span>
+                      <span className="k-nav-item__count" style={{ color: 'var(--warn)' }}>
+                        {visibleStarredSessions.length}
+                      </span>
+                    </div>
+                    {visibleStarredSessions.map((item) => renderConversationRow(item, true))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        ) : sidebarView === 'running' ? (
           <div style={{ marginTop: 8 }}>
             <div className="k-side__label-row">
               <span className="k-side__label">正在运行的会话</span>
@@ -1435,128 +1706,7 @@ export function Sidebar({
                 所选代理暂无匹配项目
               </div>
             ) : (
-              visibleProjects.map((project) => {
-                const isExpanded = !collapsedProjects.has(project.projectId);
-                const sessions = project.sessions ?? [];
-                const isProjRenaming = renamingProjectId === project.projectId;
-                const isProjMenuOpen = openMenuProjectId === project.projectId;
-                return (
-                  <div key={project.projectId}>
-                    <div
-                      className="k-proj-row k-thread-row"
-                      data-menu-open={isProjMenuOpen ? 'true' : undefined}
-                      onContextMenu={(e) => {
-                        if (e.shiftKey || isProjRenaming) return;
-                        e.preventDefault();
-                        e.stopPropagation();
-                        openProjectMenu(project, { kind: 'point', x: e.clientX, y: e.clientY });
-                      }}
-                    >
-                      {isProjRenaming ? (
-                        <form
-                          className="k-rename-inline"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const next = renameProjectDraft.trim();
-                            if (next) onRenameProject(project.projectId, next);
-                            setRenamingProjectId(null);
-                          }}
-                        >
-                          <input
-                            type="text"
-                            className="k-rename-inline__input"
-                            value={renameProjectDraft}
-                            autoFocus
-                            onChange={(e) => setRenameProjectDraft(e.target.value)}
-                            onBlur={() => setRenamingProjectId(null)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Escape') setRenamingProjectId(null);
-                            }}
-                          />
-                        </form>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            className="k-proj-btn"
-                            aria-expanded={isExpanded}
-                            onClick={() => onToggleProject(project.projectId)}
-                            title={`${project.fullPath}（右键查看更多操作）`}
-                          >
-                            <ChevronRight size={13} className="k-proj-btn__arrow" />
-                            <MacFolderIcon size={14} />
-                            <span className="k-proj-btn__name">{project.displayName}</span>
-                            {project.isStarred && (
-                              <Star
-                                size={11}
-                                fill="currentColor"
-                                style={{ color: 'var(--warn)', flex: 'none' }}
-                              />
-                            )}
-                            <span className="k-nav-item__count">
-                              {hasFilter ? sessions.length : (project.sessionMeta?.total ?? sessions.length)}
-                            </span>
-                          </button>
-                          <div className="k-thread-row__tools" style={{ top: 2 }}>
-                            <button
-                              type="button"
-                              className="k-row-tool"
-                              title={`在 ${project.displayName} 中新建对话`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onNewChat(project.projectId);
-                              }}
-                            >
-                              <Plus size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              className="k-row-tool"
-                              data-ctx-trigger="true"
-                              aria-haspopup="menu"
-                              aria-expanded={isProjMenuOpen}
-                              title="更多项目操作"
-                              onMouseDown={(e) => e.stopPropagation()}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (isProjMenuOpen) {
-                                  closeMenu();
-                                  return;
-                                }
-                                openProjectMenu(project, {
-                                  kind: 'rect',
-                                  rect: e.currentTarget.getBoundingClientRect(),
-                                  align: 'right',
-                                });
-                              }}
-                            >
-                              <MoreHorizontal size={13} />
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                    {isExpanded && sessions.length > 0 && (
-                      <div style={{ paddingLeft: 10 }}>
-                        {sessions.slice(0, 12).map((session) =>
-                          renderConversationRow(
-                            {
-                              sessionId: session.id,
-                              provider: session.provider,
-                              projectId: project.projectId,
-                              projectDisplayName: project.displayName,
-                              sessionTitle: session.summary || '未命名对话',
-                              lastActivity: session.lastActivity ?? null,
-                            },
-                            false,
-                            { projectPath: project.fullPath },
-                          ),
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
+              visibleProjects.map((project) => renderProjectItem(project))
             )}
           </div>
         ) : (

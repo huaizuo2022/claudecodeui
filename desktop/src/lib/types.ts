@@ -15,7 +15,7 @@ export type ThemePaletteId = DarkPaletteId | LightPaletteId;
 export type TextSizePreset = 'small' | 'default' | 'large' | 'xlarge';
 export type ConversationWidth = 'standard' | 'wide';
 export type SoundMode = 'background' | 'always' | 'off';
-export type SidebarViewMode = 'projects' | 'recent' | 'running';
+export type SidebarViewMode = 'projects' | 'recent' | 'starred' | 'running';
 export type MainScreen =
   | { kind: 'start'; projectId?: string | null }
   | { kind: 'thread'; sessionId: string; projectId: string | null; provider: ProviderId }

@@ -231,6 +231,7 @@ export const ALL_THEME_PALETTES: ThemePaletteMeta[] = [...DARK_PALETTES, ...LIGH
 
 const VALID_DARK_PALETTES = new Set<string>(DARK_PALETTES.map((p) => p.id));
 const VALID_LIGHT_PALETTES = new Set<string>(LIGHT_PALETTES.map((p) => p.id));
+const VALID_SIDEBAR_VIEWS = new Set<string>(['recent', 'projects', 'starred', 'running']);
 
 export const ZOOM_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 0.8, label: '80%' },
@@ -299,6 +300,10 @@ export function loadPrefs(): DesktopPrefs {
           : DEFAULT_PREFS.lightPalette,
       zoom: normalizeZoom(parsed.zoom),
       sidebarWidth: Math.min(400, Math.max(220, Number(parsed.sidebarWidth) || 272)),
+      sidebarView:
+        typeof parsed.sidebarView === 'string' && VALID_SIDEBAR_VIEWS.has(parsed.sidebarView)
+          ? (parsed.sidebarView as DesktopPrefs['sidebarView'])
+          : DEFAULT_PREFS.sidebarView,
       collapsedProjects: Array.isArray(parsed.collapsedProjects) ? parsed.collapsedProjects : [],
       providerFilter: Array.isArray(parsed.providerFilter) ? parsed.providerFilter : [],
     };
