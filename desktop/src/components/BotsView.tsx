@@ -88,6 +88,22 @@ function isRealProject(p: ProjectRecord): boolean {
   return !p.fullPath.includes('/.cloudcli/bots/') && !p.fullPath.endsWith('/.cloudcli/bots');
 }
 
+function cleanGrantPathInput(raw: string): string {
+  let cleaned = raw.trim();
+  if (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned;
+}
+
+function isValidGrantPathInput(p: string): boolean {
+  return p.startsWith('/') || p === '~' || p.startsWith('~/');
+}
+
 export function BotsView({
   bots,
   selectedBotId,
@@ -231,6 +247,8 @@ export function BotsView({
     setEditPalette(selectedBot.avatarPalette || 'amber');
     setEditProvider(selectedBot.provider || 'antigravity');
     setEditGrants(selectedBot.grants ?? []);
+    setGrantPickPath('');
+    setCustomGrantPath('');
     setWorkProjectPath(selectedBot.grants?.[0]?.projectPath ?? '');
     const firstNote = selectedBot.notes?.[0];
     if (firstNote) {
@@ -243,6 +261,23 @@ export function BotsView({
       setNoteContentDraft('');
     }
   }, [selectedBot?.botId]);
+
+  const selectedBotGrantsKey = useMemo(
+    () => JSON.stringify(selectedBot?.grants ?? []),
+    [selectedBot?.grants],
+  );
+
+  // Keep grant list aligned with server truth after refreshes when not mid-save
+  useEffect(() => {
+    if (!selectedBot || savingBrain) return;
+    setEditGrants(selectedBot.grants ?? []);
+    setWorkProjectPath((prev) =>
+      prev && (selectedBot.grants ?? []).some((g) => g.projectPath === prev)
+        ? prev
+        : (selectedBot.grants?.[0]?.projectPath ?? ''),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBot?.botId, selectedBotGrantsKey]);
 
   // Keep note preview fresh when Bot writes a note via MCP while drawer is open
   useEffect(() => {
@@ -309,19 +344,66 @@ export function BotsView({
     }
   };
 
-  const handleSaveBrainAndSettings = async () => {
-    if (!selectedBot) return;
+  const persistGrants = async (nextGrants: BotProjectGrant[], successMessage: string): Promise<boolean> => {
+    if (!selectedBot) return false;
+    const prevGrants = editGrants;
+    setEditGrants(nextGrants);
     setSavingBrain(true);
     try {
-      await bridgeApi.updateBot(selectedBot.botId, {
+      const updated = await bridgeApi.updateBot(selectedBot.botId, { grants: nextGrants });
+      setEditGrants(updated.grants ?? []);
+      setWorkProjectPath((prev) =>
+        prev && updated.grants.some((g) => g.projectPath === prev)
+          ? prev
+          : (updated.grants[0]?.projectPath ?? ''),
+      );
+      await onRefreshBots();
+      onNotify(successMessage);
+      return true;
+    } catch (err) {
+      setEditGrants(prevGrants);
+      onNotify(err instanceof Error ? err.message : '保存项目授权失败');
+      return false;
+    } finally {
+      setSavingBrain(false);
+    }
+  };
+
+  const handleSaveBrainAndSettings = async () => {
+    if (!selectedBot) return;
+    let grantsToSave = editGrants;
+    const pendingRaw = customGrantPath.trim() || grantPickPath.trim();
+    if (pendingRaw) {
+      const pendingPath = cleanGrantPathInput(pendingRaw);
+      if (!isValidGrantPathInput(pendingPath)) {
+        onNotify('项目目录必须是以 / 或 ~/ 开头的绝对路径（如 /Users/...）');
+        return;
+      }
+      grantsToSave = [
+        ...editGrants.filter((g) => g.projectPath !== pendingPath),
+        { projectPath: pendingPath, level: grantPickLevel },
+      ];
+    }
+
+    setSavingBrain(true);
+    try {
+      const updated = await bridgeApi.updateBot(selectedBot.botId, {
         name: editName.trim() || selectedBot.name,
         description: editDesc.trim(),
         avatarPreset: editPreset,
         avatarPalette: editPalette,
         provider: editProvider,
-        grants: editGrants,
+        grants: grantsToSave,
         roleMarkdown: roleDraft,
       });
+      setEditGrants(updated.grants ?? []);
+      setGrantPickPath('');
+      setCustomGrantPath('');
+      setWorkProjectPath((prev) =>
+        prev && updated.grants.some((g) => g.projectPath === prev)
+          ? prev
+          : (updated.grants[0]?.projectPath ?? ''),
+      );
       await onRefreshBots();
       onNotify('已保存大脑指令与授权配置（下轮对话自动生效）');
     } catch (err) {
@@ -469,19 +551,26 @@ export function BotsView({
     }
   };
 
-  const handleAddGrant = () => {
-    const targetPath = (customGrantPath.trim() || grantPickPath).trim();
+  const handleAddGrant = async (explicitPath?: string) => {
+    const rawTarget = explicitPath ?? (customGrantPath.trim() || grantPickPath);
+    const targetPath = cleanGrantPathInput(rawTarget);
     if (!targetPath) return;
-    if (!targetPath.startsWith('/')) {
-      onNotify('请输入以 / 开头的绝对路径');
+    if (!isValidGrantPathInput(targetPath)) {
+      onNotify('请输入以 / 或 ~/ 开头的绝对路径（如 /Users/...）');
       return;
     }
-    setEditGrants((prev) => {
-      const filtered = prev.filter((g) => g.projectPath !== targetPath);
-      return [...filtered, { projectPath: targetPath, level: grantPickLevel }];
-    });
-    setGrantPickPath('');
-    setCustomGrantPath('');
+    const nextGrants = [
+      ...editGrants.filter((g) => g.projectPath !== targetPath),
+      { projectPath: targetPath, level: grantPickLevel },
+    ];
+    const ok = await persistGrants(
+      nextGrants,
+      `已授权项目「${shortProjectName(targetPath, realProjects)}」（已自动保存）`,
+    );
+    if (ok) {
+      setGrantPickPath('');
+      setCustomGrantPath('');
+    }
   };
 
   const openDrawerTo = (tab: DrawerTab) => {
@@ -1091,12 +1180,15 @@ export function BotsView({
                                   className="k-input"
                                   style={{ width: 118, height: 28, fontSize: 11.5, flex: 'none' }}
                                   value={g.level}
+                                  disabled={savingBrain}
                                   onChange={(e) => {
                                     const level = e.target.value as BotGrantLevel;
-                                    setEditGrants((prev) =>
-                                      prev.map((item) =>
-                                        item.projectPath === g.projectPath ? { ...item, level } : item,
-                                      ),
+                                    const nextGrants = editGrants.map((item) =>
+                                      item.projectPath === g.projectPath ? { ...item, level } : item,
+                                    );
+                                    void persistGrants(
+                                      nextGrants,
+                                      `已更新「${shortProjectName(g.projectPath, realProjects)}」权限为 ${level}`,
                                     );
                                   }}
                                 >
@@ -1110,11 +1202,16 @@ export function BotsView({
                                   type="button"
                                   className="k-icon-btn"
                                   title="移除授权"
-                                  onClick={() =>
-                                    setEditGrants((prev) =>
-                                      prev.filter((item) => item.projectPath !== g.projectPath),
-                                    )
-                                  }
+                                  disabled={savingBrain}
+                                  onClick={() => {
+                                    const nextGrants = editGrants.filter(
+                                      (item) => item.projectPath !== g.projectPath,
+                                    );
+                                    void persistGrants(
+                                      nextGrants,
+                                      `已移除项目授权「${shortProjectName(g.projectPath, realProjects)}」`,
+                                    );
+                                  }}
                                 >
                                   <X size={13} />
                                 </button>
@@ -1127,12 +1224,18 @@ export function BotsView({
                           <select
                             className="k-input"
                             value={grantPickPath}
+                            disabled={savingBrain}
                             onChange={(e) => {
-                              setGrantPickPath(e.target.value);
-                              if (e.target.value) setCustomGrantPath('');
+                              const picked = e.target.value;
+                              if (!picked) {
+                                setGrantPickPath('');
+                                return;
+                              }
+                              setCustomGrantPath('');
+                              void handleAddGrant(picked);
                             }}
                           >
-                            <option value="">从已有项目选择…</option>
+                            <option value="">从已有项目选择（选中即自动授权保存）…</option>
                             {realProjects
                               .filter((p) => !editGrants.some((g) => g.projectPath === p.fullPath))
                               .map((p) => (
@@ -1147,10 +1250,17 @@ export function BotsView({
                             type="text"
                             className="k-input"
                             value={customGrantPath}
-                            placeholder="或直接输入本地目录绝对路径（如 /Users/...）"
+                            disabled={savingBrain}
+                            placeholder="或直接输入本地目录路径（如 /Users/... 或 ~/...，回车添加）"
                             onChange={(e) => {
                               setCustomGrantPath(e.target.value);
                               if (e.target.value) setGrantPickPath('');
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && customGrantPath.trim()) {
+                                e.preventDefault();
+                                void handleAddGrant();
+                              }
                             }}
                           />
                         </div>
@@ -1159,6 +1269,7 @@ export function BotsView({
                             className="k-input"
                             style={{ flex: 1, height: 30, fontSize: 12 }}
                             value={grantPickLevel}
+                            disabled={savingBrain}
                             onChange={(e) => setGrantPickLevel(e.target.value as BotGrantLevel)}
                           >
                             {GRANT_LEVELS.map((lvl) => (
@@ -1167,8 +1278,13 @@ export function BotsView({
                               </option>
                             ))}
                           </select>
-                          <button type="button" className="k-pill-btn" onClick={handleAddGrant}>
-                            <FolderPlus size={12.5} /> 添加
+                          <button
+                            type="button"
+                            className="k-pill-btn"
+                            disabled={savingBrain || !(customGrantPath.trim() || grantPickPath.trim())}
+                            onClick={() => void handleAddGrant()}
+                          >
+                            <FolderPlus size={12.5} /> 添加并保存
                           </button>
                         </div>
                       </div>

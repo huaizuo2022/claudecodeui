@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import fsSync from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -285,6 +286,21 @@ function normalizeProvider(raw: unknown): LLMProvider {
   return 'antigravity';
 }
 
+function expandGrantPath(rawPath: string): string {
+  let cleaned = rawPath.trim();
+  if (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned) return '';
+  if (cleaned === '~') return os.homedir();
+  if (cleaned.startsWith('~/')) return path.join(os.homedir(), cleaned.slice(2));
+  return cleaned;
+}
+
 function normalizeGrants(raw: unknown): BotProjectGrant[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
@@ -292,13 +308,23 @@ function normalizeGrants(raw: unknown): BotProjectGrant[] {
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') continue;
     const rec = entry as Record<string, unknown>;
-    const projectPath = typeof rec.projectPath === 'string' ? rec.projectPath.trim() : '';
+    const rawPath = typeof rec.projectPath === 'string' ? rec.projectPath.trim() : '';
+    if (!rawPath) continue;
+    const expanded = expandGrantPath(rawPath);
+    if (!expanded) continue;
+    if (!path.isAbsolute(expanded)) {
+      throw new AppError(`Grant projectPath "${rawPath}" must be an absolute path.`, {
+        code: 'INVALID_GRANT_PATH',
+        statusCode: 400,
+      });
+    }
+    const resolved = path.resolve(expanded);
+    if (seen.has(resolved)) continue;
     const level = typeof rec.level === 'string' && VALID_GRANT_LEVELS.has(rec.level as BotGrantLevel)
       ? (rec.level as BotGrantLevel)
       : 'commands';
-    if (!projectPath || !path.isAbsolute(projectPath) || seen.has(projectPath)) continue;
-    seen.add(projectPath);
-    out.push({ projectPath: path.resolve(projectPath), level });
+    seen.add(resolved);
+    out.push({ projectPath: resolved, level });
   }
   return out;
 }

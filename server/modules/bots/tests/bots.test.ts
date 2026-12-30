@@ -179,3 +179,35 @@ test('botsService manages Bot CRUD, ROLE.md, persistent notes, grants, and Git W
     assert.equal(await botsService.deleteBot(bot.botId), true);
   });
 });
+
+test('botsService normalizes quoted and home-relative grant paths and rejects relative paths', async () => {
+  await withIsolatedBotsEnv(async (tempRoot) => {
+    const repoDir = path.join(tempRoot, 'demo-repo');
+    const bot = await botsService.createBot({
+      name: '授权校验测试',
+      provider: 'antigravity',
+    });
+
+    // Supports ~/ expansion, outer quotes, trailing slashes, and deduplication.
+    const updated = await botsService.updateBot(bot.botId, {
+      grants: [
+        { projectPath: ` "${repoDir}/" `, level: 'write' },
+        { projectPath: repoDir, level: 'full' },
+        { projectPath: '~/demo-home-project', level: 'commands' },
+      ],
+    });
+    assert.deepEqual(updated.grants, [
+      { projectPath: path.resolve(repoDir), level: 'write' },
+      { projectPath: path.resolve(path.join(os.homedir(), 'demo-home-project')), level: 'commands' },
+    ]);
+
+    // Rejects invalid relative paths instead of silently persisting an empty list.
+    await assert.rejects(
+      () =>
+        botsService.updateBot(bot.botId, {
+          grants: [{ projectPath: 'relative/project', level: 'commands' }],
+        }),
+      /must be an absolute path/,
+    );
+  });
+});
