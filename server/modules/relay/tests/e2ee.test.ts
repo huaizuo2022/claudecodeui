@@ -167,7 +167,59 @@ test('POST /api/e2ee/rpc encrypts request/response end-to-end and blocks disallo
     assert.equal(innerJson.body.prompt, 'refactor auth.ts');
     assert.equal(innerJson.query.mode, 'fast');
 
-    // 2. Disallowed path (recursive /api/e2ee/rpc or traversal) must return 400
+    // 2. Binary response mode (`bin: true`) + HTTP Range 206 forwarding without Base64 inflation
+    app.get('/api/video-chunk', (req, res) => {
+      const range = req.header('range') ?? '';
+      const full = Buffer.from('0123456789abcdef', 'utf8');
+      if (range === 'bytes=4-9') {
+        const slice = full.subarray(4, 10);
+        res.status(206);
+        res.setHeader('Content-Type', 'video/mp4');
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Content-Range', `bytes 4-9/${full.length}`);
+        res.setHeader('Content-Length', String(slice.length));
+        res.send(slice);
+        return;
+      }
+      res.status(200).send(full);
+    });
+
+    const binEnvelope = {
+      m: 'GET',
+      p: '/api/video-chunk',
+      h: { Range: 'bytes=4-9' },
+      bin: true,
+    };
+    const binReq = encryptRpcFrame(
+      keyMat.key,
+      keyMat.keyId,
+      'req',
+      Buffer.from(JSON.stringify(binEnvelope), 'utf8'),
+    );
+    const binRes = await fetch(`http://127.0.0.1:${boundPort}/api/e2ee/rpc`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Airhelm-Key-Id': keyMat.keyId,
+      },
+      body: new Uint8Array(binReq),
+    });
+    assert.equal(binRes.status, 200);
+    const decBin = decryptRpcFrame(keyMat.key, keyMat.keyId, 'res', Buffer.from(await binRes.arrayBuffer()));
+    assert.equal(decBin.readUInt8(0), 0x00);
+    const metaLen = decBin.readUInt32BE(1);
+    const meta = JSON.parse(decBin.subarray(5, 5 + metaLen).toString('utf8')) as {
+      s: number;
+      h: Record<string, string>;
+    };
+    const rawBody = decBin.subarray(5 + metaLen);
+    assert.equal(meta.s, 206);
+    assert.equal(meta.h['content-type'], 'video/mp4');
+    assert.equal(meta.h['content-range'], 'bytes 4-9/16');
+    assert.equal(meta.h['accept-ranges'], 'bytes');
+    assert.equal(rawBody.toString('utf8'), '456789');
+
+    // 3. Disallowed path (recursive /api/e2ee/rpc or traversal) must return 400
     const badEnvelope = { m: 'POST', p: '/api/e2ee/rpc' };
     const badReq = encryptRpcFrame(
       keyMat.key,

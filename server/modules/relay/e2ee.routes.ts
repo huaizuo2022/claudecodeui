@@ -3,7 +3,7 @@ import express, { type Request, type Response, type Router } from 'express';
 import type { E2eeKeyStore } from './e2ee-key-store.service.js';
 import { executeE2eeRpc } from './e2ee-rpc.service.js';
 
-const MAX_E2EE_RPC_BODY = '16mb';
+const MAX_E2EE_RPC_BODY = '24mb';
 
 /**
  * Creates the thin Express router for `POST /api/e2ee/rpc`.

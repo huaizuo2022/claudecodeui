@@ -8,24 +8,34 @@ const ALLOWED_REQUEST_HEADERS = new Set([
   'authorization',
   'content-type',
   'accept',
+  'range',
+  'if-none-match',
   'x-cloudcli-native-providers',
   'x-api-key',
   'user-agent',
 ]);
 const FORWARDED_RESPONSE_HEADERS = new Set([
   'content-type',
+  'content-length',
+  'content-range',
+  'accept-ranges',
+  'content-disposition',
+  'etag',
   'x-refreshed-token',
   'x-auth-error',
   'cache-control',
 ]);
-const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const MAX_RESPONSE_BYTES = 24 * 1024 * 1024;
 const LOOPBACK_TIMEOUT_MS = 60_000;
+const BINARY_RESPONSE_MAGIC = 0x00;
 
 type RpcRequestEnvelope = {
   m?: unknown;
   p?: unknown;
   h?: unknown;
   b?: unknown;
+  /** Opt-in zero-Base64 binary response framing (`0x00 || u32be(metaLen) || metaJson || rawBody`). */
+  bin?: unknown;
 };
 
 type RpcResponseEnvelope = {
@@ -114,12 +124,25 @@ export async function executeE2eeRpc(input: {
       body: bodyBytes,
     });
 
-    const responseEnvelope: RpcResponseEnvelope = {
-      s: upstream.status,
-      h: upstream.headers,
-      ...(upstream.body.length > 0 ? { b: upstream.body.toString('base64') } : {}),
-    };
-    const responsePlaintext = Buffer.from(JSON.stringify(responseEnvelope), 'utf8');
+    const wantsBinaryResponse = parsed.bin === true;
+    let responsePlaintext: Buffer;
+    if (wantsBinaryResponse) {
+      const metaBytes = Buffer.from(
+        JSON.stringify({ s: upstream.status, h: upstream.headers }),
+        'utf8',
+      );
+      const header = Buffer.allocUnsafe(5);
+      header.writeUInt8(BINARY_RESPONSE_MAGIC, 0);
+      header.writeUInt32BE(metaBytes.length, 1);
+      responsePlaintext = Buffer.concat([header, metaBytes, upstream.body]);
+    } else {
+      const responseEnvelope: RpcResponseEnvelope = {
+        s: upstream.status,
+        h: upstream.headers,
+        ...(upstream.body.length > 0 ? { b: upstream.body.toString('base64') } : {}),
+      };
+      responsePlaintext = Buffer.from(JSON.stringify(responseEnvelope), 'utf8');
+    }
     const encryptedResponse = encryptRpcFrame(key, keyId, 'res', responsePlaintext);
     return { ok: true, encryptedResponse };
   } catch (error) {

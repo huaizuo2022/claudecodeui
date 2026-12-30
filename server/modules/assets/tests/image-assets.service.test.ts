@@ -12,6 +12,7 @@ import {
   openReadableLocalImage,
   openReadableLocalMedia,
   readReadableLocalHtml,
+  readReadableLocalMarkdown,
   resolveAttachmentAssetFile,
   resolveImageAssetFile,
   statReadableLocalMedia,
@@ -91,16 +92,16 @@ test('openReadableLocalImage serves images under read-only roots and supports fi
     const direct = await openReadableLocalImage(imgPath);
     assert.equal(direct.status, 'found');
     assert.equal(direct.contentType, 'image/png');
-    direct.stream.destroy();
+    direct.stream?.destroy();
 
     const fileUri = await openReadableLocalImage(pathToFileURL(imgPath).href);
     assert.equal(fileUri.status, 'found');
     assert.equal(fileUri.contentType, 'image/png');
-    fileUri.stream.destroy();
+    fileUri.stream?.destroy();
 
     const encoded = await openReadableLocalImage(imgPath.replace('shot 01.png', 'shot%2001.png'));
     assert.equal(encoded.status, 'found');
-    encoded.stream.destroy();
+    encoded.stream?.destroy();
 
     const rejectedType = await openReadableLocalImage(txtPath);
     assert.equal(rejectedType.status, 'invalid');
@@ -167,6 +168,82 @@ test('openReadableLocalMedia supports video/audio Range streaming and project-re
 
     const rejectedNonHtml = await readReadableLocalHtml(videoPath);
     assert.equal(rejectedNonHtml.status, 'invalid');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('readReadableLocalMarkdown reads project-relative, absolute, and file:// markdown paths with fragments', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'airhelm-local-md-'));
+  const docsDir = path.join(dir, 'docs');
+  await fs.mkdir(docsDir, { recursive: true });
+  const mdPath = path.join(docsDir, 'design spec.md');
+  const mdxPath = path.join(docsDir, 'guide.mdx');
+  const txtPath = path.join(docsDir, 'plain.txt');
+  await fs.writeFile(mdPath, '# Design Spec\n\nBuilt-in preview works.\n', 'utf8');
+  await fs.writeFile(mdxPath, '## MDX Guide\n', 'utf8');
+  await fs.writeFile(txtPath, 'not markdown', 'utf8');
+
+  try {
+    const relativeDoc = await readReadableLocalMarkdown('./docs/design spec.md#L1-L3', {
+      projectPath: dir,
+    });
+    assert.equal(relativeDoc.status, 'found');
+    assert.equal(relativeDoc.fileName, 'design spec.md');
+    assert.match(relativeDoc.content, /# Design Spec/);
+    assert.ok(relativeDoc.mtimeMs > 0);
+
+    const fileUriDoc = await readReadableLocalMarkdown(`${pathToFileURL(mdPath).href}#L10-L20`);
+    assert.equal(fileUriDoc.status, 'found');
+    assert.equal(fileUriDoc.fileName, 'design spec.md');
+
+    const mdxDoc = await readReadableLocalMarkdown(mdxPath);
+    assert.equal(mdxDoc.status, 'found');
+    assert.equal(mdxDoc.fileName, 'guide.mdx');
+
+    const rejectedNonMd = await readReadableLocalMarkdown(txtPath);
+    assert.equal(rejectedNonMd.status, 'invalid');
+
+    const missingMd = await readReadableLocalMarkdown(path.join(docsDir, 'missing.md'));
+    assert.equal(missingMd.status, 'missing');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('openReadableLocalImage generates smaller WebP thumbnails when maxWidth is requested', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'airhelm-local-thumb-'));
+  const bigPngPath = path.join(dir, 'large.png');
+  try {
+    // Generate a 1600x1200 noisy PNG (~200KB+) so sharp optimization has real work to do.
+    const { default: sharp } = await import('sharp');
+    const width = 1600;
+    const height = 1200;
+    const raw = Buffer.alloc(width * height * 3);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const idx = (y * width + x) * 3;
+        raw[idx] = (x * 7 + y * 3) & 0xff;
+        raw[idx + 1] = (x * 13 + y * 11) & 0xff;
+        raw[idx + 2] = ((x ^ y) * 5) & 0xff;
+      }
+    }
+    const pngBuffer = await sharp(raw, { raw: { width, height, channels: 3 } })
+      .png({ compressionLevel: 1 })
+      .toBuffer();
+    await fs.writeFile(bigPngPath, pngBuffer);
+
+    const thumb = await openReadableLocalImage(bigPngPath, { maxWidth: 480, quality: 75 });
+    assert.equal(thumb.status, 'found');
+    assert.equal(thumb.contentType, 'image/webp');
+    assert.ok(thumb.buffer && thumb.buffer.length > 0);
+    assert.ok(thumb.buffer.length < pngBuffer.length);
+    assert.match(thumb.etag, /^W\/"/);
+
+    // Second request hits the in-memory LRU cache and returns the exact same buffer.
+    const cached = await openReadableLocalImage(bigPngPath, { maxWidth: 480, quality: 75 });
+    assert.equal(cached.status, 'found');
+    assert.equal(cached.buffer, thumb.buffer);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
