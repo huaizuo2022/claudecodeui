@@ -882,6 +882,93 @@ test('providerSkillsService lists antigravity project, user, and enabled plugin 
 
     assert.equal(byName.has('meshy'), false);
     assert.equal(byName.has('shipped-off-skill'), false);
+
+    // Native Antigravity CLI slash commands are always surfaced as system scope.
+    assert.equal(byName.get('goal')?.scope, 'system');
+    assert.equal(byName.get('goal')?.command, '/goal');
+    assert.equal(byName.get('plan')?.command, '/plan');
+    assert.equal(byName.get('compact')?.command, '/compact');
+    assert.equal(byName.get('usage')?.command, '/usage');
+  } finally {
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Antigravity native slash commands (like `/goal`) and invocable CLI builtin
+ * skills under `~/.gemini/antigravity-cli/builtin/skills` should be exposed
+ * while skipping internal skills marked `disable-slash-command: true` and
+ * deduplicating duplicate commands.
+ */
+test('providerSkillsService includes antigravity native commands and invocable cli builtin skills', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-skills-agy-builtin-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  const builtinSkillsRoot = path.join(tempRoot, '.gemini', 'antigravity-cli', 'builtin', 'skills');
+  await fs.mkdir(workspacePath, { recursive: true });
+  await fs.mkdir(builtinSkillsRoot, { recursive: true });
+
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    await writeSkill(
+      builtinSkillsRoot,
+      'antigravity_guide',
+      'antigravity-guide',
+      'Guide for Antigravity',
+    );
+    await writeSkill(
+      builtinSkillsRoot,
+      'native_swarm',
+      'swarm',
+      'Run a swarm (first variant)',
+    );
+    await writeSkill(
+      builtinSkillsRoot,
+      'native_swarm_sizing',
+      'swarm',
+      'Run a swarm (duplicate variant)',
+    );
+
+    const hiddenDir = path.join(builtinSkillsRoot, 'swarm_pane');
+    await fs.mkdir(hiddenDir, { recursive: true });
+    await fs.writeFile(
+      path.join(hiddenDir, 'SKILL.md'),
+      '---\nname: swarm_pane\ndescription: Internal swarm UI helper\ndisable-slash-command: true\n---\n\n',
+      'utf8',
+    );
+
+    // Duplicate user skill sharing a native command name should be deduped.
+    await writeSkill(
+      path.join(tempRoot, '.gemini', 'config', 'skills'),
+      'grill-me',
+      'grill-me',
+      'User copy of grill-me',
+    );
+
+    const skills = await providerSkillsService.listProviderSkills('antigravity', { workspacePath });
+    const commands = skills.map((skill) => skill.command);
+    const byCommand = new Map(skills.map((skill) => [skill.command, skill]));
+
+    for (const expectedCommand of [
+      '/goal',
+      '/compact',
+      '/schedule',
+      '/browser',
+      '/plan',
+      '/grill-me',
+      '/teamwork',
+      '/learn',
+      '/boost',
+      '/usage',
+    ]) {
+      assert.equal(byCommand.get(expectedCommand)?.scope, 'system');
+    }
+
+    assert.equal(byCommand.get('/antigravity-guide')?.scope, 'system');
+    assert.equal(byCommand.get('/swarm')?.scope, 'system');
+    assert.equal(byCommand.has('/swarm_pane'), false);
+    assert.equal(commands.filter((cmd) => cmd === '/swarm').length, 1);
+    assert.equal(commands.filter((cmd) => cmd === '/grill-me').length, 1);
   } finally {
     restoreHomeDir();
     await fs.rm(tempRoot, { recursive: true, force: true });
