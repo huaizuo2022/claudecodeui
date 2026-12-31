@@ -326,12 +326,60 @@ async function queryCodex(
   const sessionKey = () => sessionId || capturedSessionId || null;
 
   try {
+    // Build dynamic per-turn Codex config overrides for Bot system instructions and scoped MCP tools.
+    const codexConfig: Record<string, unknown> = {};
+    if (typeof options.systemPromptAppend === 'string' && options.systemPromptAppend.trim()) {
+      codexConfig.developer_instructions = options.systemPromptAppend.trim();
+    }
+    if (Array.isArray(options.mcpServers) && options.mcpServers.length > 0) {
+      const dynamicMcp: Record<string, unknown> = {};
+      for (const entry of options.mcpServers as Array<{
+        type?: string;
+        name?: string;
+        url?: string;
+        headers?: Array<{ name: string; value: string }> | Record<string, string>;
+        command?: string;
+        args?: string[];
+        env?: Record<string, string>;
+      }>) {
+        if (!entry || !entry.name) continue;
+        if (entry.type === 'stdio' && entry.command) {
+          dynamicMcp[entry.name] = {
+            command: entry.command,
+            args: Array.isArray(entry.args) ? entry.args : [],
+            ...(entry.env && typeof entry.env === 'object' ? { env: entry.env } : {}),
+          };
+        } else if (entry.type === 'http' && entry.url) {
+          const headerMap: Record<string, string> = {};
+          if (Array.isArray(entry.headers)) {
+            for (const h of entry.headers) {
+              if (h?.name && typeof h.value === 'string') headerMap[h.name] = h.value;
+            }
+          } else if (entry.headers && typeof entry.headers === 'object') {
+            Object.assign(headerMap, entry.headers);
+          }
+          dynamicMcp[entry.name] = {
+            url: entry.url,
+            ...(Object.keys(headerMap).length > 0 ? { http_headers: headerMap } : {}),
+          };
+        }
+      }
+      if (Object.keys(dynamicMcp).length > 0) {
+        codexConfig.mcp_servers = dynamicMcp;
+      }
+    }
+    const hasCodexConfig = Object.keys(codexConfig).length > 0;
+
     // The SDK finds the bundled CLI by itself; the user's own Codex is handed
     // over with the PATH helpers the SDK would otherwise add for the bundle.
     const cli = resolveCodexCli();
     codex = cli?.source === 'user'
-      ? new Codex({ codexPathOverride: cli.executablePath, env: createCodexProcessEnv(cli) })
-      : new Codex();
+      ? new Codex({
+          codexPathOverride: cli.executablePath,
+          env: createCodexProcessEnv(cli),
+          ...(hasCodexConfig ? { config: codexConfig as never } : {}),
+        })
+      : new Codex(hasCodexConfig ? { config: codexConfig as never } : undefined);
 
     const threadOptions: ThreadOptions = {
       workingDirectory,

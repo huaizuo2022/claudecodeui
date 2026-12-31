@@ -19,7 +19,7 @@ export type SidebarViewMode = 'projects' | 'recent' | 'starred' | 'running';
 export type MainScreen =
   | { kind: 'start'; projectId?: string | null }
   | { kind: 'thread'; sessionId: string; projectId: string | null; provider: ProviderId }
-  | { kind: 'bots'; botId?: string | null }
+  | { kind: 'bots'; botId?: string | null; chatId?: string | null }
   | { kind: 'usage' }
   | { kind: 'settings'; section: SettingsSectionId };
 
@@ -303,12 +303,98 @@ export type BotGrantLevel = 'read' | 'write' | 'commands' | 'full';
 export type BotProjectGrant = {
   projectPath: string;
   level: BotGrantLevel;
+  kind?: 'project' | 'folder';
+};
+
+export type BotLimits = {
+  maxConcurrent?: number | null;
+  maxDaily?: number | null;
+  timeLimitMinutes?: number | null;
+  maxUnattendedRounds?: number | null;
+};
+
+export type BotChatThread = {
+  chatId: string;
+  kind: 'main' | 'topic' | 'channel';
+  sessionId: string | null;
+  title: string;
+  brief?: string | null;
+  archived: boolean;
+  channelKey?: 'feishu' | 'telegram' | 'webhook' | null;
+  externalChatId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type BotCustomMcpServer = {
+  name: string;
+  transport: 'http' | 'stdio';
+  url?: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  enabled?: boolean;
+};
+
+export type BotToolsConfig = {
+  ownSkills?: string[];
+  ownMcpServers?: BotCustomMcpServer[];
+  useInstalledTools?: boolean;
+};
+
+export type BotChannelsConfig = {
+  feishu?: {
+    enabled: boolean;
+    webhookUrl?: string;
+    signSecret?: string;
+    verificationToken?: string;
+    defaultProjectPath?: string | null;
+  };
+  telegram?: {
+    enabled: boolean;
+    botToken?: string;
+    defaultChatId?: string;
+    allowedChatIds?: string[];
+    pollInbound?: boolean;
+    lastUpdateId?: number;
+    defaultProjectPath?: string | null;
+  };
+  webhook?: {
+    enabled: boolean;
+    secretToken?: string;
+    outboundUrl?: string;
+    defaultProjectPath?: string | null;
+    grantCeiling?: BotGrantLevel;
+  };
+};
+
+export type BotChannelTarget = {
+  channelKey: 'feishu' | 'telegram' | 'webhook';
+  label: string;
+  targetId: string;
+  enabled: boolean;
 };
 
 export type BotNoteEntry = {
   name: string;
+  description?: string;
   content: string;
+  canUndo?: boolean;
   updatedAt: string;
+};
+
+export type BotDeliveryCheck = {
+  name: string;
+  ok: boolean;
+  detail?: string | null;
+};
+
+export type BotDeliveryStep = {
+  kind: 'push' | 'pr' | 'ci' | 'merge' | 'cleanup';
+  state: 'todo' | 'running' | 'done' | 'failed';
+  url?: string | null;
+  detail?: string | null;
 };
 
 export type BotDeliveryReport = {
@@ -316,28 +402,122 @@ export type BotDeliveryReport = {
   filesChanged: string[];
   diffStat: string;
   commitCount: number;
+  checks?: BotDeliveryCheck[];
+  checksDurationSec?: number | null;
+  steps?: BotDeliveryStep[];
+  rule?: string | null;
+  prUrl?: string | null;
+  verifiedByTool?: boolean;
   error?: string | null;
   reportedAt: string;
 };
 
+export type BotWorkStatus =
+  | 'queued'
+  | 'running'
+  | 'awaiting_approval'
+  | 'delivered'
+  | 'merged'
+  | 'discarded'
+  | 'failed'
+  | 'cancelled';
+
+export type BotWorkVisibility = 'bot_private' | 'project';
+
+export type BotWorkSourceKind = 'main' | 'handoff' | 'routine' | 'webhook' | 'channel';
+
 export type BotWorkRun = {
   workId: string;
   botId: string;
+  chatSessionId?: string | null;
   sessionId: string;
+  provider?: ProviderId;
+  model?: string | null;
+  effort?: string | null;
   projectPath: string;
   worktreePath: string | null;
   branchName: string | null;
   grantLevel: BotGrantLevel;
+  visibility?: BotWorkVisibility;
+  waitsForWorkId?: string | null;
+  sourceKind?: BotWorkSourceKind;
   title: string;
   prompt: string;
-  status: 'running' | 'delivered' | 'merged' | 'discarded' | 'failed';
+  status: BotWorkStatus;
   delivery: BotDeliveryReport | null;
+  startedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 };
 
+export type BotAccessRequest = {
+  requestId: string;
+  botId: string;
+  chatSessionId: string | null;
+  workId: string | null;
+  kind: 'target_access' | 'work_escalation';
+  targetPath: string | null;
+  isRegisteredProject: boolean;
+  requestedLevel: BotGrantLevel;
+  title: string;
+  reason: string;
+  hasPendingWork: boolean;
+  status:
+    | 'pending'
+    | 'approved_once'
+    | 'approved_grant'
+    | 'approved_register'
+    | 'answered'
+    | 'denied';
+  resolutionNote: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+};
+
+export type BotRoutineScheduleKind = 'interval' | 'daily' | 'once';
+export type BotRoutineReportPolicy = 'always' | 'on_error' | 'never';
+
+export type BotRoutine = {
+  routineId: string;
+  botId: string;
+  name: string;
+  prompt: string;
+  projectPath: string | null;
+  scheduleKind: BotRoutineScheduleKind;
+  intervalMinutes: number | null;
+  dailyTime: string | null;
+  nextRunAt: string;
+  reportPolicy: BotRoutineReportPolicy;
+  notifyChannel: string | null;
+  enabled: boolean;
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  lastSummary: string | null;
+  lastWorkId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type BotTargetProject = {
+  projectId: string | null;
+  displayName: string;
+  projectPath: string;
+  isGitRepo: boolean;
+  granted: boolean;
+  grantLevel: BotGrantLevel | null;
+  onceGrantLevel: BotGrantLevel | null;
+};
+
+export type BotExportPackage = {
+  format: 'airhelm-bot-package';
+  version: 1;
+  exportedAt: string;
+  bot: Record<string, unknown>;
+};
+
 export type BotRecord = {
   botId: string;
+  handle?: string;
   name: string;
   description: string;
   avatarPreset: string;
@@ -346,17 +526,20 @@ export type BotRecord = {
   model: string | null;
   effort: string | null;
   mainSessionId: string | null;
+  chats?: BotChatThread[];
   workspaceDir: string;
   grants: BotProjectGrant[];
-  limits: {
-    maxConcurrent?: number | null;
-    maxDaily?: number | null;
-    timeLimitMinutes?: number | null;
-  };
+  tools?: BotToolsConfig;
+  channels?: BotChannelsConfig;
+  channelTargets?: BotChannelTarget[];
+  webhookPath?: string | null;
+  limits: BotLimits;
   paused: boolean;
   roleMarkdown: string;
   notes: BotNoteEntry[];
   workRuns: BotWorkRun[];
+  accessRequests?: BotAccessRequest[];
+  routines?: BotRoutine[];
   createdAt: string;
   updatedAt: string;
 };

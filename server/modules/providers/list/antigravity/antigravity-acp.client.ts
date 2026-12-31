@@ -54,9 +54,18 @@ export type AcpHttpMcpServer = {
   headers?: Array<{ name: string; value: string }>;
 };
 
+export type AcpStdioMcpServer = {
+  name: string;
+  command: string;
+  args: string[];
+  env: Array<{ name: string; value: string }>;
+};
+
+export type AcpMcpServer = AcpHttpMcpServer | AcpStdioMcpServer;
+
 export type AcpSessionOpenOptions = {
   timeoutMs?: number;
-  mcpServers?: AcpHttpMcpServer[];
+  mcpServers?: AcpMcpServer[];
   systemPromptAppend?: string;
 };
 

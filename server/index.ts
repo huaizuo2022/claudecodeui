@@ -53,7 +53,13 @@ import {
     stopAllPlugins,
 } from './modules/plugins/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
-import { botMcpRoutes, botMcpService, botsRoutes, botsService } from './modules/bots/index.js';
+import {
+    botMcpRoutes,
+    botMcpService,
+    botsRoutes,
+    botsService,
+    botWebhooksRoutes,
+} from './modules/bots/index.js';
 import { createDefaultUsageRoutes } from './modules/usage/index.js';
 import { voiceRoutes } from './modules/voice/index.js';
 import {
@@ -232,6 +238,9 @@ app.use('/api', validateApiKey);
 
 // Authentication routes (public)
 app.use('/api/auth', parsePublicBody, authRoutes);
+
+// Token-authenticated inbound Bot webhooks & Feishu/Telegram callbacks (public, verified per-Bot secret)
+app.use('/api/bot-webhooks', parsePublicBody, botWebhooksRoutes);
 
 // On-demand mobile QR pairing & outbound relay tunnel control (protected)
 app.use('/api/relay', authenticateToken, parseAuthenticatedBody, createRelayControlRoutes(relayManager));
@@ -567,6 +576,7 @@ async function startServer() {
             // Sends anything that came due while the server was not running,
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);
+            botsService.startBackgroundSchedulers();
 
             // Start server-side plugin processes for enabled plugins
             startEnabledPluginServers().catch(err => {
@@ -578,6 +588,7 @@ async function startServer() {
         closeScheduledMessageDispatcher();
         // Clean up plugin processes and relay tunnel on shutdown
         const shutdownRuntimeServices = async () => {
+            botsService.stopBackgroundSchedulers();
             e2eeWsHandler.close();
             try {
                 await relayManager.stopRelay();

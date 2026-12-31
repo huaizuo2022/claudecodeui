@@ -220,9 +220,12 @@ export function Sidebar({
     const paths = new Set<string>();
     for (const bot of bots) {
       if (bot.mainSessionId) sids.add(bot.mainSessionId);
+      for (const chat of bot.chats ?? []) {
+        if (chat.sessionId) sids.add(chat.sessionId);
+      }
       if (bot.workspaceDir) paths.add(bot.workspaceDir);
       for (const run of bot.workRuns ?? []) {
-        if (run.sessionId) sids.add(run.sessionId);
+        if (run.sessionId && run.visibility !== 'project') sids.add(run.sessionId);
         if (run.worktreePath) paths.add(run.worktreePath);
       }
     }
@@ -1510,12 +1513,16 @@ export function Sidebar({
                   const activeInBotThread =
                     screen.kind === 'thread' &&
                     (bot.mainSessionId === screen.sessionId ||
+                      (bot.chats ?? []).some((c) => c.sessionId === screen.sessionId) ||
                       (bot.workRuns ?? []).some((w) => w.sessionId === screen.sessionId));
                   const isActive = activeInWorkbench || activeInBotThread;
                   const runningCount =
                     (bot.workRuns ?? []).filter((w) => w.status === 'running').length +
-                    (bot.mainSessionId && runningIds.has(bot.mainSessionId) ? 1 : 0);
-                  const deliveredCount = (bot.workRuns ?? []).filter((w) => w.status === 'delivered').length;
+                    (bot.mainSessionId && runningIds.has(bot.mainSessionId) ? 1 : 0) +
+                    (bot.chats ?? []).filter((c) => c.sessionId && c.sessionId !== bot.mainSessionId && runningIds.has(c.sessionId)).length;
+                  const pendingCardCount = (bot.accessRequests ?? []).filter((r) => r.status === 'pending').length;
+                  const deliveredCount =
+                    (bot.workRuns ?? []).filter((w) => w.status === 'delivered').length + pendingCardCount;
 
                   return (
                     <div

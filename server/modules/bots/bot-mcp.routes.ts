@@ -39,7 +39,9 @@ router.post('/:botId', async (req: Request, res: Response) => {
 
   const botId = readParam(req.params.botId).trim();
   const role = req.query.role === 'work' ? 'work' : 'main';
-  const result = await botMcpService.handleJsonRpc(botId, role, req.body);
+  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : null;
+  const workId = typeof req.query.workId === 'string' ? req.query.workId : null;
+  const result = await botMcpService.handleJsonRpc(botId, role, req.body, { sessionId, workId });
 
   if (result.body === null) {
     res.status(result.status).end();

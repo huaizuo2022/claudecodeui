@@ -1365,8 +1365,20 @@ async function queryClaudeSDK(
         name?: string;
         url?: string;
         headers?: Array<{ name: string; value: string }> | Record<string, string>;
+        command?: string;
+        args?: string[];
+        env?: Record<string, string>;
       }>) {
-        if (!entry || entry.type !== 'http' || !entry.name || !entry.url) continue;
+        if (!entry || !entry.name) continue;
+        if (entry.type === 'stdio' && entry.command) {
+          mcpServers[entry.name] = {
+            command: entry.command,
+            args: Array.isArray(entry.args) ? entry.args : [],
+            ...(entry.env && typeof entry.env === 'object' ? { env: entry.env } : {}),
+          };
+          continue;
+        }
+        if (entry.type !== 'http' || !entry.url) continue;
         const headerMap: Record<string, string> = {};
         if (Array.isArray(entry.headers)) {
           for (const h of entry.headers) {

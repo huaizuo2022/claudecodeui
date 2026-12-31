@@ -7,7 +7,7 @@ import path from 'node:path';
 import {
   AntigravityAcpClient,
   type AcpConfigOption,
-  type AcpHttpMcpServer,
+  type AcpMcpServer,
   type AcpPermissionOption,
   type AcpPermissionRequestParams,
   type AcpPromptContentBlock,
@@ -663,11 +663,40 @@ function createAntigravityRuntimeInternal(
     const requestedEffort = readOptionalString(options.effort);
     const sessionSummary = readOptionalString(options.sessionSummary);
     const systemPromptAppend = readOptionalString(options.systemPromptAppend);
-    const mcpServers: AcpHttpMcpServer[] = Array.isArray(options.mcpServers)
-      ? (options.mcpServers as AcpHttpMcpServer[]).filter(
-        (entry) => entry && entry.type === 'http' && typeof entry.name === 'string' && typeof entry.url === 'string',
-      )
-      : [];
+    const mcpServers: AcpMcpServer[] = [];
+    if (Array.isArray(options.mcpServers)) {
+      for (const raw of options.mcpServers as Array<{
+        type?: string;
+        name?: string;
+        url?: string;
+        headers?: Array<{ name: string; value: string }>;
+        command?: string;
+        args?: string[];
+        env?: Record<string, string> | Array<{ name: string; value: string }>;
+      }>) {
+        if (!raw || typeof raw.name !== 'string' || !raw.name) continue;
+        if (raw.type === 'http' && typeof raw.url === 'string' && raw.url) {
+          mcpServers.push({
+            type: 'http',
+            name: raw.name,
+            url: raw.url,
+            ...(Array.isArray(raw.headers) ? { headers: raw.headers } : {}),
+          });
+        } else if (raw.type === 'stdio' && typeof raw.command === 'string' && raw.command) {
+          const envArr: Array<{ name: string; value: string }> = Array.isArray(raw.env)
+            ? raw.env
+            : raw.env && typeof raw.env === 'object'
+              ? Object.entries(raw.env).map(([name, value]) => ({ name, value: String(value) }))
+              : [];
+          mcpServers.push({
+            name: raw.name,
+            command: raw.command,
+            args: Array.isArray(raw.args) ? raw.args : [],
+            env: envArr,
+          });
+        }
+      }
+    }
     const contextFingerprint = crypto
       .createHash('sha256')
       .update(JSON.stringify({ systemPromptAppend: systemPromptAppend ?? '', mcpServers }))

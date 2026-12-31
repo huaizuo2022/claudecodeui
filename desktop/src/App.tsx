@@ -618,6 +618,19 @@ export function App() {
     [screen, bots],
   );
 
+  const activeBotChatId = screen.kind === 'bots' ? screen.chatId || 'main' : 'main';
+
+  const activeBotChat = useMemo(() => {
+    if (!activeBot) return null;
+    const list = (activeBot.chats ?? []).filter((c) => !c.archived);
+    return (
+      list.find((c) => c.chatId === activeBotChatId) ??
+      list.find((c) => c.chatId === 'main') ??
+      list[0] ??
+      null
+    );
+  }, [activeBot, activeBotChatId]);
+
   // Load provider models on demand
   const activeProvider: ProviderId =
     screen.kind === 'thread'
@@ -719,7 +732,7 @@ export function App() {
         }
       }
 
-      if (kind === 'bot_updated') {
+      if (kind === 'bot_updated' || kind === 'bot_access_requested') {
         void refreshBots();
         return;
       }
@@ -1109,7 +1122,9 @@ export function App() {
     screen.kind === 'thread'
       ? screen.sessionId
       : screen.kind === 'bots'
-        ? activeBot?.mainSessionId ?? null
+        ? activeBotChatId === 'main'
+          ? activeBotChat?.sessionId ?? activeBot?.mainSessionId ?? null
+          : activeBotChat?.sessionId ?? null
         : null;
 
   // Load thread history & subscribe when switching sessions
@@ -1394,14 +1409,24 @@ export function App() {
     ]);
   };
 
-  // Send message inside unified Kettu BotWorkbench (lazily creates mainSessionId on first message)
-  const handleSendToBot = async (botId: string, text: string, attachments: ComposerAttachment[]) => {
+  // Send message inside unified Kettu BotWorkbench (lazily creates main/topic sessionId on first message)
+  const handleSendToBot = async (
+    botId: string,
+    text: string,
+    attachments: ComposerAttachment[],
+    chatId?: string,
+  ) => {
     const bot = bots.find((b) => b.botId === botId);
     if (!bot) return;
+    const effectiveChatId = chatId || activeBotChatId || 'main';
+    const matchedChat = (bot.chats ?? []).find((c) => c.chatId === effectiveChatId && !c.archived);
     try {
-      let sid = bot.mainSessionId;
+      let sid =
+        effectiveChatId === 'main'
+          ? matchedChat?.sessionId ?? bot.mainSessionId
+          : matchedChat?.sessionId ?? null;
       if (!sid) {
-        const ensured = await bridgeApi.ensureBotMainSession(botId);
+        const ensured = await bridgeApi.ensureBotMainSession(botId, effectiveChatId);
         sid = ensured.sessionId;
         skipNextHistoryResetRef.current = sid;
         lastSeqBySessionRef.current.set(sid, 0);
@@ -1411,7 +1436,19 @@ export function App() {
         setTotalMessages(0);
         setStreamingText('');
         setIsThreadLoading(false);
-        setBots((prev) => prev.map((b) => (b.botId === botId ? { ...b, mainSessionId: sid } : b)));
+        setBots((prev) =>
+          prev.map((b) => {
+            if (b.botId !== botId) return b;
+            const nextChats = (b.chats ?? []).map((c) =>
+              c.chatId === effectiveChatId ? { ...c, sessionId: sid } : c,
+            );
+            return {
+              ...b,
+              ...(effectiveChatId === 'main' ? { mainSessionId: sid } : {}),
+              chats: nextChats,
+            };
+          }),
+        );
         socketRef.current?.subscribe(sid, 0);
         void refreshBots();
       } else {
@@ -1449,7 +1486,7 @@ export function App() {
   };
 
   const handleSteerBot = (text: string, attachments: ComposerAttachment[]) => {
-    const sid = activeBot?.mainSessionId;
+    const sid = screen.kind === 'bots' ? activeThreadSessionId : activeBot?.mainSessionId;
     if (!sid || !activeBot || !socketRef.current) return;
     const messageId = socketRef.current.steerMessage(sid, text, buildSocketAttachmentOptions(attachments));
     pendingSteersRef.current.set(messageId, { sessionId: sid, text, attachments });
@@ -1472,7 +1509,7 @@ export function App() {
   };
 
   const handleAbortBot = () => {
-    const sid = activeBot?.mainSessionId;
+    const sid = screen.kind === 'bots' ? activeThreadSessionId : activeBot?.mainSessionId;
     if (sid) socketRef.current?.abort(sid);
   };
 
@@ -1482,6 +1519,7 @@ export function App() {
       setBots((prev) =>
         prev.map((b) => (b.botId === botId ? { ...b, mainSessionId: reset.sessionId } : b)),
       );
+      setScreen({ kind: 'bots', botId, chatId: 'main' });
       if (activeBot?.botId === botId) {
         activeSessionRef.current = reset.sessionId;
         loadedServerOffsetRef.current = 0;
@@ -2330,9 +2368,20 @@ export function App() {
                 title="有其他会话正在等待工具审批，点击跳转"
                 onClick={() => {
                   const target = otherApprovals[0];
-                  const matchedBot = bots.find((b) => b.mainSessionId === target.sessionId);
+                  const matchedBot = bots.find(
+                    (b) =>
+                      b.mainSessionId === target.sessionId ||
+                      (b.chats ?? []).some((c) => c.sessionId === target.sessionId),
+                  );
                   if (matchedBot) {
-                    setScreen({ kind: 'bots', botId: matchedBot.botId });
+                    const matchedChat = (matchedBot.chats ?? []).find(
+                      (c) => c.sessionId === target.sessionId,
+                    );
+                    setScreen({
+                      kind: 'bots',
+                      botId: matchedBot.botId,
+                      chatId: matchedChat?.chatId ?? 'main',
+                    });
                     return;
                   }
                   const match =
@@ -2411,6 +2460,8 @@ export function App() {
           <BotsView
             bots={bots}
             selectedBotId={screen.botId ?? null}
+            selectedChatId={activeBotChatId}
+            activeChatSessionId={activeThreadSessionId}
             createSignal={botCreateSignal}
             projects={projects}
             capabilities={capabilities}
@@ -2429,13 +2480,15 @@ export function App() {
             pendingApprovals={threadApprovals}
             sendSeq={sendSeq}
             tokenUsage={tokenUsage}
-            onSelectBot={(botId) => setScreen({ kind: 'bots', botId })}
+            onSelectBot={(botId, chatId) => setScreen({ kind: 'bots', botId, chatId: chatId ?? 'main' })}
             onRefreshBots={refreshBots}
             onOpenSession={(sessionId, projectId, provider) => {
               setScreen({ kind: 'thread', sessionId, projectId, provider });
               void refreshWorkspace();
             }}
-            onSendToBot={(botId, text, attachments) => void handleSendToBot(botId, text, attachments)}
+            onSendToBot={(botId, text, attachments, chatId) =>
+              void handleSendToBot(botId, text, attachments, chatId)
+            }
             onSteerBot={handleSteerBot}
             onAbortBot={handleAbortBot}
             onResetBotSession={(botId) => void handleResetBotSession(botId)}

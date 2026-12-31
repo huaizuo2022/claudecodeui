@@ -1,9 +1,21 @@
 import type {
   ArchivedSessionItem,
+  BotAccessRequest,
+  BotChannelsConfig,
+  BotChatThread,
+  BotExportPackage,
+  BotGrantLevel,
+  BotLimits,
   BotNoteEntry,
   BotProjectGrant,
   BotRecord,
+  BotRoutine,
+  BotRoutineReportPolicy,
+  BotRoutineScheduleKind,
+  BotTargetProject,
+  BotToolsConfig,
   BotWorkRun,
+  BotWorkVisibility,
   ConversationItem,
   DirectoryEntryItem,
   FileTreeNode,
@@ -371,7 +383,7 @@ export const bridgeApi = {
     );
   },
 
-  // ---- Bots API (Stage 2) ----
+  // ---- Bots API (Stage 2 + P0/P1/P2 Coordinator & Digital Employee) ----
 
   async listBots(): Promise<BotRecord[]> {
     const res = await apiFetch<ApiEnvelope<{ bots: BotRecord[] }>>('/api/bots');
@@ -384,8 +396,24 @@ export const bridgeApi = {
     return res.data.bot;
   },
 
+  async getBotTargets(botId: string): Promise<{
+    projects: BotTargetProject[];
+    providers: Array<{ provider: string; defaultPermissionMode?: string }>;
+    workspaceDir: string;
+  }> {
+    const res = await apiFetch<
+      ApiEnvelope<{
+        projects: BotTargetProject[];
+        providers: Array<{ provider: string; defaultPermissionMode?: string }>;
+        workspaceDir: string;
+      }>
+    >(`/api/bots/${encodeURIComponent(botId)}/targets`);
+    return res.data ?? { projects: [], providers: [], workspaceDir: '' };
+  },
+
   async createBot(payload: {
     name: string;
+    handle?: string;
     description?: string;
     avatarPreset?: string;
     avatarPalette?: string;
@@ -393,6 +421,9 @@ export const bridgeApi = {
     model?: string | null;
     effort?: string | null;
     grants?: BotProjectGrant[];
+    tools?: BotToolsConfig;
+    channels?: BotChannelsConfig;
+    limits?: BotLimits;
     roleMarkdown?: string;
   }): Promise<BotRecord> {
     const res = await apiFetch<ApiEnvelope<{ bot: BotRecord }>>('/api/bots', {
@@ -407,6 +438,7 @@ export const bridgeApi = {
     botId: string,
     patch: Partial<{
       name: string;
+      handle: string | null;
       description: string;
       avatarPreset: string;
       avatarPalette: string;
@@ -414,6 +446,9 @@ export const bridgeApi = {
       model: string | null;
       effort: string | null;
       grants: BotProjectGrant[];
+      tools: BotToolsConfig;
+      channels: BotChannelsConfig;
+      limits: BotLimits;
       paused: boolean;
       roleMarkdown: string;
     }>,
@@ -430,14 +465,59 @@ export const bridgeApi = {
     await apiFetch(`/api/bots/${encodeURIComponent(botId)}`, { method: 'DELETE' });
   },
 
+  async exportBotPackage(botId: string): Promise<BotExportPackage> {
+    const res = await apiFetch<ApiEnvelope<{ package: BotExportPackage }>>(
+      `/api/bots/${encodeURIComponent(botId)}/export`,
+    );
+    if (!res.data?.package) throw new Error('导出 Bot 配置包失败');
+    return res.data.package;
+  },
+
+  async importBotPackage(pkg: unknown): Promise<BotRecord> {
+    const res = await apiFetch<ApiEnvelope<{ bot: BotRecord }>>('/api/bots/import', {
+      method: 'POST',
+      body: JSON.stringify(pkg),
+    });
+    if (!res.data?.bot) throw new Error('导入 Bot 配置包失败');
+    return res.data.bot;
+  },
+
   async ensureBotMainSession(
     botId: string,
-  ): Promise<{ sessionId: string; provider: ProviderId; projectPath: string }> {
+    chatId = 'main',
+  ): Promise<{ sessionId: string; provider: ProviderId; projectPath: string; chatId?: string }> {
     const res = await apiFetch<
-      ApiEnvelope<{ sessionId: string; provider: ProviderId; projectPath: string }>
-    >(`/api/bots/${encodeURIComponent(botId)}/main-session`, { method: 'POST' });
+      ApiEnvelope<{ sessionId: string; provider: ProviderId; projectPath: string; chatId?: string }>
+    >(`/api/bots/${encodeURIComponent(botId)}/main-session`, {
+      method: 'POST',
+      body: JSON.stringify({ chatId }),
+    });
     if (!res.data?.sessionId) throw new Error('无法打开 Bot 主会话');
     return res.data;
+  },
+
+  async openBotChat(
+    botId: string,
+    payload: { title: string; brief?: string | null; startTurn?: boolean },
+  ): Promise<BotChatThread> {
+    const res = await apiFetch<ApiEnvelope<{ chat: BotChatThread }>>(
+      `/api/bots/${encodeURIComponent(botId)}/chats`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.data?.chat) throw new Error('无法新建并行话题');
+    return res.data.chat;
+  },
+
+  async archiveBotChat(botId: string, chatId: string): Promise<BotRecord> {
+    const res = await apiFetch<ApiEnvelope<{ bot: BotRecord }>>(
+      `/api/bots/${encodeURIComponent(botId)}/chats/${encodeURIComponent(chatId)}`,
+      { method: 'DELETE' },
+    );
+    if (!res.data?.bot) throw new Error('关闭话题失败');
+    return res.data.bot;
   },
 
   async resetBotMainSession(
@@ -459,21 +539,101 @@ export const bridgeApi = {
     return res.data.note;
   },
 
+  async undoBotNote(
+    botId: string,
+    fileName: string,
+  ): Promise<{ restored: boolean; deleted: boolean; note: BotNoteEntry | null }> {
+    const res = await apiFetch<
+      ApiEnvelope<{ restored: boolean; deleted: boolean; note: BotNoteEntry | null }>
+    >(`/api/bots/${encodeURIComponent(botId)}/notes/${encodeURIComponent(fileName)}/undo`, {
+      method: 'POST',
+    });
+    return res.data ?? { restored: false, deleted: false, note: null };
+  },
+
   async deleteBotNote(botId: string, fileName: string): Promise<void> {
     await apiFetch(`/api/bots/${encodeURIComponent(botId)}/notes/${encodeURIComponent(fileName)}`, {
       method: 'DELETE',
     });
   },
 
+  async resolveBotAccessRequest(
+    botId: string,
+    requestId: string,
+    payload: {
+      action: 'once' | 'grant' | 'register' | 'answer' | 'deny';
+      level?: BotGrantLevel;
+      answerText?: string;
+    },
+  ): Promise<{ request: BotAccessRequest; launchedWork: BotWorkRun | null }> {
+    const res = await apiFetch<
+      ApiEnvelope<{ request: BotAccessRequest; launchedWork: BotWorkRun | null }>
+    >(
+      `/api/bots/${encodeURIComponent(botId)}/access-requests/${encodeURIComponent(requestId)}/resolve`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    );
+    if (!res.data?.request) throw new Error('审批卡片处理失败');
+    return res.data;
+  },
+
   async dispatchBotWork(
     botId: string,
-    payload: { projectPath: string; title: string; prompt: string; useWorktree?: boolean },
-  ): Promise<BotWorkRun> {
-    const res = await apiFetch<ApiEnvelope<{ work: BotWorkRun }>>(
+    payload: {
+      projectPath: string | null;
+      title: string;
+      prompt: string;
+      provider?: ProviderId;
+      model?: string;
+      effort?: string;
+      mode?: BotGrantLevel;
+      useWorktree?: boolean;
+      afterWorkId?: string;
+      visibility?: BotWorkVisibility;
+      chatSessionId?: string | null;
+      askIfUngranted?: boolean;
+    },
+  ): Promise<{ work: BotWorkRun | null; accessRequested?: boolean; message?: string }> {
+    const res = await apiFetch<
+      ApiEnvelope<{ work: BotWorkRun | null; accessRequested?: boolean; message?: string }>
+    >(
       `/api/bots/${encodeURIComponent(botId)}/work`,
       { method: 'POST', body: JSON.stringify(payload) },
     );
-    if (!res.data?.work) throw new Error('派发任务失败');
+    if (!res.data?.work && !res.data?.accessRequested) throw new Error('派发任务失败');
+    return res.data;
+  },
+
+  async sendBotWorkMessage(
+    botId: string,
+    workId: string,
+    payload: { text: string; interrupt?: boolean },
+  ): Promise<{ started: boolean; error: string | null }> {
+    const res = await apiFetch<ApiEnvelope<{ started: boolean; error: string | null }>>(
+      `/api/bots/${encodeURIComponent(botId)}/work/${encodeURIComponent(workId)}/message`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    );
+    return res.data ?? { started: false, error: null };
+  },
+
+  async stopBotWork(botId: string, workId: string, reason?: string): Promise<BotWorkRun> {
+    const res = await apiFetch<ApiEnvelope<{ work: BotWorkRun }>>(
+      `/api/bots/${encodeURIComponent(botId)}/work/${encodeURIComponent(workId)}/stop`,
+      { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) },
+    );
+    if (!res.data?.work) throw new Error('终止后台任务失败');
+    return res.data.work;
+  },
+
+  async setBotWorkVisibility(
+    botId: string,
+    workId: string,
+    visibility: BotWorkVisibility,
+  ): Promise<BotWorkRun> {
+    const res = await apiFetch<ApiEnvelope<{ work: BotWorkRun }>>(
+      `/api/bots/${encodeURIComponent(botId)}/work/${encodeURIComponent(workId)}/visibility`,
+      { method: 'PUT', body: JSON.stringify({ visibility }) },
+    );
+    if (!res.data?.work) throw new Error('切换任务可见性失败');
     return res.data.work;
   },
 
@@ -487,7 +647,11 @@ export const bridgeApi = {
     return res.data ?? { status: '', diff: '', branchName: null };
   },
 
-  async resolveBotDelivery(botId: string, workId: string, action: 'merge' | 'discard'): Promise<BotWorkRun> {
+  async resolveBotDelivery(
+    botId: string,
+    workId: string,
+    action: 'merge' | 'keep_branch' | 'push_pr' | 'discard',
+  ): Promise<BotWorkRun> {
     const res = await apiFetch<ApiEnvelope<{ work: BotWorkRun }>>(
       `/api/bots/${encodeURIComponent(botId)}/work/${encodeURIComponent(workId)}/delivery`,
       { method: 'POST', body: JSON.stringify({ action }) },
@@ -500,13 +664,96 @@ export const bridgeApi = {
     sourceBotId: string,
     targetBotId: string,
     brief: string,
-  ): Promise<{ targetSessionId: string; memoPath: string }> {
-    const res = await apiFetch<ApiEnvelope<{ targetSessionId: string; memoPath: string }>>(
-      `/api/bots/${encodeURIComponent(sourceBotId)}/handoff`,
-      { method: 'POST', body: JSON.stringify({ targetBotId, brief }) },
-    );
+    options?: { title?: string; projectPath?: string | null },
+  ): Promise<{ targetSessionId: string; memoPath: string; workId?: string }> {
+    const res = await apiFetch<
+      ApiEnvelope<{ targetSessionId: string; memoPath: string; workId?: string }>
+    >(`/api/bots/${encodeURIComponent(sourceBotId)}/handoff`, {
+      method: 'POST',
+      body: JSON.stringify({ targetBotId, brief, ...options }),
+    });
     if (!res.data?.targetSessionId) throw new Error('交接失败');
     return res.data;
+  },
+
+  async createBotRoutine(
+    botId: string,
+    payload: {
+      name: string;
+      prompt: string;
+      projectPath?: string | null;
+      scheduleKind: BotRoutineScheduleKind;
+      intervalMinutes?: number;
+      dailyTime?: string | null;
+      runAt?: string | null;
+      reportPolicy?: BotRoutineReportPolicy;
+      notifyChannel?: string | null;
+      enabled?: boolean;
+    },
+  ): Promise<BotRoutine> {
+    const res = await apiFetch<ApiEnvelope<{ routine: BotRoutine }>>(
+      `/api/bots/${encodeURIComponent(botId)}/routines`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    );
+    if (!res.data?.routine) throw new Error('创建定时值守失败');
+    return res.data.routine;
+  },
+
+  async updateBotRoutine(
+    botId: string,
+    routineId: string,
+    patch: Partial<{
+      name: string;
+      prompt: string;
+      projectPath: string | null;
+      scheduleKind: BotRoutineScheduleKind;
+      intervalMinutes: number;
+      dailyTime: string;
+      reportPolicy: BotRoutineReportPolicy;
+      notifyChannel: string | null;
+      enabled: boolean;
+    }>,
+  ): Promise<BotRoutine> {
+    const res = await apiFetch<ApiEnvelope<{ routine: BotRoutine }>>(
+      `/api/bots/${encodeURIComponent(botId)}/routines/${encodeURIComponent(routineId)}`,
+      { method: 'PUT', body: JSON.stringify(patch) },
+    );
+    if (!res.data?.routine) throw new Error('更新定时值守失败');
+    return res.data.routine;
+  },
+
+  async deleteBotRoutine(botId: string, routineId: string): Promise<void> {
+    await apiFetch(
+      `/api/bots/${encodeURIComponent(botId)}/routines/${encodeURIComponent(routineId)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  async runBotRoutine(botId: string, routineId: string): Promise<BotRoutine> {
+    const res = await apiFetch<ApiEnvelope<{ routine: BotRoutine }>>(
+      `/api/bots/${encodeURIComponent(botId)}/routines/${encodeURIComponent(routineId)}/run`,
+      { method: 'POST' },
+    );
+    if (!res.data?.routine) throw new Error('立即触发值守失败');
+    return res.data.routine;
+  },
+
+  async sendBotChannelTest(
+    botId: string,
+    payload: {
+      channelKey: 'feishu' | 'telegram' | 'webhook';
+      targetId?: string | null;
+      title?: string;
+      body?: string;
+    },
+  ): Promise<{ ok: boolean; channelKey: string; targetId: string; status: number }> {
+    const res = await apiFetch<
+      ApiEnvelope<{ ok: boolean; channelKey: string; targetId: string; status: number }>
+    >(`/api/bots/${encodeURIComponent(botId)}/channels/send`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data ?? { ok: false, channelKey: payload.channelKey, targetId: '', status: 0 };
   },
 
   async listRunningSessions(): Promise<RunningSessionItem[]> {

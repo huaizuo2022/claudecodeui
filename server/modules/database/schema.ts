@@ -292,10 +292,11 @@ CREATE TABLE IF NOT EXISTS session_pins (
 CREATE INDEX IF NOT EXISTS idx_session_pins_user_order ON session_pins(user_id, pin_id DESC);
 `;
 
-/** Persistent autonomous Bot profiles (ROLE.md, grants, provider, main session). */
+/** Persistent autonomous Bot profiles (ROLE.md, handle, multi-chats, grants, tools, channels, limits). */
 export const BOTS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS bots (
     bot_id TEXT PRIMARY KEY,
+    handle TEXT,
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     avatar_preset TEXT NOT NULL DEFAULT 'fox',
@@ -304,7 +305,10 @@ CREATE TABLE IF NOT EXISTS bots (
     model TEXT,
     effort TEXT,
     main_session_id TEXT,
+    chats_json TEXT NOT NULL DEFAULT '[]',
     grants_json TEXT NOT NULL DEFAULT '[]',
+    tools_json TEXT NOT NULL DEFAULT '{}',
+    channels_json TEXT NOT NULL DEFAULT '{}',
     limits_json TEXT NOT NULL DEFAULT '{}',
     paused INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -313,24 +317,80 @@ CREATE TABLE IF NOT EXISTS bots (
 CREATE INDEX IF NOT EXISTS idx_bots_updated ON bots(updated_at DESC);
 `;
 
-/** Tracks worktree-isolated work sessions dispatched by a Bot and their delivery cards. */
+/** Tracks worktree-isolated or workspace work sessions dispatched by a Bot and their delivery cards. */
 export const BOT_WORK_RUNS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS bot_work_runs (
     work_id TEXT PRIMARY KEY,
     bot_id TEXT NOT NULL REFERENCES bots(bot_id) ON DELETE CASCADE,
+    chat_session_id TEXT,
     session_id TEXT NOT NULL,
-    project_path TEXT NOT NULL,
+    provider TEXT,
+    model TEXT,
+    effort TEXT,
+    project_path TEXT NOT NULL DEFAULT '',
     worktree_path TEXT,
     branch_name TEXT,
     grant_level TEXT NOT NULL DEFAULT 'commands',
+    visibility TEXT NOT NULL DEFAULT 'bot_private',
+    waits_for_work_id TEXT,
+    source_kind TEXT NOT NULL DEFAULT 'main',
+    source_ref TEXT,
     title TEXT NOT NULL,
     prompt TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'running',
     delivery_json TEXT,
+    started_at TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_bot_work_runs_bot_created ON bot_work_runs(bot_id, created_at DESC);
+`;
+
+/** Tracks inline target-authorization cards and work-session escalation requests inside Bot chats. */
+export const BOT_ACCESS_REQUESTS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS bot_access_requests (
+    request_id TEXT PRIMARY KEY,
+    bot_id TEXT NOT NULL REFERENCES bots(bot_id) ON DELETE CASCADE,
+    chat_session_id TEXT,
+    work_id TEXT,
+    kind TEXT NOT NULL DEFAULT 'target_access',
+    target_path TEXT,
+    requested_level TEXT NOT NULL DEFAULT 'commands',
+    title TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    pending_payload_json TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    resolution_note TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    resolved_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_bot_access_requests_bot ON bot_access_requests(bot_id, status, created_at DESC);
+`;
+
+/** Tracks scheduled Routines bound to a Bot (interval, daily, or one-shot autonomous runs). */
+export const BOT_ROUTINES_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS bot_routines (
+    routine_id TEXT PRIMARY KEY,
+    bot_id TEXT NOT NULL REFERENCES bots(bot_id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    project_path TEXT,
+    schedule_kind TEXT NOT NULL DEFAULT 'interval',
+    interval_minutes INTEGER,
+    daily_time TEXT,
+    next_run_at TEXT NOT NULL,
+    report_policy TEXT NOT NULL DEFAULT 'always',
+    notify_channel TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_at TEXT,
+    last_status TEXT,
+    last_summary TEXT,
+    last_work_id TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_bot_routines_due ON bot_routines(enabled, next_run_at);
+CREATE INDEX IF NOT EXISTS idx_bot_routines_bot ON bot_routines(bot_id, created_at DESC);
 `;
 
 export const INIT_SCHEMA_SQL = `
@@ -390,4 +450,8 @@ ${SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
 ${BOTS_TABLE_SCHEMA_SQL}
 
 ${BOT_WORK_RUNS_TABLE_SCHEMA_SQL}
+
+${BOT_ACCESS_REQUESTS_TABLE_SCHEMA_SQL}
+
+${BOT_ROUTINES_TABLE_SCHEMA_SQL}
 `;

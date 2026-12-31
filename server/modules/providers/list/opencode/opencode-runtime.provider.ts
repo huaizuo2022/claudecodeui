@@ -1229,17 +1229,71 @@ async function runOpenCodeTurn(
     }
     const variant = resolveOpenCodeEffort(resolvedModel, effort, effortModels);
 
+    const systemPromptAppend = typeof options.systemPromptAppend === 'string' && options.systemPromptAppend.trim()
+      ? options.systemPromptAppend.trim()
+      : undefined;
+    let openCodeTurnConfig: OpenCodeConfig | undefined;
+    if (Array.isArray(options.mcpServers) && options.mcpServers.length > 0) {
+      const baseInline = readInlineConfig() ?? {};
+      const baseMcp = (readObjectRecord((baseInline as Record<string, unknown>).mcp) ?? {}) as Record<string, unknown>;
+      const mergedMcp: Record<string, unknown> = { ...baseMcp };
+      for (const entry of options.mcpServers as Array<{
+        type?: string;
+        name?: string;
+        url?: string;
+        headers?: Array<{ name: string; value: string }> | Record<string, string>;
+        command?: string;
+        args?: string[];
+        env?: Record<string, string>;
+      }>) {
+        if (!entry || !entry.name) continue;
+        if (entry.type === 'stdio' && entry.command) {
+          mergedMcp[entry.name] = {
+            type: 'local',
+            command: [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])],
+            enabled: true,
+            ...(entry.env && typeof entry.env === 'object' ? { environment: entry.env } : {}),
+          };
+        } else if (entry.type === 'http' && entry.url) {
+          const headerMap: Record<string, string> = {};
+          if (Array.isArray(entry.headers)) {
+            for (const h of entry.headers) {
+              if (h?.name && typeof h.value === 'string') headerMap[h.name] = h.value;
+            }
+          } else if (entry.headers && typeof entry.headers === 'object') {
+            Object.assign(headerMap, entry.headers);
+          }
+          mergedMcp[entry.name] = {
+            type: 'remote',
+            url: entry.url,
+            enabled: true,
+            ...(Object.keys(headerMap).length > 0 ? { headers: headerMap } : {}),
+          };
+        }
+      }
+      openCodeTurnConfig = {
+        ...baseInline,
+        mcp: mergedMcp,
+      } as OpenCodeConfig;
+    }
+
     if (turn.aborted) {
       throw new Error('aborted');
     }
     let started: Awaited<ReturnType<typeof startOpenCodeServer>>;
     try {
-      started = await startOpenCodeServer(turn.abortController.signal);
+      started = await startOpenCodeServer(
+        turn.abortController.signal,
+        openCodeTurnConfig ? { config: openCodeTurnConfig } : {},
+      );
     } catch (error) {
       if (turn.aborted || !isRetryableStartFailure(error)) {
         throw error;
       }
-      started = await startOpenCodeServer(turn.abortController.signal);
+      started = await startOpenCodeServer(
+        turn.abortController.signal,
+        openCodeTurnConfig ? { config: openCodeTurnConfig } : {},
+      );
     }
     turn.server = started.server;
     if (turn.aborted) {
@@ -1322,6 +1376,7 @@ async function runOpenCodeTurn(
       agent,
       model: parseOpenCodeModel(resolvedModel),
       variant,
+      ...(systemPromptAppend ? { system: systemPromptAppend } : {}),
       parts: [{ type: 'text', text: promptWithAttachments }],
     });
 

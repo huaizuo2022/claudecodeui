@@ -3,6 +3,8 @@ import type { Database } from 'better-sqlite3';
 import {
   APP_CONFIG_TABLE_SCHEMA_SQL,
   BOTS_TABLE_SCHEMA_SQL,
+  BOT_ACCESS_REQUESTS_TABLE_SCHEMA_SQL,
+  BOT_ROUTINES_TABLE_SCHEMA_SQL,
   BOT_WORK_RUNS_TABLE_SCHEMA_SQL,
   LAST_SCANNED_AT_SQL,
   NOTIFICATION_CHANNEL_ENDPOINTS_TABLE_SCHEMA_SQL,
@@ -670,8 +672,33 @@ export const runMigrations = (db: Database) => {
     db.exec(SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL);
     db.exec(BOTS_TABLE_SCHEMA_SQL);
     db.exec(BOT_WORK_RUNS_TABLE_SCHEMA_SQL);
+    db.exec(BOT_ACCESS_REQUESTS_TABLE_SCHEMA_SQL);
+    db.exec(BOT_ROUTINES_TABLE_SCHEMA_SQL);
+
+    const botCols = getTableInfo(db, 'bots').map((col) => col.name);
+    addColumnToTableIfNotExists(db, 'bots', botCols, 'handle', 'TEXT');
+    addColumnToTableIfNotExists(db, 'bots', botCols, 'chats_json', "TEXT NOT NULL DEFAULT '[]'");
+    addColumnToTableIfNotExists(db, 'bots', botCols, 'tools_json', "TEXT NOT NULL DEFAULT '{}'");
+    addColumnToTableIfNotExists(db, 'bots', botCols, 'channels_json', "TEXT NOT NULL DEFAULT '{}'");
+
+    const workCols = getTableInfo(db, 'bot_work_runs').map((col) => col.name);
+    addColumnToTableIfNotExists(db, 'bot_work_runs', workCols, 'chat_session_id', 'TEXT');
+    addColumnToTableIfNotExists(db, 'bot_work_runs', workCols, 'provider', 'TEXT');
+    addColumnToTableIfNotExists(db, 'bot_work_runs', workCols, 'model', 'TEXT');
+    addColumnToTableIfNotExists(db, 'bot_work_runs', workCols, 'effort', 'TEXT');
+    addColumnToTableIfNotExists(db, 'bot_work_runs', workCols, 'visibility', "TEXT NOT NULL DEFAULT 'bot_private'");
+    addColumnToTableIfNotExists(db, 'bot_work_runs', workCols, 'waits_for_work_id', 'TEXT');
+    addColumnToTableIfNotExists(db, 'bot_work_runs', workCols, 'source_kind', "TEXT NOT NULL DEFAULT 'main'");
+    addColumnToTableIfNotExists(db, 'bot_work_runs', workCols, 'source_ref', 'TEXT');
+    addColumnToTableIfNotExists(db, 'bot_work_runs', workCols, 'started_at', 'TEXT');
+
+    db.exec('CREATE INDEX IF NOT EXISTS idx_bots_handle ON bots(handle)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_bot_work_runs_bot ON bot_work_runs(bot_id, created_at DESC)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_bot_work_runs_session ON bot_work_runs(session_id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_bot_work_runs_waits ON bot_work_runs(waits_for_work_id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_bot_access_requests_bot ON bot_access_requests(bot_id, status, created_at DESC)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_bot_routines_due ON bot_routines(enabled, next_run_at)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_bot_routines_bot ON bot_routines(bot_id, created_at DESC)');
 
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_ids_lookup ON sessions(session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_provider_session_id ON sessions(provider_session_id)');
