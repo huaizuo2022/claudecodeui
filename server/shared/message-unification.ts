@@ -36,6 +36,17 @@ const ASK_TOOL_ALIASES = new Set([ASK_TOOL, 'request_user_input']);
  */
 const TASK_TOOLS = new Set(['TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']);
 
+/** Whole-list checklist tool names emitted across Claude, Codex, OpenCode, and Antigravity. */
+const WHOLE_LIST_CHECKLIST_TOOLS = new Set([
+  'todowrite',
+  'todo_write',
+  'update_steps',
+  'run update_steps',
+  'update_plan',
+  'set_plan',
+  'todo_list',
+]);
+
 //----------------- SHARED PAYLOAD READERS ------------
 
 /**
@@ -186,10 +197,71 @@ type ChecklistEntry = {
   activeForm?: string;
 };
 
-/** Claude's task statuses already match the todo vocabulary; anything else is pending. */
+/** Maps provider task statuses onto the canonical checklist vocabulary; unknown values are pending. */
 function readTaskStatus(value: unknown): string {
-  const status = readNonEmptyString(value);
-  return status === 'in_progress' || status === 'completed' ? status : 'pending';
+  const status = readNonEmptyString(value).trim().toLowerCase();
+  if (status === 'done' || status === 'completed' || status === 'skipped') {
+    return 'completed';
+  }
+  if (status === 'in_progress' || status === 'inprogress') {
+    return 'in_progress';
+  }
+  if (status === 'failed' || status === 'error') {
+    return 'failed';
+  }
+  return 'pending';
+}
+
+function normalizeWholeListChecklist(message: NormalizedMessage): boolean {
+  const lowerName = message.toolName?.trim().toLowerCase() ?? '';
+  if (!WHOLE_LIST_CHECKLIST_TOOLS.has(lowerName)) {
+    return false;
+  }
+
+  const input = readToolPayload(message.toolInput);
+  if (!input) {
+    return false;
+  }
+
+  if (message.toolName === CHECKLIST_TOOL && Array.isArray(input.todos)) {
+    return true;
+  }
+
+  const rawItems = input.todos ?? input.steps ?? input.entries ?? input.plan ?? input.items;
+  if (!Array.isArray(rawItems)) {
+    return false;
+  }
+
+  const todos: Array<{ id?: string; content: string; status: string; activeForm?: string }> = [];
+  for (const rawItem of rawItems) {
+    const entry = readObjectRecord(rawItem);
+    if (!entry) {
+      continue;
+    }
+    const rawContent = readNonEmptyString(entry.content)
+      || readNonEmptyString(entry.title)
+      || readNonEmptyString(entry.step)
+      || readNonEmptyString(entry.text);
+    const content = rawContent.replace(/\s+/g, ' ').trim();
+    if (!content) {
+      continue;
+    }
+    const status = typeof entry.completed === 'boolean' && entry.status === undefined
+      ? (entry.completed ? 'completed' : 'pending')
+      : readTaskStatus(entry.status);
+    const id = readNonEmptyString(entry.id);
+    const activeForm = readNonEmptyString(entry.activeForm);
+    todos.push({
+      ...(id ? { id } : {}),
+      content,
+      status,
+      ...(activeForm ? { activeForm } : {}),
+    });
+  }
+
+  message.toolName = CHECKLIST_TOOL;
+  message.toolInput = { todos };
+  return true;
 }
 
 /**
@@ -392,6 +464,10 @@ export function prepareTranscriptMessages(messages: NormalizedMessage[]): Normal
 
     if (ASK_TOOL_ALIASES.has(message.toolName)) {
       unifyAskCall(message);
+      continue;
+    }
+
+    if (normalizeWholeListChecklist(message)) {
       continue;
     }
 

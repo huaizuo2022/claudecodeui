@@ -46,9 +46,11 @@ import {
   BotAvatar,
 } from '@desktop/components/BotAvatar';
 import { Composer, type ComposerAttachment } from '@desktop/components/Composer';
+import { LivePlanDock } from '@desktop/components/PlanChip';
 import { ProviderBadge } from '@desktop/components/ProviderBadge';
 import { ThreadView } from '@desktop/components/ThreadView';
 import { bridgeApi } from '@desktop/lib/bridgeApi';
+import { extractSessionPlan } from '@desktop/lib/planState';
 import { PROVIDER_META, formatRelativeAge } from '@desktop/lib/prefs';
 import type {
   BotAccessRequest,
@@ -1226,6 +1228,7 @@ export function BotsView({
   const botHasMessages =
     Boolean(effectiveChatSessionId) &&
     (isThreadLoading || isThreadBusy || messages.length > 0 || Boolean(streamingText));
+  const botPlan = useMemo(() => extractSessionPlan(messages), [messages]);
 
   const starterPrompts = useMemo(() => {
     if (!selectedBot) return [];
@@ -1794,6 +1797,14 @@ export function BotsView({
 
               {/* Live Composer docked at bottom of Bot Chat */}
               <div className="k-composer-wrap">
+                {effectiveChatSessionId && (
+                  <LivePlanDock
+                    sessionId={effectiveChatSessionId}
+                    plan={botPlan}
+                    isBusy={isThreadBusy}
+                    hasWaitingApproval={pendingApprovals.length > 0}
+                  />
+                )}
                 {selectedBot.paused ? (
                   <div className="kbw-paused-bar">
                     <span>数字员工「{selectedBot.name}」当前已暂停</span>

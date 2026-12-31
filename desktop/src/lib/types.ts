@@ -241,6 +241,7 @@ export type NormalizedMessage = {
   toolResult?: {
     content?: string;
     isError?: boolean;
+    toolUseResult?: unknown;
   };
   subagent?: SubagentInfo;
   subagentTools?: SubagentActivity[];

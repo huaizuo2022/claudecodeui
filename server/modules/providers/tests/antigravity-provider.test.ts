@@ -1219,3 +1219,214 @@ test('createAntigravityRuntime multiplexes concurrent sessions on one shared ACP
   assert.equal(closeCount, 0);
   assert.deepEqual(deltasB, ['Echo:BETA-2']);
 });
+
+test('AntigravitySessionsProvider normalizes update_steps and ACP plan updates to TodoWrite', async () => {
+  const sessions = new AntigravitySessionsProvider();
+
+  const mapped = mapAntigravityToolCall('update_steps', {
+    steps: [
+      { title: 'Inspect files', status: 'done' },
+      { title: 'Implement fix', status: 'in_progress' },
+      { title: 'Run tests', status: 'pending' },
+      { title: 'Optional check', status: 'skipped' },
+      { title: 'Broken step', status: 'failed' },
+    ],
+  });
+  assert.equal(mapped.toolName, 'TodoWrite');
+  assert.deepEqual(mapped.toolInput, {
+    todos: [
+      { content: 'Inspect files', status: 'completed' },
+      { content: 'Implement fix', status: 'in_progress' },
+      { content: 'Run tests', status: 'pending' },
+      { content: 'Optional check', status: 'completed' },
+      { content: 'Broken step', status: 'failed' },
+    ],
+  });
+
+  const liveDirect = sessions.normalizeMessage(
+    {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'steps-1',
+      name: 'update_steps',
+      rawInput: { steps: [{ title: 'Step 1', status: 'in_progress' }] },
+    },
+    'sess-p',
+  );
+  assert.equal(liveDirect.length, 1);
+  assert.equal(liveDirect[0].kind, 'tool_use');
+  assert.equal(liveDirect[0].toolName, 'TodoWrite');
+  assert.equal(liveDirect[0].toolResult?.content, 'Steps updated');
+
+  // Empty start shell is suppressed until follow-up carries steps.
+  const emptyStart = sessions.normalizeMessage(
+    {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'steps-2',
+      name: 'update_steps',
+      rawInput: {},
+    },
+    'sess-p',
+  );
+  assert.deepEqual(emptyStart, []);
+
+  const followUpSteps = sessions.normalizeMessage(
+    {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'steps-2',
+      name: 'update_steps',
+      rawInput: { steps: [{ title: 'Step A', status: 'done' }, { title: 'Step B', status: 'pending' }] },
+    },
+    'sess-p',
+  );
+  assert.equal(followUpSteps.length, 1);
+  assert.equal(followUpSteps[0].toolName, 'TodoWrite');
+  assert.equal(followUpSteps[0].id, 'steps-2:use');
+
+  const acpPlan = sessions.normalizeMessage(
+    {
+      sessionUpdate: 'plan',
+      entries: [
+        { content: 'Read code', status: 'completed' },
+        { content: 'Patch UI', status: 'in_progress' },
+      ],
+    },
+    'sess-p',
+  );
+  assert.equal(acpPlan.length, 1);
+  assert.equal(acpPlan[0].toolName, 'TodoWrite');
+  assert.deepEqual((acpPlan[0].toolInput as AnyRecord).todos, [
+    { content: 'Read code', status: 'completed' },
+    { content: 'Patch UI', status: 'in_progress' },
+  ]);
+
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'antigravity-steps-history-'));
+  try {
+    const transcriptPath = path.join(tempDir, 'transcript_full.jsonl');
+    const rows = [
+      {
+        type: 'USER_INPUT',
+        step_index: 1,
+        created_at: '2026-12-31T08:00:00Z',
+        content: '<USER_REQUEST>Build feature</USER_REQUEST>',
+      },
+      {
+        type: 'PLANNER_RESPONSE',
+        step_index: 2,
+        created_at: '2026-12-31T08:00:01Z',
+        tool_calls: [
+          {
+            id: 'call-steps',
+            name: 'update_steps',
+            args: { steps: [{ title: 'Plan work', status: 'done' }, { title: 'Code it', status: 'in_progress' }] },
+          },
+          {
+            id: 'call-cmd',
+            name: 'run_command',
+            args: { CommandLine: 'ls' },
+          },
+        ],
+      },
+      {
+        type: 'GENERIC',
+        step_index: 3,
+        source: 'MODEL',
+        created_at: '2026-12-31T08:00:02Z',
+        content: 'OK',
+      },
+      {
+        type: 'GENERIC',
+        step_index: 4,
+        source: 'MODEL',
+        created_at: '2026-12-31T08:00:03Z',
+        content: 'file.ts\n',
+      },
+    ];
+    await writeFile(transcriptPath, rows.map((row) => JSON.stringify(row)).join('\n'), 'utf8');
+
+    const history = await sessions.fetchHistory('sess-p', { transcriptPath });
+    const todoRows = history.messages.filter((m) => m.toolName === 'TodoWrite');
+    assert.equal(todoRows.length, 1);
+    assert.equal(todoRows[0].kind, 'tool_use');
+    assert.equal(todoRows[0].toolResult?.content, 'Steps updated');
+
+    // Ensure the suppressed update_steps GENERIC ack did not consume run_command's result.
+    const bashResult = history.messages.find((m) => m.kind === 'tool_result' && m.toolId === 'call-cmd');
+    assert.ok(bashResult);
+    assert.equal(bashResult.content, 'file.ts\n');
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('createAntigravityRuntime forwards follow-up update_steps tool_call_update omitting name', async () => {
+  const sessions = new AntigravitySessionsProvider();
+  const runtime = createAntigravityRuntime({
+    idleSessionTtlMs: 0,
+    createClient(options) {
+      return {
+        isClosed: () => false,
+        async initialize() {
+          return { protocolVersion: 1 };
+        },
+        async newSession() {
+          return { sessionId: 'steps-acp-1', configOptions: [] };
+        },
+        async setConfigOption() {
+          return [];
+        },
+        async prompt(sessionId: string) {
+          options.onSessionUpdate?.(sessionId, {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'tc-steps-1',
+            name: 'update_steps',
+            rawInput: {},
+          });
+          options.onSessionUpdate?.(sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tc-steps-1',
+            rawInput: {
+              steps: [
+                { title: 'Check logs', status: 'in_progress' },
+                { title: 'Ship fix', status: 'pending' },
+              ],
+            },
+          });
+          options.onSessionUpdate?.(sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tc-steps-1',
+            status: 'completed',
+          });
+          return { stopReason: 'end_turn' };
+        },
+        async close() {},
+      } as unknown as AntigravityAcpClient;
+    },
+  });
+
+  const sent: NormalizedMessage[] = [];
+  await runtime.run(
+    'Do it',
+    { sessionId: 'app-steps-1', cwd: '/tmp', permissionMode: 'bypassPermissions' },
+    {
+      send(payload) {
+        sent.push(payload as NormalizedMessage);
+      },
+    },
+    {
+      resolveProviderSessionId: () => null,
+      resolveResumeModel: async () => undefined,
+      getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'gemini-4-neon' }),
+      normalizeMessage: (raw, sessionId) => sessions.normalizeMessage(raw, sessionId),
+      isProviderInstalled: async () => true,
+    },
+  );
+
+  const todoMessages = sent.filter((m) => m.kind === 'tool_use' && m.toolName === 'TodoWrite');
+  assert.equal(todoMessages.length, 1);
+  assert.deepEqual((todoMessages[0].toolInput as AnyRecord).todos, [
+    { content: 'Check logs', status: 'in_progress' },
+    { content: 'Ship fix', status: 'pending' },
+  ]);
+  const toolResults = sent.filter((m) => m.kind === 'tool_result' && m.toolId === 'tc-steps-1');
+  assert.equal(toolResults.length, 0);
+});

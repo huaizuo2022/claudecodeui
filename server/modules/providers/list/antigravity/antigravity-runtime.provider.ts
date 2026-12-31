@@ -710,6 +710,7 @@ function createAntigravityRuntimeInternal(
     let turnEnded = false;
     let terminalNotificationSent = false;
     const emittedToolIds = new Set<string>();
+    const updateStepsToolIds = new Set<string>();
     const turnPromptIds = new Set<string>();
 
     const turnSessionId = () => appSessionId ?? turn.providerSessionId ?? turnKey;
@@ -885,17 +886,40 @@ function createAntigravityRuntimeInternal(
         }
       }
 
+      const toolId = readOptionalString(update.toolCallId);
+      const rawName = readOptionalString(update.name);
+      const rawTitle = readOptionalString(update.title);
+      const meta = readObjectRecord(update._meta);
+      const metaToolName = readOptionalString(meta?.toolName)
+        ?? readOptionalString(readObjectRecord(meta?.antigravity)?.toolName)
+        ?? readOptionalString(readObjectRecord(meta?.claudeCode)?.toolName);
+      const normalizedCandidate = (rawName ?? metaToolName ?? '').trim().toLowerCase();
+      const normalizedTitle = (rawTitle ?? '').trim().toLowerCase();
+      const isUpdateSteps = normalizedCandidate === 'update_steps'
+        || normalizedCandidate === 'run update_steps'
+        || normalizedTitle === 'update_steps'
+        || normalizedTitle === 'run update_steps';
+
+      let effectiveUpdate = update;
       if (updateType === 'tool_call') {
-        const toolId = readOptionalString(update.toolCallId);
-        if (toolId) {
+        if (isUpdateSteps) {
+          if (toolId) {
+            updateStepsToolIds.add(toolId);
+          }
+        } else if (toolId) {
           if (emittedToolIds.has(toolId)) {
             return;
           }
           emittedToolIds.add(toolId);
         }
+      } else if (updateType === 'tool_call_update' && toolId && (isUpdateSteps || updateStepsToolIds.has(toolId))) {
+        updateStepsToolIds.add(toolId);
+        if (!rawName) {
+          effectiveUpdate = { ...update, name: 'update_steps' };
+        }
       }
 
-      const normalized = context.normalizeMessage(update, turnSessionId());
+      const normalized = context.normalizeMessage(effectiveUpdate, turnSessionId());
       if (normalized.length === 0) {
         return;
       }

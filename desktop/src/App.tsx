@@ -20,6 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BotsView } from '@desktop/components/BotsView';
 import { CommandPalette } from '@desktop/components/CommandPalette';
 import { Composer, type ComposerAttachment } from '@desktop/components/Composer';
+import { LivePlanDock, PlanChip } from '@desktop/components/PlanChip';
 import { ProviderBadge } from '@desktop/components/ProviderBadge';
 import { SettingsPage, UsageView } from '@desktop/components/SettingsPage';
 import { SidePanel } from '@desktop/components/SidePanel';
@@ -28,6 +29,7 @@ import { Sidebar } from '@desktop/components/Sidebar';
 import { StartScreen } from '@desktop/components/StartScreen';
 import { ThreadView } from '@desktop/components/ThreadView';
 import { BridgeSocket, bridgeApi } from '@desktop/lib/bridgeApi';
+import { extractSessionPlan, isPlanToolName, shouldDisplayPlan } from '@desktop/lib/planState';
 import {
   ZOOM_OPTIONS,
   PROVIDER_META,
@@ -108,6 +110,8 @@ function areMessagesShallowEqual(a: NormalizedMessage[], b: NormalizedMessage[])
       x.displayText !== y.displayText ||
       x.toolResult?.content !== y.toolResult?.content ||
       x.toolResult?.isError !== y.toolResult?.isError ||
+      ((isPlanToolName(x.toolName) || isPlanToolName(y.toolName)) &&
+        JSON.stringify(x.toolInput) !== JSON.stringify(y.toolInput)) ||
       x.compact?.phase !== y.compact?.phase ||
       x.subagent?.status !== y.subagent?.status
     ) {
@@ -1091,12 +1095,22 @@ export function App() {
             ...prev,
             startedAt: prev.startedAt ?? now,
             lastChunkAt: now,
-            label: `正在执行 ${tName}…`,
+            label: isPlanToolName(tName) ? '正在更新任务清单…' : `正在执行 ${tName}…`,
           }));
         }
         const msg = frame as unknown as NormalizedMessage;
         setMessages((prev) => {
-          if (msg.id && prev.some((m) => m.id === msg.id)) return prev;
+          if (msg.id) {
+            const existingIdx = prev.findIndex((m) => m.id === msg.id);
+            if (existingIdx >= 0) {
+              if (msg.kind === 'tool_use' && isPlanToolName(msg.toolName)) {
+                const next = prev.slice();
+                next[existingIdx] = { ...prev[existingIdx], ...msg };
+                return next;
+              }
+              return prev;
+            }
+          }
           return [...prev, { ...msg, id: msg.id || `${Date.now()}-${Math.random()}` }];
         });
       }
@@ -2013,6 +2027,7 @@ export function App() {
   }, []);
 
   const activeThreadBusy = Boolean(activeThreadSessionId && busySessionIds.has(activeThreadSessionId));
+  const activePlan = useMemo(() => extractSessionPlan(messages), [messages]);
 
   // Auto-drain the head queued message as soon as the active thread finishes its turn.
   useEffect(() => {
@@ -2330,6 +2345,14 @@ export function App() {
                 <WifiOff size={12.5} /> 重连中…
               </span>
             )}
+            {(screen.kind === 'thread' || screen.kind === 'bots') &&
+              shouldDisplayPlan(activePlan, activeThreadBusy) && (
+                <PlanChip
+                  plan={activePlan}
+                  isBusy={activeThreadBusy}
+                  hasWaitingApproval={threadApprovals.length > 0}
+                />
+              )}
             {screen.kind === 'thread' && (
               <>
                 <button
@@ -2572,6 +2595,12 @@ export function App() {
               onNotify={notify}
             />
             <div className="k-composer-wrap">
+              <LivePlanDock
+                sessionId={screen.sessionId}
+                plan={activePlan}
+                isBusy={activeThreadBusy}
+                hasWaitingApproval={threadApprovals.length > 0}
+              />
               <Composer
                 draftKey={`thread:${screen.sessionId}`}
                 provider={screen.provider}

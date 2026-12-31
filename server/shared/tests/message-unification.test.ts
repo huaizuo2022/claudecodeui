@@ -216,3 +216,35 @@ test('a search result keeps every file it found', () => {
   assert.equal(result.numFiles, 900);
   assert.deepEqual(result.filenames, filenames);
 });
+
+test('Antigravity update_steps and OpenCode todowrite unify and deduplicate as TodoWrite', () => {
+  const unified = prepareTranscriptMessages([
+    message({
+      provider: 'antigravity',
+      kind: 'tool_use',
+      toolName: 'update_steps',
+      toolId: 's1',
+      toolInput: { steps: [{ title: 'Read code', status: 'done' }, { title: 'Edit file', status: 'in_progress' }] },
+    }),
+    message({
+      provider: 'opencode',
+      kind: 'tool_use',
+      toolName: 'todowrite',
+      toolId: 's2',
+      toolInput: { todos: [{ content: 'Read code', status: 'completed' }, { content: 'Edit file', status: 'in_progress' }] },
+    }),
+    prose(),
+    message({
+      provider: 'antigravity',
+      kind: 'tool_use',
+      toolName: 'update_steps',
+      toolId: 's3',
+      toolInput: { steps: [{ title: 'Read code', status: 'done' }, { title: 'Edit file', status: 'failed' }] },
+    }),
+  ]);
+
+  const snapshots = unified.filter((entry) => entry.toolName === 'TodoWrite');
+  assert.equal(snapshots.length, 2);
+  assert.deepEqual(todosOf(snapshots[0]), ['completed:Read code', 'in_progress:Edit file']);
+  assert.deepEqual(todosOf(snapshots[1]), ['completed:Read code', 'failed:Edit file']);
+});

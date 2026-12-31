@@ -220,10 +220,92 @@ export function unwrapAntigravityUserPrompt(rawContent: string): {
   };
 }
 
+function readAcpMetaToolName(record: AnyRecord): string | null {
+  const meta = readObjectRecord(record._meta);
+  if (!meta) {
+    return null;
+  }
+  return readOptionalString(meta.toolName)
+    ?? readOptionalString(readObjectRecord(meta.antigravity)?.toolName)
+    ?? readOptionalString(readObjectRecord(meta.claudeCode)?.toolName)
+    ?? null;
+}
+
+function isAntigravityPlanToolName(name: string | null | undefined, title?: string | null): boolean {
+  const normalizedName = name?.trim().toLowerCase() ?? '';
+  if (normalizedName === 'update_steps' || normalizedName === 'run update_steps') {
+    return true;
+  }
+  const normalizedTitle = title?.trim().toLowerCase() ?? '';
+  return normalizedTitle === 'update_steps' || normalizedTitle === 'run update_steps';
+}
+
+function mapAntigravityPlanStatus(status: unknown): 'pending' | 'in_progress' | 'completed' | 'failed' {
+  const normalized = readOptionalString(status)?.trim().toLowerCase() ?? '';
+  switch (normalized) {
+    case 'done':
+    case 'completed':
+    case 'skipped':
+      return 'completed';
+    case 'in_progress':
+    case 'inprogress':
+      return 'in_progress';
+    case 'failed':
+    case 'error':
+      return 'failed';
+    default:
+      return 'pending';
+  }
+}
+
+function extractAntigravityPlanTodos(raw: unknown): Array<{ content: string; status: string }> | null {
+  let payload: AnyRecord | null = null;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        payload = readObjectRecord(JSON.parse(trimmed));
+      } catch {
+        return null;
+      }
+    }
+  } else {
+    payload = readObjectRecord(raw);
+  }
+  if (!payload) {
+    return null;
+  }
+  const list = payload.steps ?? payload.entries ?? payload.todos ?? payload.plan;
+  if (!Array.isArray(list) || list.length === 0) {
+    return null;
+  }
+  const todos: Array<{ content: string; status: string }> = [];
+  for (const item of list) {
+    const step = readObjectRecord(item);
+    if (!step) {
+      continue;
+    }
+    const rawContent = readOptionalString(step.title)
+      ?? readOptionalString(step.content)
+      ?? readOptionalString(step.step)
+      ?? readOptionalString(step.text)
+      ?? '';
+    const content = rawContent.replace(/\s+/g, ' ').trim();
+    if (!content) {
+      continue;
+    }
+    todos.push({
+      content,
+      status: mapAntigravityPlanStatus(step.status),
+    });
+  }
+  return todos.length > 0 ? todos : null;
+}
+
 /**
  * Maps Antigravity built-in tool names and argument shapes onto CloudCLI's
- * standard tool card conventions (`Bash`, `Read`, `Edit`, `Write`) while
- * preserving native names and raw arguments for all other tools.
+ * standard tool card conventions (`Bash`, `Read`, `Edit`, `Write`, `TodoWrite`)
+ * while preserving native names and raw arguments for all other tools.
  *
  * Used by `antigravity-sessions.provider.ts` and `antigravity-runtime.provider.ts`.
  */
@@ -233,6 +315,15 @@ export function mapAntigravityToolCall(
 ): { toolName: string; toolInput: unknown } {
   const args = readObjectRecord(rawArgs) ?? {};
   const normalizedName = rawName.trim();
+
+  if (isAntigravityPlanToolName(normalizedName)) {
+    return {
+      toolName: 'TodoWrite',
+      toolInput: {
+        todos: extractAntigravityPlanTodos(rawArgs) ?? [],
+      },
+    };
+  }
 
   if (normalizedName === 'run_command') {
     const command = readOptionalString(args.CommandLine) ?? readOptionalString(args.command) ?? '';
@@ -490,10 +581,54 @@ export class AntigravitySessionsProvider implements IProviderSessions {
       })];
     }
 
+    if (updateType === 'plan') {
+      const todos = extractAntigravityPlanTodos(record);
+      if (!todos) {
+        return [];
+      }
+      return [createNormalizedMessage({
+        id: generateMessageId(PROVIDER),
+        sessionId: eventSessionId,
+        timestamp,
+        provider: PROVIDER,
+        kind: 'tool_use',
+        toolId: `plan:${eventSessionId}`,
+        toolName: 'TodoWrite',
+        toolInput: { todos },
+        toolResult: {
+          content: 'Plan updated',
+          isError: false,
+        },
+      })];
+    }
+
     if (updateType === 'tool_call' || updateType === 'tool_call_update') {
       const toolId = readOptionalString(record.toolCallId) ?? generateMessageId(PROVIDER);
-      const rawName = readOptionalString(record.name) ?? readOptionalString(record.title) ?? 'Tool';
+      const rawTitle = readOptionalString(record.title);
+      const rawName = readOptionalString(record.name) ?? readAcpMetaToolName(record) ?? rawTitle ?? 'Tool';
       const rawArgs = record.rawInput ?? record.args ?? {};
+
+      if (isAntigravityPlanToolName(rawName, rawTitle)) {
+        const todos = extractAntigravityPlanTodos(rawArgs);
+        if (!todos) {
+          return [];
+        }
+        return [createNormalizedMessage({
+          id: `${toolId}:use`,
+          sessionId: eventSessionId,
+          timestamp,
+          provider: PROVIDER,
+          kind: 'tool_use',
+          toolId,
+          toolName: 'TodoWrite',
+          toolInput: { todos },
+          toolResult: {
+            content: 'Steps updated',
+            isError: false,
+          },
+        })];
+      }
+
       const { toolName, toolInput } = mapAntigravityToolCall(rawName, rawArgs);
       const status = readOptionalString(record.status);
 
@@ -615,7 +750,7 @@ export class AntigravitySessionsProvider implements IProviderSessions {
     }
 
     const messages: NormalizedMessage[] = [];
-    const pendingToolCalls: Array<{ toolId: string; toolName: string }> = [];
+    const pendingToolCalls: Array<{ toolId: string; toolName: string; suppressed?: boolean }> = [];
 
     // Resuming a checkpoint may append repeated step numbers. Count before
     // pagination to keep earlier IDs stable across reads and appends.
@@ -695,6 +830,28 @@ export class AntigravitySessionsProvider implements IProviderSessions {
             const nativeId = readOptionalString(rawCall.id);
             const toolId = nativeId && !toolIds.has(nativeId) ? nativeId : fallbackId;
             toolIds.add(toolId);
+            if (toolName === 'TodoWrite') {
+              const todos = (readObjectRecord(toolInput)?.todos as unknown[] | undefined) ?? [];
+              pendingToolCalls.push({ toolId, toolName, suppressed: true });
+              if (todos.length > 0) {
+                messages.push(createNormalizedMessage({
+                  id: `${toolId}:use`,
+                  sessionId,
+                  timestamp,
+                  provider: PROVIDER,
+                  kind: 'tool_use',
+                  toolId,
+                  toolName,
+                  toolInput,
+                  toolResult: {
+                    content: 'Steps updated',
+                    isError: false,
+                  },
+                  ...(model ? { model } : {}),
+                }));
+              }
+              continue;
+            }
             pendingToolCalls.push({ toolId, toolName });
             messages.push(createNormalizedMessage({
               id: `${toolId}:use`,
@@ -715,6 +872,9 @@ export class AntigravitySessionsProvider implements IProviderSessions {
       if (entryType === 'GENERIC' && entry.source === 'MODEL') {
         const output = typeof entry.content === 'string' ? entry.content : '';
         const matchedCall = pendingToolCalls.shift();
+        if (matchedCall?.suppressed) {
+          continue;
+        }
         if (!matchedCall && !output.trim()) {
           continue;
         }
